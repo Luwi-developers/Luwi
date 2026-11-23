@@ -1383,7 +1383,8 @@ window.__ModuleLoader__.load({
       '#lwp-send{display:grid;place-items:center;flex:none;width:34px;height:34px;border:0;',
       'border-radius:999px;background:var(--dsw-alias-button-info-fill,#3964fe);color:#fff;',
       'font:inherit;font-size:13px;cursor:pointer;transition:background-color .1s ease;',
-      'transform:translateY(-2px)}',
+      // 2.8.1 #50: 手指抖一下不该被浏览器判成页面滚动 (那一趟会来一发 pointercancel, 这一下就白按了)
+      'touch-action:none;transform:translateY(-2px)}',
       '@media (hover:hover){#lwp-send:hover:not(:disabled){background:var(--dsw-alias-button-info-hover,#4a72fe)}}',
       '#lwp-send:disabled{opacity:.4;cursor:default}',
       '#lwp-send .lwp-spin{animation:lwp-send-spin .8s linear infinite}',
@@ -5949,6 +5950,23 @@ window.__ModuleLoader__.load({
         return { state: { pressed: false, fired: false }, act: pressed ? 'disarm' : 'ignore' }
       }
 
+      /**
+       * 发送钮那一下 `click` 要不要投 (2.8.1 #50)
+       *
+       * 纯函数, 判据工具直接抽出来真跑 (check-luwi-portal 第三十节). 「点发送没反应、只有回车能发」
+       * 有两个来源: ① 窗口那条 pointerup 兜底写成了捕获阶段, 抢在钮自己的 pointerup 前面把这一次
+       * 按下清成 `cancel`, 于是每一次轻点都判 'ignore'; ② pointer 那一路整条没送到钮上 (WebView
+       * 把这一趟判成手势 / 钮中途被置 disabled). 所以点按另开一条 `click` 兜底, 而"一次轻点只投一
+       * 句"由 `latch` 认领: 手势那一路刚投过的, 紧跟来的 `click` 判 'ignore'
+       * @param state `{latch, pressed, fired}`; latch = 本次按下已经投出去、还欠一次 click 认领
+       * @returns `queue` 投一句 / `ignore` 手势那一路已经投过 (再投就是两句)
+       */
+      function sendClickAct(state) {
+        if (state === null || state === undefined) return 'queue'
+        if (state.latch === true) return 'ignore'
+        return 'queue'
+      }
+
       function kv(key, value) {
         var row = h('div', 'lwp-kv')
         row.appendChild(h('b', null, key))
@@ -8493,6 +8511,8 @@ window.__ModuleLoader__.load({
         // 那个纯函数里, 这里只负责挂计时器与调 send
         var sendPress = { pressed: false, fired: false }
         var sendTimer
+        // 本次按下已经投出去、还欠一次 `click` 认领 (2.8.1 #50): 见 [sendClickAct]
+        var sendLatch = false
         /** 抬起 / 撤掉计时器一处收口: 状态机与计时器必须一起复位, 否则下一次按下会被判 'ignore' */
         function endSendPress(event) {
           var step = sendGesture(sendPress, event)
@@ -8503,36 +8523,79 @@ window.__ModuleLoader__.load({
           }
           return step
         }
+        /**
+         * 投递的唯一收口 (2.8.1 #50): 三个监听器与 `click` 兜底都从这里出去
+         *
+         * 投出去就复位按下态 —— `send()` 同步把按钮置 disabled, 手指还按着时表单项收不到 pointerup,
+         * 不复位就卡在 `fired`, 此后每次轻点都判 'ignore' (屏上又是「按了没反应」). 这一发还记进
+         * `sendLatch`: 紧随其后的 `click` 兜底靠它认领, 于是一次轻点只投一句
+         * 每发一句留一行读数: 真机上 `adb logcat | grep LwSend` 就能数清投了几次
+         * @param mode `queue` (轻点 / 回车) / `steer` (按住到点)
+         */
+        function fireSend(mode) {
+          sendLatch = true
+          sendPress = { pressed: false, fired: false }
+          if (sendTimer !== undefined) {
+            clearTimeout(sendTimer)
+            sendTimer = undefined
+          }
+          console.log('[luwi-portal] LwSend: fire=' + String(mode))
+          send(mode)
+        }
         els.send.addEventListener('pointerdown', function () {
+          // 新的一下: 上一下欠的 `click` 认领作废 (否则连点第二次会被它挡掉)
+          sendLatch = false
           var step = sendGesture(sendPress, 'down')
           sendPress = step.state
           if (step.act !== 'arm') return
+          console.log('[luwi-portal] LwSend: gesture=arm')
           sendTimer = setTimeout(function () {
             sendTimer = undefined
             var held = sendGesture(sendPress, 'hold')
             sendPress = held.state
             if (held.act === 'hold') {
-              send('steer')
-              // **投出去就复位** (2.8.1 #33 审查): send() 立刻把按钮置 disabled, 手指还按着时
-              // 表单项收不到 pointerup —— 不复位就卡在 `fired`, 此后每次轻点都判 'ignore',
-              // 屏上又是「按了没反应」
-              sendPress = { pressed: false, fired: false }
+              console.log('[luwi-portal] LwSend: gesture=hold')
+              // **投出去就复位** (2.8.1 #33 审查): 见 [fireSend]
+              fireSend('steer')
             }
           }, SEND_HOLD_MS)
         })
         els.send.addEventListener('pointerup', function () {
           var step = endSendPress('up')
-          if (step.act === 'tap') send('queue')
+          console.log('[luwi-portal] LwSend: gesture=' + step.act)
+          if (step.act === 'tap') fireSend('queue')
         })
-        els.send.addEventListener('pointercancel', function () { endSendPress('cancel') })
+        els.send.addEventListener('pointercancel', function () {
+          var step = endSendPress('cancel')
+          console.log('[luwi-portal] LwSend: gesture=' + step.act)
+        })
+        /* 点按兜底 (2.8.1 #50) —— 「在门户里点发送没反应, 只有敲回车能发」那条的正解
+         *
+         * 那一颗钮在真机上会整条丢 pointer 事件 (WebView 把这一趟判成手势, 或者钮中途被置 disabled),
+         * 那时只剩浏览器自己合成的 `click`. 一次轻点只许投一句: 手势那一路刚投过的由 [sendClickAct]
+         * 认领掉 (`sendLatch`), 两条路加起来正好一句 —— 而 pointer 整条不来时, 这一条也能把话发出去
+         */
+        els.send.addEventListener('click', function () {
+          var act = sendClickAct({ latch: sendLatch, pressed: sendPress.pressed, fired: sendPress.fired })
+          console.log('[luwi-portal] LwSend: click=' + act)
+          if (act !== 'queue') {
+            sendLatch = false
+            return
+          }
+          // 手势那一路要是还按着 (pointerup 被吃掉), 这一下归 click: 先把那次按下收干净再投
+          endSendPress('cancel')
+          fireSend('queue')
+        })
         // 按钮被置 disabled 之后 pointerup 不再送到它身上 (Chromium 不给 disabled 控件派发 pointer 事件):
-        // 补一条窗口捕获阶段的兜底, 只在还按着的时候收口 —— 正常那一路已经复位, 这里不会再投第二次
+        // 补一条窗口兜底, 只在还按着的时候收口. **必须走冒泡阶段** (第三个参数 false): 捕获阶段会抢在
+        // 钮自己的 pointerup 前面把状态清成 `cancel`, 于是每一次轻点都判 'ignore' —— 2.8.1 #50 真机上
+        // 「点发送没反应、只能敲回车」就是这一行写错了阶段
         window.addEventListener('pointerup', function () {
           if (sendPress.pressed) endSendPress('cancel')
-        }, true)
+        }, false)
         window.addEventListener('pointercancel', function () {
           if (sendPress.pressed) endSendPress('cancel')
-        }, true)
+        }, false)
         row.appendChild(els.send)
 
         card.appendChild(row)
