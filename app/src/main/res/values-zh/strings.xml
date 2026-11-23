@@ -1274,6 +1274,11 @@
     <string name="settings_dev_connect_summary">绑上它, 读出它当前打开的项目</string>
     <string name="settings_dev_toolchain_title">开发工具链</string>
     <string name="settings_dev_toolchain_summary">下到 Luwi 自己的目录, 再交给特权进程 —— 不用装第二个应用</string>
+    <string name="settings_dev_toolchain_progress">下载中 %1$d%% (%2$s / %3$s)</string>
+    <string name="settings_dev_toolchain_got">已下 %1$s</string>
+    <string name="settings_dev_toolchain_unpacking">正在解包…</string>
+    <string name="settings_dev_toolchain_staging">正在交给特权进程…</string>
+    <string name="settings_dev_toolchain_wait">这一趟还在收尾, 等一下再按</string>
     <string name="settings_dev_import_title">从文件导入工具链</string>
     <string name="settings_dev_import_summary">选一份已经下好的 luwi-toolchain.zip</string>
     <string name="settings_dev_open_title">打开开发台 (虚拟屏)</string>

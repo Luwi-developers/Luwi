@@ -1275,6 +1275,11 @@
     <string name="settings_dev_connect_summary">Bind it and read the project it has open</string>
     <string name="settings_dev_toolchain_title">Dev toolchain</string>
     <string name="settings_dev_toolchain_summary">Download the toolchain into Luwi and hand it to the privileged side - no second app</string>
+    <string name="settings_dev_toolchain_progress">downloading %1$d%% (%2$s / %3$s)</string>
+    <string name="settings_dev_toolchain_got">%1$s downloaded so far</string>
+    <string name="settings_dev_toolchain_unpacking">unpacking the pack…</string>
+    <string name="settings_dev_toolchain_staging">handing the pack to the privileged side…</string>
+    <string name="settings_dev_toolchain_wait">this run is still finishing - give it a moment</string>
     <string name="settings_dev_import_title">Import a toolchain zip</string>
     <string name="settings_dev_import_summary">Pick a luwi-toolchain.zip you already downloaded on this phone</string>
     <string name="settings_dev_open_title">Open the dev console on a virtual screen</string>

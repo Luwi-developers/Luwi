@@ -41,11 +41,24 @@ internal object PortalDev {
     fun status(context: Context): String {
         val all = ForgeConsole.all()
         val names = all.joinToString("、") { it.name }
+        val progress = ToolchainPack.progress
         return JSONObject()
             .put("toolchain", DevToolchain.status(context))
             .put("projects", if (names.isBlank()) "" else "$names · ${all.size} 个")
             // 开发屏开着没有: 页面据此把那一行写成「打开」还是「关闭」(2026-11-17 主人) 
             .put("screenOpen", VirtualScreen.screens.isNotEmpty())
+            // 2.8.1 #49: 工具链下载的进度 (页面抽屉每 700 ms 问一次这一份, 点下去就该看到 0%)
+            .put(
+                "download",
+                JSONObject()
+                    .put("phase", progress.phase.name.lowercase())
+                    .put("percent", progress.percent)
+                    .put("downloaded", progress.downloaded)
+                    .put("total", progress.total)
+                    .put("running", progress.running)
+                    .put("text", toolchainProgressText(context, progress))
+                    .put("note", progress.note),
+            )
             .toString()
     }
 
@@ -62,11 +75,19 @@ internal object PortalDev {
             main.post { open.forEach { screen -> VirtualScreen.release(screen, byUser = true) } }
             if (open.isEmpty()) "本来就没有开发屏。" else "收掉 ${open.size} 块虚拟屏。"
         }
-        "download:direct" -> start(context, "工具链 (直链)") {
-            ToolchainPack.install(context, DevTools.directHosts())
+        "download:direct" -> {
+            // 先当场记一笔"开始了": 页面从点下去那一刻就在轮询, 下载线程醒来之前读到 IDLE 会把轮询停掉
+            // (症状还是"点了没反应", 2.8.1 #49)
+            ToolchainPack.begin("工具链 (直链)")
+            start(context, "工具链 (直链)") {
+                ToolchainPack.install(context, DevTools.directHosts())
+            }
         }
-        "download:mirror" -> start(context, "工具链 (镜像)") {
-            ToolchainPack.install(context, DevTools.mirrorHosts())
+        "download:mirror" -> {
+            ToolchainPack.begin("工具链 (镜像)")
+            start(context, "工具链 (镜像)") {
+                ToolchainPack.install(context, DevTools.mirrorHosts())
+            }
         }
         else -> "不认识这一行: $id"
     }

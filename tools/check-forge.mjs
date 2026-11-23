@@ -96,5 +96,50 @@ for (const dir of ['app']) {
 }
 check('仓库里没有 .aidl', aidl, [])
 
+/* ── 四、工具链下载的进度 (2.8.1 #49) ───────────────────────────────── */
+//
+// 主人那一句: "点击下载开发工具没有反应, 要求出现下载进度"。这件事落到可量的地方只有三件,
+// 三件都得同时成立, 少一件就又回到"点了没反应":
+//
+//   ① **下载那一跳真的回调**: 按 1% 或 256 KB 叫一次 (不是每字节一叫, 也不是一声不响),
+//      续传时从已有字节接着报
+//   ② **门户那份读数齐**: 页面每 700 ms 读 `portalDev` 的 `download` 那一段画进度
+//   ③ **收尾两档各有一条路**: 成了写 READY + 那一句, 没成写 FAILED + 原因
+
+const pack = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/ToolchainPack.kt')
+const progress = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/ToolchainProgress.kt')
+const facade = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/DevToolchain.kt')
+const devItems = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/DevItems.kt')
+const portalDevSrc = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PortalDev.kt')
+
+check('下载函数带 (downloaded, total) 回调', /onProgress: \(downloaded: Long, total: Long\) -> Unit = \{ _, _ -> \}/.test(pack), true)
+check('门面把那个回调透传下去', /onProgress = onProgress/.test(facade), true)
+check('设置页那一行接上了回调', /DevToolchain\.install\(context\) \{ downloaded, total ->/.test(devItems), true)
+check('设置页那一行画进度条', /ToolchainBar\(percent = snapshot\.percent\)/.test(devItems), true)
+check('下载循环按块喂进度 (不是一路闷到收尾)', /reporter\.feed\(written, total\)/.test(pack), true)
+check(
+  '节流按 1% 或 256 KB 两档',
+  [progress.includes('STEP_BYTES = 256L * 1024'), progress.includes('percentOf(downloaded, total) > lastPercent')],
+  [true, true],
+)
+// "回调被调 >= 2 次": 起手那一笔 (点下去就有 0%) 与循环里那一笔 (每 1% / 256 KB) 各算一处
+check('下载里至少两处叫回调', (pack.match(/Phase\.DOWNLOADING, /g) ?? []).length >= 2, true)
+check('换站也报 (解包 / 搬运)', ['Phase.UNPACKING', 'Phase.STAGING'].filter((one) => pack.includes(`emit(ToolchainProgress.${one}`)).length, 2)
+check('续传从已有字节起算', /val have = if \(zip\.isFile\) zip\.length\(\) else 0L/.test(pack), true)
+check('日志里那一行真机判据', pack.includes('Log.i(TAG, "Toolchain: progress'), true)
+
+// ② 门户读数: 页面按这七个字段画 (少一个那一行就会漏字)
+for (const key of ['phase', 'percent', 'downloaded', 'total', 'running', 'text', 'note']) {
+  check(`门户读数里有 ${key}`, portalDevSrc.includes(`.put("${key}"`), true)
+}
+check('点下载先记一笔"开始了"', portalDevSrc.includes('ToolchainPack.begin("工具链 (直链)")'), true)
+check('进度那一句由同一处出', portalDevSrc.includes('toolchainProgressText(context, progress)'), true)
+
+// ③ 收尾: 成了 / 没成各有一条路 (少一条就是"下完也没有回音")
+check('成了那一档写 READY', (pack.match(/ToolchainProgress\.Phase\.READY/g) ?? []).length >= 2, true)
+check('没成那一档写 FAILED', (pack.match(/ToolchainProgress\.Phase\.FAILED/g) ?? []).length >= 3, true)
+check('收尾那一句人话进 note', /progress\.copy\(phase = phase, note = line\)/.test(pack), true)
+check('失败原因原样回给界面', /工具链包没下下来: /.test(pack), true)
+
 console.log(`\n${failures === 0 ? 'PASS' : 'FAIL'}: ${checks - failures}/${checks}`)
 process.exit(failures === 0 ? 0 : 1)

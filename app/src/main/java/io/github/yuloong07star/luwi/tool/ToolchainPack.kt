@@ -2,6 +2,9 @@ package io.github.yuloong07star.luwi.tool
 
 import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.yuloong07star.luwi.channel.LwForgeExec
 import io.github.yuloong07star.luwi.channel.PrivilegedChannel
 import okhttp3.OkHttpClient
@@ -9,6 +12,8 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
@@ -25,6 +30,10 @@ import java.util.zip.ZipInputStream
  *
  * 为什么这条比"装一个伴侣 APK"好: 工具链没有界面、也拿不到任何系统权限, 它需要的东西只是一块能被
  * shell uid 执行的磁盘. 做成 application 要多过一道系统安装门 (HyperOS 还要登录小米账号), 换来的却是零
+ *
+ * **进度 (2.8.1 #49)**: 三个跳里就"下"那一跳有可数的字节, 所以 [install] 收一个
+ * `(downloaded, total) -> Unit` (默认空实现, 老调用一个字节不用改), 同时把读数记进 [progress] ——
+ * 设置页那一行看前者, 门户抽屉 (页面轮询 `portalDev`) 看后者
  */
 internal object ToolchainPack {
 
@@ -59,6 +68,52 @@ internal object ToolchainPack {
         .readTimeout(180, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * 这一趟走到哪了 (2.8.1 #49)
+     *
+     * 写的是下载线程, 读的是主线程 (设置页那一行) 与桥线程 (门户抽屉): Compose 的 state 允许跨线程写,
+     * 写一次就排一次重组, 所以别在门面那一层再抄一份读数 —— 三处看到的必须是同一份
+     */
+    var progress: ToolchainProgress.Snapshot by mutableStateOf(ToolchainProgress.Snapshot())
+        private set
+
+    /**
+     * 当场记一份"开始了" (门户点下去那一刻用)
+     *
+     * 下载线程醒来之前那几十毫秒里, 页面已经开始轮询了 —— 不先写这一笔, 第一拍就会读到 IDLE 而把
+     * 轮询停掉, 症状又回到"点了没反应"
+     */
+    fun begin(label: String) {
+        progress = ToolchainProgress.Snapshot(ToolchainProgress.Phase.DOWNLOADING, 0L, 0L, "开始$label 了")
+    }
+
+    /**
+     * 记一份读数并叫一声
+     *
+     * 节流在 [ToolchainProgress.Reporter] 那一层 (按 1% / 256 KB), 这里每一笔都必须落: 换站
+     * (UNPACKING / STAGING) 与收尾那两笔一漏, 界面就停在"下载中 100%"上不动了
+     */
+    private fun emit(
+        phase: ToolchainProgress.Phase,
+        downloaded: Long,
+        total: Long,
+        onProgress: (Long, Long) -> Unit,
+    ) {
+        progress = ToolchainProgress.Snapshot(phase, downloaded, total, progress.note)
+        if (phase == ToolchainProgress.Phase.DOWNLOADING) {
+            // 真机判据读它: adb logcat -s LwToolchainPack | grep 'Toolchain: progress'
+            Log.i(TAG, "Toolchain: progress ${progress.percent}% ($downloaded/$total)")
+        }
+        onProgress(downloaded, total)
+    }
+
+    /** 收尾: 成了还是没成, 那一句人话就是 [progress] 的 note (门户"上一趟"那一行读它) */
+    private fun settle(phase: ToolchainProgress.Phase, line: String, onProgress: (Long, Long) -> Unit): String {
+        progress = progress.copy(phase = phase, note = line)
+        onProgress(progress.downloaded, progress.total)
+        return line
+    }
+
     /** 现在装好没有, 一句话 (设置页那一行与 `op=status` 都读它) */
     fun status(context: Context): String {
         val answer = forgeStatus(context) ?: return "工具链: 没装 (点一下下载)"
@@ -76,24 +131,35 @@ internal object ToolchainPack {
      * 下载 + 摊开 + 装进特权区, **阻塞**: 调用方放在 IO 上
      *
      * 已经装好就直接回一句 —— 不重下 113 MB
+     *
+     * @param onProgress 每过 1% 或 256 KB 叫一次 (已下字节, 总字节); 总长拿不到时第二个数是 0.
+     *   默认空实现: 「从文件导入」与 `lw_forge op=toolchain` 那些调用点一个字节都不用改
      */
-    fun install(context: Context, hosts: List<String> = DevTools.HOSTS): String {
+    fun install(
+        context: Context,
+        hosts: List<String> = DevTools.HOSTS,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+    ): String {
         val before = forgeStatus(context)?.output.orEmpty()
         if (before.lineSequence().any { it.trim() == "installed=true" }) {
-            return "工具链已经在: " + before.lineSequence().firstOrNull { it.startsWith("version=") }
+            val line = "工具链已经在: " + before.lineSequence().firstOrNull { it.startsWith("version=") }
                 .orEmpty().removePrefix("version=")
+            return settle(ToolchainProgress.Phase.READY, line, onProgress)
         }
         val root = context.getExternalFilesDir("toolchain-pack")
-            ?: return "这块设备上没有外部目录可放工具链包"
+            ?: return settle(ToolchainProgress.Phase.FAILED, "这块设备上没有外部目录可放工具链包", onProgress)
         root.mkdirs()
         val zip = File(root, DevTools.TOOLCHAIN_ASSET)
         val ready = zip.isFile && sha256(zip).equals(DevTools.TOOLCHAIN_SHA256, true)
         if (!ready) {
             val reasons = mutableListOf<String>()
             val urls = hosts.map { base -> "$base/${DevTools.TOOLCHAIN_ASSET}" }
+            // 点下去第一帧就得有东西: 续传时从 `.part` 已有的字节起算, 不从 0 再走一遍
+            val have = if (zip.isFile) zip.length() else 0L
+            emit(ToolchainProgress.Phase.DOWNLOADING, have, 0L, onProgress)
             for ((index, url) in urls.withIndex()) {
                 try {
-                    downloadResumable(url, zip)
+                    downloadResumable(url, zip, onProgress)
                     break
                 } catch (error: Throwable) {
                     Log.w(TAG, "download from $url failed: ${error.message}")
@@ -103,32 +169,58 @@ internal object ToolchainPack {
                 }
             }
             if (!zip.isFile || zip.length() == 0L) {
-                return "工具链包没下下来: " + reasons.distinct().joinToString("; ").ifBlank { "没有可用地址" }
+                val line = "工具链包没下下来: " + reasons.distinct().joinToString("; ").ifBlank { "没有可用地址" }
+                return settle(ToolchainProgress.Phase.FAILED, line, onProgress)
             }
         }
-        return installFromZip(context, zip)
+        return installFromZip(context, zip, onProgress)
     }
 
     /**
      * 拿一份**已经在盘上的** zip 去装 (设置页「从文件导入」与 [install] 共用这一条)
      *
      * 先验整包 sha256 再解 —— 一份 113 MB 的工具链里放的是会被当可执行件跑的东西, 这一条不能省
+     *
+     * 摊开与搬运这两跳没有可数的字节, 但**换站那两笔一定要报**: 113 MB 下完之后还要解几十秒,
+     * 界面上停在"下载中 100%"与"卡死了"分不出来
+     *
+     * @param onProgress 与 [install] 同一个回调 (这里只报换站与收尾那几笔)
      */
-    fun installFromZip(context: Context, zip: File): String {
-        if (!zip.isFile) return "这份 zip 不在: ${zip.absolutePath}"
+    fun installFromZip(
+        context: Context,
+        zip: File,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+    ): String {
+        if (!zip.isFile) {
+            return settle(ToolchainProgress.Phase.FAILED, "这份 zip 不在: ${zip.absolutePath}", onProgress)
+        }
         val digest = runCatching { sha256(zip) }.getOrDefault("")
         if (DevTools.TOOLCHAIN_SHA256.isNotBlank() && !digest.equals(DevTools.TOOLCHAIN_SHA256, true)) {
-            return "工具链包的 sha256 对不上: 这一份是 ${digest.take(16)}…, 要的是 ${DevTools.TOOLCHAIN_SHA256.take(16)}…"
+            val line = "工具链包的 sha256 对不上: 这一份是 ${digest.take(16)}…, " +
+                "要的是 ${DevTools.TOOLCHAIN_SHA256.take(16)}…"
+            return settle(ToolchainProgress.Phase.FAILED, line, onProgress)
         }
-        val root = zip.parentFile ?: return "这份 zip 没有落点"
+        val root = zip.parentFile
+            ?: return settle(ToolchainProgress.Phase.FAILED, "这份 zip 没有落点", onProgress)
         val unpacked = File(root, "unpacked")
+        emit(ToolchainProgress.Phase.UNPACKING, zip.length(), zip.length(), onProgress)
         val unzipped = runCatching { unzip(zip, unpacked) }.getOrElse {
-            return "工具链包解不开: ${it.message ?: it.javaClass.simpleName}"
+            return settle(
+                ToolchainProgress.Phase.FAILED,
+                "工具链包解不开: ${it.message ?: it.javaClass.simpleName}",
+                onProgress,
+            )
         }
         val manifest = runCatching { readManifest(File(unpacked, LwForgeExec.MANIFEST_NAME)) }.getOrElse {
-            return "包里的 ${LwForgeExec.MANIFEST_NAME} 读不动: ${it.message ?: it.javaClass.simpleName}"
+            return settle(
+                ToolchainProgress.Phase.FAILED,
+                "包里的 ${LwForgeExec.MANIFEST_NAME} 读不动: ${it.message ?: it.javaClass.simpleName}",
+                onProgress,
+            )
         }
-        if (manifest.files.isEmpty()) return "包里的清单是空的"
+        if (manifest.files.isEmpty()) {
+            return settle(ToolchainProgress.Phase.FAILED, "包里的清单是空的", onProgress)
+        }
         val payload = JSONObject()
             .put("source", unpacked.absolutePath)
             .put("version", manifest.version)
@@ -143,8 +235,13 @@ internal object ToolchainPack {
                 }
             })
         val service = PrivilegedChannel.ensure()
-            ?: return "要特权通道才能把工具链装进 ${LwForgeExec.TOOLCHAIN_DIRECTORY}: " +
-                (PrivilegedChannel.state().error ?: "没有原因")
+            ?: return settle(
+                ToolchainProgress.Phase.FAILED,
+                "要特权通道才能把工具链装进 ${LwForgeExec.TOOLCHAIN_DIRECTORY}: " +
+                    (PrivilegedChannel.state().error ?: "没有原因"),
+                onProgress,
+            )
+        emit(ToolchainProgress.Phase.STAGING, zip.length(), zip.length(), onProgress)
         val answer = service.linux(
             operation = "forge.stage",
             command = payload.toString(),
@@ -158,7 +255,9 @@ internal object ToolchainPack {
             zip.delete()
             unpacked.deleteRecursively()
         }
-        return answer.output.ifBlank { if (answer.code == 0) "工具链装好了" else "工具链没装成 (exit ${answer.code})" }
+        val line = answer.output.ifBlank { if (answer.code == 0) "工具链装好了" else "工具链没装成 (exit ${answer.code})" }
+        val phase = if (answer.code == 0) ToolchainProgress.Phase.READY else ToolchainProgress.Phase.FAILED
+        return settle(phase, line, onProgress)
     }
 
     /** 一次 `forge.status` 的结论 */
@@ -199,11 +298,17 @@ internal object ToolchainPack {
      *
      * 113 MB 在真机那条链路上**一次下不完** (2026-11-17 实测: 92 秒后 `unexpected end of stream`),
      * 所以这一条不是"再试一次"而是"从断点接着下" —— 与模型下载那两条同一个手法 (保留 `.part`, 发 Range)
+     *
+     * 续传那几轮是**同一条进度**: 每一轮都从 `target.length()` 接着报, 界面上不许倒回 0
+     * (2.8.1 #49; 节流与百分比都在 [ToolchainProgress] 那一份纯函数里)
      */
-    private fun downloadResumable(url: String, target: File) {
+    private fun downloadResumable(url: String, target: File, onProgress: (Long, Long) -> Unit) {
         requireHttps(url)
         var expected = -1L
         var attempt = 0
+        val reporter = ToolchainProgress.Reporter { downloaded, total ->
+            emit(ToolchainProgress.Phase.DOWNLOADING, downloaded, total, onProgress)
+        }
         while (attempt < ATTEMPTS) {
             attempt += 1
             val have = if (target.isFile) target.length() else 0L
@@ -219,11 +324,15 @@ internal object ToolchainPack {
                         val total = range.substringAfter('/', "-1").trim().toLongOrNull() ?: -1L
                         if (total > 0) expected = total
                         response.body.byteStream().use { input ->
-                            java.io.FileOutputStream(target, true).use { sink -> input.copyTo(sink) }
+                            java.io.FileOutputStream(target, true).use { sink ->
+                                pump(input, sink, have, expected, reporter)
+                            }
                         }
                     } else if (response.isSuccessful) {
                         expected = response.body.contentLength()
-                        target.outputStream().use { sink -> response.body.byteStream().use { it.copyTo(sink) } }
+                        response.body.byteStream().use { input ->
+                            target.outputStream().use { sink -> pump(input, sink, 0L, expected, reporter) }
+                        }
                     } else {
                         throw IllegalStateException("这个链接回了 ${response.code}")
                     }
@@ -248,6 +357,31 @@ internal object ToolchainPack {
             throw IllegalStateException("这不是一份 zip (头两个字节不是 PK)")
         }
         Log.i(TAG, "downloaded $url -> ${target.length()} bytes in $attempt attempt(s)")
+    }
+
+    /**
+     * 一块一块搬, 每搬一块问一次"要不要报"
+     *
+     * 不用 `copyTo` 是因为它不给中间点: 113 MB 会一路闷到收尾, 界面上一格都不动 —— 那正是
+     * 主人报的"点了没反应". [start] 是续传时已有的字节 (第一次进循环前先报一次)
+     */
+    private fun pump(
+        input: InputStream,
+        sink: OutputStream,
+        start: Long,
+        total: Long,
+        reporter: ToolchainProgress.Reporter,
+    ) {
+        val buffer = ByteArray(1 shl 16)
+        var written = start
+        reporter.feed(written, total)
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            sink.write(buffer, 0, read)
+            written += read
+            reporter.feed(written, total)
+        }
     }
 
     /** 解到 [destination]; 逐条挡穿越 —— 线上包也要当成不可信的东西 */
