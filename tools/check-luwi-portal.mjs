@@ -3730,17 +3730,20 @@ if (sendWiring.includes('sendGesture(sendPress') && sendWiring.includes("held.ac
 }
 // 长按投出去之后状态必须复位 (2026-11-19 审查): send() 同步把按钮置 disabled, 手指还按着时
 // pointerup 收不到 —— 不复位就卡在 `fired`, 之后每一次轻点都被判 'ignore', 正是这单要修的观感
-// 2.8.1 #50: 那条窗口兜底 **必须走冒泡** —— 捕获阶段抢在钮自己的 pointerup 前面, 每一次轻点都被
-// 清成 `cancel`, 症状就是「点发送没反应、只有回车能发」(见第三十节)
+// 2.8.1 #50: 复位与认领撤掉都收在 [sendSettle], 那条窗口兜底 **必须走冒泡** —— 捕获阶段抢在钮
+// 自己的 pointerup 前面, 每一次轻点都被清成 `cancel`, 症状就是「点发送没反应、只有回车能发」
+// (第三十节用真接线真跑这一段)
 const sendWindowFallback = sendWiring.slice(sendWiring.indexOf("window.addEventListener('pointerup'"))
-const sendFireReset = sliceFunction('fireSend')
-if (sendFireReset.includes('sendPress = { pressed: false, fired: false }')
+const settleSource = sliceFunction('sendSettle')
+if (settleSource.includes("sendGesture(sendPress, 'settle')")
+  && settleSource.includes('sendPress.latch !== true')
+  && sendWiring.includes('sendSettle()')
   && sendWindowFallback.includes('sendPress.pressed')
   && sendWindowFallback.includes('}, false)')
   && !sendWindowFallback.includes('}, true)')) {
-  notes.push('ok   长按投完复位 + 窗口冒泡兜底 (按钮被禁用也不丢抬起, 又不抢钮自己的 pointerup)')
+  notes.push('ok   抬起之后 sendSettle 撤认领 + 窗口冒泡兜底 (按钮被禁用也不丢抬起, 又不抢钮自己的 pointerup)')
 } else {
-  failures.push('client.js: 窗口那条 pointerup 兜底没走冒泡阶段 —— 捕获会抢在钮前面判 cancel, 每一次轻点都被吞')
+  failures.push('client.js: 抬起那一路没有 sendSettle / 窗口兜底没走冒泡 —— 认领会卡住或每一次轻点都被吞')
 }
 
 /**
@@ -3908,120 +3911,255 @@ if (identitySource !== '' && !/avatar = ''[\s\S]{0,600}?var photo = avatar !== '
 }
 expect('client.js', client, "'dsh.luwi.portal.mark2'")
 
-// ── 第三十节: 点发送钮真的投一句, "只有回车能发"到这里为止 (2.8.1 #50) ──────────────
+// ── 第三十节: 发送钮那一趟的真接线 (2.8.1 #50) ──────────────────────────────────
 //
 // 主人报的是"在门户里点发送消息没有反应, 只能用键盘的回车键". 病根是窗口那条 pointerup 兜底挂在
 // **捕获** 阶段: 捕获先于钮自己的监听器, 于是一次轻点先被判成 `cancel`、状态清空, 钮的 pointerup
-// 到手时 `pressed` 已经是 false —— 一路 'ignore', 只剩回车 (走 keydown, 一个 pointer 事件都不碰)
-// 能发. 四件钉住:
-// 1. 兜底走冒泡 (第二十八节已钉), 钮自己的 pointerup 先跑
-// 2. 点按另有一条 `click` 兜底: pointer 整条不到钮时, 浏览器合成的那一下也能把话发出去
-// 3. `sendLatch` 认领: 手势那一路投过的, 紧跟来的 `click` 判 'ignore' —— 一次轻点只投一句,
-//    长按投过 steer 之后那次抬起也不再补一句 queue
-// 4. 投递只有 [fireSend] 一个出口, 每发一句落一行 `LwSend` 读数 (真机 logcat 靠它数投了几次)
+// 到手时 `pressed` 已经是 false —— 一路 'ignore', 只剩回车 (走 keydown, 一个 pointer 事件都不碰) 能发
+//
+// 上一版的判据跑的是脚本里自写的副本 (`tap()` 自己数 fires), 真接线删一句照样全绿 (2.8.1 #50 审查
+// 抓到的那条). 这一版把**真监听器**搬进一台假 DOM 里跑: window 与钮各一份监听表, 捕获 → 目标 →
+// 冒泡的顺序照浏览器, 计时器是假的 (`advance` 推), `send` 是一本账. 于是
+// 1. 窗口兜底写回捕获阶段, 第一档就红 (capture 抢在钮前面判 cancel)
+// 2. `sendSettle` 撤不掉认领, 「连点三次」那一档只投两条, 也红
+// 3. 长按投过 steer 之后那一下 click 要是补投 queue, 也红
+// 4. 每投一句都必须留一行 `LwSend` 读数 (真机 logcat 靠它数投了几次)
 
-const clickActSource = sliceFunction('sendClickAct')
+const wiringFrom = client.indexOf('var sendPress = {')
+const wiringTo = client.indexOf('row.appendChild(els.send)')
+const sendFaithful = wiringFrom >= 0 && wiringTo > wiringFrom ? client.slice(wiringFrom, wiringTo) : ''
+const keydownFaithful = client.slice(client.indexOf("els.input.addEventListener('keydown'"),
+  client.indexOf("els.input.addEventListener('input'"))
+const reducerSource = sliceFunction('sendGesture')
 const fireSource = sliceFunction('fireSend')
-if (clickActSource === '' || fireSource === '') {
-  failures.push('client.js: 抽不出 sendClickAct / fireSend (发送钮那一趟的判据)')
+const holdLiteral = Number(grab(client, /var SEND_HOLD_MS = (\d+)/u))
+const slipLiteral = Number(grab(client, /var SEND_SLIP_PX = (\d+)/u))
+if (sendFaithful === '' || keydownFaithful === '' || reducerSource === '' || fireSource === '') {
+  failures.push('client.js: 抽不出发送钮那一段接线 / 回车监听 / sendGesture / fireSend')
 } else {
-  const sendClickAct = new Function(`${clickActSource}\nreturn sendClickAct`)()
-  const rows = [
-    ['手势那一路刚投过就不许再投', sendClickAct({ latch: true, pressed: false, fired: false }) === 'ignore'],
-    ['新的一下投一句', sendClickAct({ latch: false, pressed: false, fired: false }) === 'queue'],
-    ['pointerup 被吃掉 (还按着) 时这一下归 click', sendClickAct({ latch: false, pressed: true, fired: false }) === 'queue'],
-    ['没有状态也投 (兜底别把话吞了)', sendClickAct(null) === 'queue'],
-  ]
-  const broken = rows.filter((one) => one[1] !== true).map((one) => one[0])
-  if (broken.length === 0) notes.push('ok   sendClickAct: 手势投过就认领掉, 其余一律投一句')
-  else failures.push(`click 兜底的判据错了: ${broken.join(' / ')}`)
+  const sendGesture = new Function(`${reducerSource}\nreturn sendGesture`)()
 
-  // 投递的唯一出口: 复位 + 认领 + 一行 LwSend 读数, 三件事同在一处
-  if (fireSource.includes('sendLatch = true')
-    && fireSource.includes('sendPress = { pressed: false, fired: false }')
-    && fireSource.includes("console.log('[luwi-portal] LwSend: fire=' + String(mode))")
-    && /(^|[^.\w])send\(mode\)/u.test(fireSource)) {
-    notes.push('ok   fireSend: 复位按下态 + 记认领 + 落一行 LwSend 读数, 再交给 send')
-  } else {
-    failures.push('client.js: fireSend 没有把"复位 / 认领 / LwSend 读数"三件做全')
-  }
-
-  // 真值表: 用两个纯函数把监听器那一趟照跑一遍 (不复制第二份实现)
-  const gestureSource2 = sliceFunction('sendGesture')
-  const sendGesture = new Function(`${gestureSource2}\nreturn sendGesture`)()
-  const run = () => {
-    let press = { pressed: false, fired: false }
-    let latch = false
-    let fires = 0
-    const tap = (mode) => { latch = true; press = { pressed: false, fired: false }; fires += 1; return mode }
-    return {
-      down: () => {
-        latch = false
-        const one = sendGesture(press, 'down')
-        press = one.state
-        return one.act
+  /**
+   * 一台假 DOM: window 与钮 (还有输入框) 各一份监听表, 捕获 → 目标 → 冒泡照浏览器, 计时器由 advance 推
+   * @returns `{ els, win, sends, logs, press, advance, flush }`
+   */
+  function makeBench() {
+    const table = { win: [], btn: [], input: [] }
+    const timers = []
+    const sends = []
+    const logs = []
+    let now = 0
+    let seq = 0
+    const node = (bucket) => ({
+      addEventListener(type, fn, capture) {
+        table[bucket].push({ type, fn, capture: capture === true })
       },
-      // 手势那一路抬起: 'tap' 才投 queue, 投出去就复位 (与 fireSend 同一笔账)
-      up: () => {
-        const one = sendGesture(press, 'up')
-        press = one.state
-        return one.act === 'tap' ? tap('queue') : one.act
+      dispatch(type, props) {
+        const ev = Object.assign({ type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }, props || {})
+        const capture = table.win.filter((one) => one.type === type && one.capture === true)
+        const bubble = table.win.filter((one) => one.type === type && one.capture !== true)
+        if (bucket === 'win') {
+          // 目标就是窗口那一层: 两档都跑一次 (不重复)
+          for (const one of capture.concat(bubble)) one.fn(ev)
+        } else {
+          for (const one of capture) one.fn(ev)
+          for (const one of table[bucket]) if (one.type === type) one.fn(ev)
+          for (const one of bubble) one.fn(ev)
+        }
+        return ev
       },
-      // 550 ms 到点那一下
-      hold: () => {
-        const one = sendGesture(press, 'hold')
-        press = one.state
-        return one.act === 'hold' ? tap('steer') : one.act
-      },
-      click: () => {
-        const act = sendClickAct({ latch: latch, pressed: press.pressed, fired: press.fired })
-        if (act === 'queue') tap('queue')
-        else latch = false
-        return act
-      },
-      fires: () => fires,
+    })
+    const els = { send: node('btn'), input: node('input') }
+    const win = node('win')
+    const later = (fn, ms) => {
+      seq += 1
+      timers.push({ at: now + (Number(ms) || 0), fn, id: seq, dead: false })
+      return seq
     }
+    const drop = (id) => {
+      for (const one of timers) if (one.id === id) one.dead = true
+    }
+    const flush = () => {
+      for (;;) {
+        const due = timers.filter((one) => one.dead !== true && one.at <= now)
+          .sort((a, b) => a.at - b.at || a.id - b.id)[0]
+        if (!due) return
+        due.dead = true
+        due.fn()
+      }
+    }
+    const advance = (ms) => {
+      now += Number(ms) || 0
+      flush()
+    }
+    const build = new Function('els', 'window', 'send', 'SEND_HOLD_MS', 'SEND_SLIP_PX', 'console',
+      'setTimeout', 'clearTimeout', 'sendGesture', 'pressTimer',
+      `${sendFaithful}\n${keydownFaithful}\nreturn function () { return sendPress }`)
+    const press = build(els, win, (mode) => sends.push(mode), holdLiteral, slipLiteral,
+      { log: (line) => logs.push(String(line)) }, later, drop, sendGesture, null)
+    return { els, win, sends, logs, press, advance, flush }
   }
-  // 连点两次: 两下各投 1 句 (按下—抬起—再按下 不许卡在 ignore)
-  const twice = run()
-  const firstTap = [twice.down(), twice.up(), twice.click()]
-  const secondTap = [twice.down(), twice.up(), twice.click()]
-  if (firstTap.join(',') === 'arm,queue,ignore' && secondTap.join(',') === 'arm,queue,ignore'
-    && twice.fires() === 2) {
-    notes.push('ok   连点两次发送钮: 两次都投 queue, click 兜底不重复投 (共 2 条)')
-  } else {
-    failures.push(`连点两次那一路判错了: ${firstTap.join(' -> ')} / ${secondTap.join(' -> ')} / 投了 ${String(twice.fires())}`)
-  }
-  // 长按: 只有 steer 一句, 抬起与紧跟的 click 都不补 queue
-  const held = run()
-  const holdActs = [held.down(), held.hold(), held.up(), held.click()]
-  if (holdActs.join(',') === 'arm,steer,ignore,ignore' && held.fires() === 1) {
-    notes.push('ok   长按 550 ms: 只投 steer 一句, 抬起与 click 都不补 queue')
-  } else {
-    failures.push(`长按那一路判错了: ${holdActs.join(' -> ')} / 投了 ${String(held.fires())}`)
-  }
-  // pointer 那一路整条不来: 只有浏览器合成的 click —— 这一句也得出去
-  const onlyClick = run()
-  if (onlyClick.click() === 'queue' && onlyClick.fires() === 1) {
-    notes.push('ok   pointer 整条不到钮时, 合成的 click 也把这一句发出去')
-  } else {
-    failures.push('click 兜底没把话发出去 (pointer 事件丢了就真的点不动)')
-  }
-}
 
-// 监听器全走 [fireSend]: 谁都不许直接调 send('queue') / send('steer')
-if (/send\('queue'\)/u.test(sendWiring) || /send\('steer'\)/u.test(sendWiring)) {
-  failures.push('client.js: 发送钮的监听器还在直接调 send —— 复位与 LwSend 读数会漏')
-} else if (sendWiring.includes("fireSend('queue')") && sendWiring.includes("fireSend('steer')")
-  && sendWiring.includes("els.send.addEventListener('click'")) {
-  notes.push('ok   三个 pointer 监听器 + click 兜底都从 fireSend 出去')
-} else {
-  failures.push('client.js: 发送钮没接上 click 兜底 / 没走 fireSend')
+  const same = (list, want) => list.join(',') === want.join(',')
+  const firedLines = (bench) => bench.logs.filter((one) => one.indexOf('LwSend: fire=') >= 0).length
+  const said = (bench, text) => bench.logs.some((one) => one.indexOf(text) >= 0)
+
+  // 一档: 轻点一下 (pointer 到齐 + 浏览器合成的 click), 多补一发 pointerup 也不许投第二句
+  // 断言里带 `gesture=tap`: 只靠 click 兜底投出去也算"那条手势链是死的" (窗口兜底写回捕获就是这个样)
+  const oneTap = makeBench()
+  oneTap.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  oneTap.els.send.dispatch('pointerup')
+  oneTap.els.send.dispatch('pointerup')
+  oneTap.els.send.dispatch('click')
+  oneTap.flush()
+  if (same(oneTap.sends, ['queue']) && said(oneTap, 'LwSend: gesture=tap') && oneTap.press().latch !== true) {
+    notes.push('ok   轻点一下: 手势那一路投 1 句 queue (多补的抬起与那一下 click 都认领掉)')
+  } else {
+    failures.push(`轻点一下投成了 ${oneTap.sends.join(',') || '0 条'} (手势日志 ${said(oneTap, 'gesture=tap') ? '有' : '没有'})`)
+  }
+
+  // 连点三次: 三次各投 1 句 —— 每一下都要能投, 不许交替吞掉
+  const threeTap = makeBench()
+  for (let i = 0; i < 3; i += 1) {
+    threeTap.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+    threeTap.els.send.dispatch('pointerup')
+    threeTap.els.send.dispatch('click')
+    threeTap.flush()
+  }
+  if (same(threeTap.sends, ['queue', 'queue', 'queue']) && firedLines(threeTap) === 3) {
+    notes.push('ok   连点三次: 三次各投 1 句 (共 3 条), 每次都落一行 LwSend')
+  } else {
+    failures.push(`连点三次投成了 ${threeTap.sends.join(',') || '0 条'} (LwSend ${String(firedLines(threeTap))} 行)`)
+  }
+
+  // 按住 550 ms: 只投 steer, 抬起与随后的 click 都不补 queue
+  const held = makeBench()
+  held.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  held.advance(holdLiteral)
+  held.els.send.dispatch('pointerup')
+  held.els.send.dispatch('click')
+  held.flush()
+  if (same(held.sends, ['steer'])) notes.push('ok   按住 550 ms: 只投 1 句 steer, 抬起与随后的 click 都不补 queue')
+  else failures.push(`按住那一路投成了 ${held.sends.join(',') || '0 条'}`)
+
+  // 按住之后滑走 (2.8.1 #50 审查): 挪过 8 px 撤掉这一趟, 计时器到点也不许投
+  const slip = makeBench()
+  slip.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  slip.advance(300)
+  slip.els.send.dispatch('pointermove', { clientX: 0, clientY: slipLiteral + 2 })
+  slip.advance(300)
+  slip.els.send.dispatch('pointerup')
+  slip.flush()
+  if (same(slip.sends, [])) notes.push(`ok   按住后滑走 ${String(slipLiteral)} px 以上: 计时器撤掉, 一条都不投`)
+  else failures.push(`滑走那一路投成了 ${slip.sends.join(',')}`)
+
+  // pointer 整条不来, 只剩浏览器合成的 click: 每一下都是独立的轻点, 一下一条
+  const clickOnly = makeBench()
+  for (let i = 0; i < 3; i += 1) {
+    clickOnly.els.send.dispatch('click')
+    clickOnly.flush()
+  }
+  if (same(clickOnly.sends, ['queue', 'queue', 'queue'])) {
+    notes.push('ok   pointer 整条不来时: click x3 各投 1 条 (共 3 条, 不许交替吞掉)')
+  } else {
+    failures.push(`只剩 click 那一路投成了 ${clickOnly.sends.join(',') || '0 条'}`)
+  }
+
+  // 投递成功那一拍按钮被置 disabled, 同一趟的 click **不会来** —— 认领必须由 sendSettle 自己撤,
+  // 否则下一次轻点被判 'ignore' 吞掉 (2.8.1 #50 审查: 每两次只投一条)
+  const stale = makeBench()
+  stale.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  stale.els.send.dispatch('pointerup')   // 手势那一路投一句, click 被 disabled 吃掉, 一个都不补
+  stale.flush()
+  stale.els.send.dispatch('click')       // 下一次轻点 (pointer 那一路没来)
+  stale.flush()
+  if (same(stale.sends, ['queue', 'queue']) && stale.press().latch !== true) {
+    notes.push('ok   上一趟没有 click 来认领也不许吞下一次轻点 (sendSettle 撤掉认领)')
+  } else {
+    failures.push(`认领没撤: 第二次轻点被吞 (投了 ${stale.sends.join(',') || '0 条'})`)
+  }
+
+  // 按钮被置 disabled 之后 pointerup 不再送到它身上 (Chromium 不给 disabled 控件派发 pointer 事件):
+  // 窗口兜底要把这一趟收掉, 否则 `pressed` 永远停在 true, 下一次按下连计时器都挂不上
+  const lostUp = makeBench()
+  lostUp.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  lostUp.win.dispatch('pointerup')
+  lostUp.flush()
+  lostUp.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  lostUp.els.send.dispatch('pointerup')
+  lostUp.els.send.dispatch('click')
+  lostUp.flush()
+  const arms = lostUp.logs.filter((one) => one.indexOf('LwSend: gesture=arm') >= 0).length
+  if (arms === 2 && same(lostUp.sends, ['queue'])) {
+    notes.push('ok   抬起丢给窗口那一趟也收干净: 下一次按下照样 arm, 并投 1 句')
+  } else {
+    failures.push(`抬起丢了之后第二次按下只 arm 了 ${String(arms)} 次 (投了 ${lostUp.sends.join(',') || '0 条'})`)
+  }
+
+  // 回车与点钮同一根链: 回车投 1 条, 紧接着点钮还要能投 (回车不欠任何 click 认领)
+  const enter = makeBench()
+  enter.els.input.dispatch('keydown', { key: 'Enter', shiftKey: false })
+  enter.flush()
+  enter.els.send.dispatch('click')
+  enter.flush()
+  if (same(enter.sends, ['queue', 'queue'])) {
+    notes.push('ok   回车投 1 条 queue, 紧接着点钮仍能投 (两条出口同一本账)')
+  } else {
+    failures.push(`回车那一路投成了 ${enter.sends.join(',') || '0 条'}`)
+  }
+
+  // 投递只有 [fireSend] 一个出口: 谁都不许自己调 send, 每发一句都要有 LwSend 读数
+  const dispatchOnly = sendFaithful + keydownFaithful
+  if (/(^|[^.\w])send\('(queue|steer)'\)/u.test(dispatchOnly) || !fireSource.includes("console.log('[luwi-portal] LwSend: fire='")) {
+    failures.push('client.js: 发送钮那几路还在直接调 send (读数与复位会漏)')
+  } else if (sendFaithful.includes("fireSend('queue')") && sendFaithful.includes("fireSend('steer')")
+    && sendFaithful.includes("els.send.addEventListener('click'")) {
+    notes.push('ok   pointer 三路 + click 兜底 + 回车都从 fireSend 出去, 每发一句一行 LwSend')
+  } else {
+    failures.push('client.js: 发送钮没接上 click 兜底 / 没走 fireSend')
+  }
 }
 expect('client.js', client, "console.log('[luwi-portal] LwSend: gesture='")
 // 手指抖一下不许被浏览器判成滚动 (那一趟会来 pointercancel, 这一下就白按了)
 expect('client.js', client, "'touch-action:none;transform:translateY(-2px)}'")
 
+// ── 第三十一节: 回车与点钮同一根链, 没绑定也不静默 (2.8.1 #50) ────────────────────
+//
+// 三件钉住:
+// 1. 一次 `pointerup` 只投一次 / 按着时第二根手指不许投两次 (第三十节的假 DOM 真跑)
+// 2. `click` 与 `keydown(Enter)` 走同一个状态机、同一处投递 [fireSend]: 谁也不许自己调 send
+// 3. 这一场还没挂上 (`binding === undefined`) 时留一句提示, 不静默 return
+//    (静默 return 就是"点了发送什么都不发生"那条观感的另一半)
+
+const enterHelper = sliceFunction('enterSend')
+if (enterHelper === '') {
+  failures.push('client.js: 抽不出 enterSend (回车那一路)')
+} else if (!enterHelper.includes("sendGesture(sendPress, 'enter')") || !enterHelper.includes('fireSend(')) {
+  failures.push('client.js: 回车没走 sendGesture + fireSend (与点钮分家了)')
+} else if (/(^|[^.\w])send\(/u.test(enterHelper)) {
+  failures.push('client.js: 回车还在直接调 send —— 绕过了 fireSend 那一处收口')
+} else {
+  notes.push('ok   回车 = sendGesture(enter) -> fireSend —— 与点钮同一台状态机、同一处投递')
+}
+if (!keydownFaithful.includes('enterSend()')) {
+  failures.push('client.js: 输入框的 keydown 没接上 enterSend')
+} else if (/(^|[^.\w])send\('(queue|steer)'\)/u.test(keydownFaithful)) {
+  failures.push('client.js: 回车还在直接调 send —— 绕过了 fireSend 那一处收口')
+} else {
+  notes.push('ok   回车走 enterSend, 不再自己调 send')
+}
+
+if (!sendSource.includes('if (binding === undefined)')) {
+  failures.push('client.js: send 里找不到"这一场还没挂上"那一支')
+} else {
+  const bindBranch = sendSource.slice(sendSource.indexOf('if (binding === undefined)'))
+  if (bindBranch.includes("showNote('这一场还没挂上, 等一下再发', true)")
+    && bindBranch.includes("console.log('[luwi-portal] send skipped")) {
+    notes.push('ok   这一场没挂上时留一句提示 + 一行日志 (不静默 return)')
+  } else {
+    failures.push('client.js: 这一场没挂上时静默 return —— 点了发送屏上什么都不说')
+  }
+}
 // ── 读数 ──────────────────────────────────────────────────────────────────────
 
 for (const note of notes) console.log(note)

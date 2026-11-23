@@ -1762,6 +1762,8 @@ window.__ModuleLoader__.load({
       var sendFails = []
       /** 发送钮按住多久算长按 (长按 = steer, 轻点 = queue; 见 [sendGesture]) */
       var SEND_HOLD_MS = 550
+      /** 按住之后挪过这么多 px 就当"这不是按住发送", 这一趟作废 (钮上有 touch-action:none, 得自己看) */
+      var SEND_SLIP_PX = 8
       /**
        * 这一次投递还没落进 dsh 快照时, 屏上先占那一行 (2.8.1 #33)
        *
@@ -5921,50 +5923,59 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 发送钮那一次按下的判据 (2.8.1 #33): 一次 pointerdown→pointerup 只投一次
+       * 发送钮那一趟的完整状态机 (2.8.1 #33 起, 2.8.1 #50 扩到 click / enter / settle)
        *
-       * 纯函数, 判据工具直接抽出来真跑。轻点 = `queue`, 按住到点 = `steer`, 长按之后那次抬起
-       * **不再**投 queue —— 以前靠"计时器有没有被清掉"当记号, 多一根手指 (第二次 pointerdown 覆盖了
-       * 计时器 id) 就会变成两次投递
-       * @param state `{pressed, fired}` 上一拍的状态 (不改它)
-       * @param event `down` / `hold` / `up` / `cancel`
-       * @returns `{state, act}`; act: `arm` 挂计时器 / `hold` 投 steer / `tap` 投 queue / `disarm` 撤计时器 / `ignore`
+       * 纯函数, 真监听器只负责把事件喂进来 —— 判据工具把这一个函数抽出来, 配一台假 DOM 跑**真接线**
+       * (check-luwi-portal 第三十 / 三十一节). 三格状态:
+       * `pressed` 手指还按着 / `fired` 这一趟已经投过 / `latch` 还欠一次 `click` 认领
+       *
+       * 为什么要有 `latch`: 一次轻点在 WebView 里连来 pointerdown → pointerup → click 三下, 手势那一路
+       * 已经投了一句, 紧跟的 `click` 必须判 'ignore'; 而 pointer 那一路整条不来时只剩合成的 `click`,
+       * 那时 `latch` 是 false, 它自己投一句 —— 两条路加起来正好一句
+       * 为什么要有 `settle`: 投递成功那一拍按钮被置 disabled (Chromium 不给 disabled 控件派发 click),
+       * 同一趟的 `click` 根本不会来, `latch` 就永远停在 true, 下一次轻点会被它吞掉 (2.8.1 #50 审查)
+       * @param state `{pressed, fired, latch}` 上一拍 (不改它)
+       * @param event `down` / `hold` / `up` / `cancel` / `click` / `enter` / `settle`
+       * @returns `{state, act}`; act: `arm` 挂计时器 / `hold` 投 steer / `tap` 投 queue / `queue` 投
+       *   queue (click / enter 那两路) / `disarm` 撤计时器 / `ignore` 什么都不投
        */
       function sendGesture(state, event) {
         var pressed = state !== null && state !== undefined && state.pressed === true
         var fired = state !== null && state !== undefined && state.fired === true
+        var latch = state !== null && state !== undefined && state.latch === true
+        var same = { pressed: pressed, fired: fired, latch: latch }
         if (event === 'down') {
-          // 已经按着就不再挂第二个计时器 (第二根手指不许变成第二次投递)
-          if (pressed) return { state: { pressed: true, fired: fired }, act: 'ignore' }
-          return { state: { pressed: true, fired: false }, act: 'arm' }
+          // 已经按着就不再挂第二个计时器 (第二根手指不许变成第二次投递); 新的一下也不许被上一趟的认领挡住
+          if (pressed) return { state: same, act: 'ignore' }
+          return { state: { pressed: true, fired: false, latch: false }, act: 'arm' }
         }
         if (event === 'hold') {
-          if (!pressed || fired) return { state: { pressed: pressed, fired: fired }, act: 'ignore' }
-          return { state: { pressed: true, fired: true }, act: 'hold' }
+          if (!pressed || fired) return { state: same, act: 'ignore' }
+          return { state: { pressed: false, fired: true, latch: true }, act: 'hold' }
         }
         if (event === 'up') {
-          if (!pressed) return { state: { pressed: false, fired: false }, act: 'ignore' }
-          if (fired) return { state: { pressed: false, fired: false }, act: 'ignore' }
-          return { state: { pressed: false, fired: false }, act: 'tap' }
+          // 已经投过 (长按那一路) 或还没按过: 抬起什么都不投, 但**认领不许丢** —— 同一趟的 click 还没来
+          if (!pressed) return { state: same, act: 'ignore' }
+          if (fired) return { state: { pressed: false, fired: true, latch: true }, act: 'ignore' }
+          return { state: { pressed: false, fired: true, latch: true }, act: 'tap' }
         }
-        return { state: { pressed: false, fired: false }, act: pressed ? 'disarm' : 'ignore' }
-      }
-
-      /**
-       * 发送钮那一下 `click` 要不要投 (2.8.1 #50)
-       *
-       * 纯函数, 判据工具直接抽出来真跑 (check-luwi-portal 第三十节). 「点发送没反应、只有回车能发」
-       * 有两个来源: ① 窗口那条 pointerup 兜底写成了捕获阶段, 抢在钮自己的 pointerup 前面把这一次
-       * 按下清成 `cancel`, 于是每一次轻点都判 'ignore'; ② pointer 那一路整条没送到钮上 (WebView
-       * 把这一趟判成手势 / 钮中途被置 disabled). 所以点按另开一条 `click` 兜底, 而"一次轻点只投一
-       * 句"由 `latch` 认领: 手势那一路刚投过的, 紧跟来的 `click` 判 'ignore'
-       * @param state `{latch, pressed, fired}`; latch = 本次按下已经投出去、还欠一次 click 认领
-       * @returns `queue` 投一句 / `ignore` 手势那一路已经投过 (再投就是两句)
-       */
-      function sendClickAct(state) {
-        if (state === null || state === undefined) return 'queue'
-        if (state.latch === true) return 'ignore'
-        return 'queue'
+        if (event === 'click') {
+          // 手势那一路刚投过: 这一下是同一次按下的尾巴, 认领掉, 再投就是两句
+          if (latch) return { state: { pressed: false, fired: false, latch: false }, act: 'ignore' }
+          // pointer 那一路没来: 这一下 click 自己就是一次轻点 (每一下都是独立的轻点, 不许交替吞掉)
+          return { state: { pressed: false, fired: true, latch: false }, act: 'queue' }
+        }
+        if (event === 'enter') {
+          // 回车与那颗钮走同一处投递, 但它不欠任何 click 认领: 回车之后手一伸去点钮, 那一下仍要能投
+          return { state: { pressed: false, fired: false, latch: false }, act: 'queue' }
+        }
+        if (event === 'cancel') {
+          // 滑走 / 被系统打断: 这一趟不投, 认领也一起撤 (没有 click 会跟着来)
+          if (!pressed) return { state: same, act: 'ignore' }
+          return { state: { pressed: false, fired: true, latch: false }, act: 'disarm' }
+        }
+        // settle: 这一趟已经走完 (同一拍那一下 click 认领过了, 或者钮被置 disabled 没有 click 来)
+        return { state: { pressed: false, fired: false, latch: false }, act: 'ignore' }
       }
 
       function kv(key, value) {
@@ -8342,9 +8353,12 @@ window.__ModuleLoader__.load({
           // 敲键盘就是"我要打字": 那颗长按计时器当场作废
           if (pressTimer !== null) clearTimeout(pressTimer)
           pressTimer = null
+          // **回车与那颗发送钮走同一个出口** (2.8.1 #50): 一条 [enterSend] → 同一台状态机 →
+          // 同一处 [fireSend] → `send`, 读数 / 复位 / 认领三件事两条路一模一样. 回车那一路不欠
+          // 任何 `click` 认领: 发完手一伸去点钮, 那一下仍然照投
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault()
-            send('queue')
+            enterSend()
           }
         })
         els.input.addEventListener('input', function () {
@@ -8508,11 +8522,13 @@ window.__ModuleLoader__.load({
         els.send.innerHTML = SEND_ICON
         els.send.disabled = true
         // 轻点 = queue, 按住到点 = steer (2.8.1 #33): 一次按下只许投一次 —— 判据全在 [sendGesture]
-        // 那个纯函数里, 这里只负责挂计时器与调 send
-        var sendPress = { pressed: false, fired: false }
+        // 那个纯函数里, 这里只负责喂事件、挂计时器与调 send (2.8.1 #50: click / 回车也进同一台状态机)
+        var sendPress = { pressed: false, fired: false, latch: false }
         var sendTimer
-        // 本次按下已经投出去、还欠一次 `click` 认领 (2.8.1 #50): 见 [sendClickAct]
-        var sendLatch = false
+        // 按住之后手指挪出去多少就当"这不是按住发送" (2.8.1 #50 审查): 钮上有 touch-action:none,
+        // 浏览器不会替我们把这一趟判成滚动, 所以位移得自己看
+        var sendSlipX = 0
+        var sendSlipY = 0
         /** 抬起 / 撤掉计时器一处收口: 状态机与计时器必须一起复位, 否则下一次按下会被判 'ignore' */
         function endSendPress(event) {
           var step = sendGesture(sendPress, event)
@@ -8524,17 +8540,13 @@ window.__ModuleLoader__.load({
           return step
         }
         /**
-         * 投递的唯一收口 (2.8.1 #50): 三个监听器与 `click` 兜底都从这里出去
+         * 投递的唯一收口 (2.8.1 #50): 回车、pointer 三路与 `click` 兜底全从这里出去
          *
-         * 投出去就复位按下态 —— `send()` 同步把按钮置 disabled, 手指还按着时表单项收不到 pointerup,
-         * 不复位就卡在 `fired`, 此后每次轻点都判 'ignore' (屏上又是「按了没反应」). 这一发还记进
-         * `sendLatch`: 紧随其后的 `click` 兜底靠它认领, 于是一次轻点只投一句
-         * 每发一句留一行读数: 真机上 `adb logcat | grep LwSend` 就能数清投了几次
+         * 状态机已经判过"这一下该投", 这里只管撤计时器、落一行读数、交给 `send`. 每发一句一行:
+         * 真机上 `adb logcat | grep LwSend` 就能数清投了几次
          * @param mode `queue` (轻点 / 回车) / `steer` (按住到点)
          */
         function fireSend(mode) {
-          sendLatch = true
-          sendPress = { pressed: false, fired: false }
           if (sendTimer !== undefined) {
             clearTimeout(sendTimer)
             sendTimer = undefined
@@ -8542,12 +8554,31 @@ window.__ModuleLoader__.load({
           console.log('[luwi-portal] LwSend: fire=' + String(mode))
           send(mode)
         }
-        els.send.addEventListener('pointerdown', function () {
-          // 新的一下: 上一下欠的 `click` 认领作废 (否则连点第二次会被它挡掉)
-          sendLatch = false
+        /**
+         * 这一趟按下走完就撤掉认领 (2.8.1 #50 审查抓到的那条)
+         *
+         * 投递成功那一拍按钮被置 disabled, 同一趟的 `click` 不会来了 —— 不撤的话 `latch` 停在 true,
+         * 下一次轻点被判 'ignore' 吞掉 (每两次只投一条). 挂在 0 ms 计时器上: 同一拍里那一下 `click`
+         * 先到、先认领, 计时器后到才清. `latch` 已经为假时什么都不做 (新的按下已经开始了)
+         */
+        function sendSettle() {
+          setTimeout(function () {
+            if (sendPress.latch !== true) return
+            sendPress = sendGesture(sendPress, 'settle').state
+          }, 0)
+        }
+        /** 回车那一路 (2.8.1 #50): 与那颗钮同一台状态机、同一处投递, 但不认领任何 click */
+        function enterSend() {
+          var step = sendGesture(sendPress, 'enter')
+          sendPress = step.state
+          if (step.act === 'queue') fireSend('queue')
+        }
+        els.send.addEventListener('pointerdown', function (event) {
           var step = sendGesture(sendPress, 'down')
           sendPress = step.state
           if (step.act !== 'arm') return
+          sendSlipX = Number(event && event.clientX) || 0
+          sendSlipY = Number(event && event.clientY) || 0
           console.log('[luwi-portal] LwSend: gesture=arm')
           sendTimer = setTimeout(function () {
             sendTimer = undefined
@@ -8555,7 +8586,6 @@ window.__ModuleLoader__.load({
             sendPress = held.state
             if (held.act === 'hold') {
               console.log('[luwi-portal] LwSend: gesture=hold')
-              // **投出去就复位** (2.8.1 #33 审查): 见 [fireSend]
               fireSend('steer')
             }
           }, SEND_HOLD_MS)
@@ -8564,26 +8594,34 @@ window.__ModuleLoader__.load({
           var step = endSendPress('up')
           console.log('[luwi-portal] LwSend: gesture=' + step.act)
           if (step.act === 'tap') fireSend('queue')
+          sendSettle()
         })
         els.send.addEventListener('pointercancel', function () {
           var step = endSendPress('cancel')
           console.log('[luwi-portal] LwSend: gesture=' + step.act)
+          sendSettle()
+        })
+        // 按住之后滑走: 挪过 8 px 就撤掉这一趟 (不然手指滑到别处停下, 550 ms 一到仍然投一句 steer)
+        els.send.addEventListener('pointermove', function (event) {
+          if (sendPress.pressed !== true) return
+          var dx = (Number(event && event.clientX) || 0) - sendSlipX
+          var dy = (Number(event && event.clientY) || 0) - sendSlipY
+          if (Math.sqrt(dx * dx + dy * dy) <= SEND_SLIP_PX) return
+          var step = endSendPress('cancel')
+          console.log('[luwi-portal] LwSend: slip=' + step.act)
+          sendSettle()
         })
         /* 点按兜底 (2.8.1 #50) —— 「在门户里点发送没反应, 只有敲回车能发」那条的正解
          *
          * 那一颗钮在真机上会整条丢 pointer 事件 (WebView 把这一趟判成手势, 或者钮中途被置 disabled),
-         * 那时只剩浏览器自己合成的 `click`. 一次轻点只许投一句: 手势那一路刚投过的由 [sendClickAct]
-         * 认领掉 (`sendLatch`), 两条路加起来正好一句 —— 而 pointer 整条不来时, 这一条也能把话发出去
+         * 那时只剩浏览器自己合成的 `click`. 一次轻点只许投一句: 手势那一路刚投过的由 [sendGesture] 的
+         * `latch` 认领掉, 两条路加起来正好一句 —— 而 pointer 整条不来时, 每一下 `click` 都自己投一句
          */
         els.send.addEventListener('click', function () {
-          var act = sendClickAct({ latch: sendLatch, pressed: sendPress.pressed, fired: sendPress.fired })
-          console.log('[luwi-portal] LwSend: click=' + act)
-          if (act !== 'queue') {
-            sendLatch = false
-            return
-          }
-          // 手势那一路要是还按着 (pointerup 被吃掉), 这一下归 click: 先把那次按下收干净再投
-          endSendPress('cancel')
+          var step = sendGesture(sendPress, 'click')
+          sendPress = step.state
+          console.log('[luwi-portal] LwSend: click=' + step.act)
+          if (step.act !== 'queue') return
           fireSend('queue')
         })
         // 按钮被置 disabled 之后 pointerup 不再送到它身上 (Chromium 不给 disabled 控件派发 pointer 事件):
@@ -8592,9 +8630,11 @@ window.__ModuleLoader__.load({
         // 「点发送没反应、只能敲回车」就是这一行写错了阶段
         window.addEventListener('pointerup', function () {
           if (sendPress.pressed) endSendPress('cancel')
+          sendSettle()
         }, false)
         window.addEventListener('pointercancel', function () {
           if (sendPress.pressed) endSendPress('cancel')
+          sendSettle()
         }, false)
         row.appendChild(els.send)
 
