@@ -142,9 +142,8 @@ internal object ToolchainPack {
     ): String {
         val before = forgeStatus(context)?.output.orEmpty()
         if (before.lineSequence().any { it.trim() == "installed=true" }) {
-            val line = "工具链已经在: " + before.lineSequence().firstOrNull { it.startsWith("version=") }
-                .orEmpty().removePrefix("version=")
-            return settle(ToolchainProgress.Phase.READY, line, onProgress)
+            // 已经装好就不重下 113 MB: 收尾念的也是特权侧那一句「已就绪 <版本>」(与真装完同一个口径)
+            return settle(ToolchainProgress.Phase.READY, status(context), onProgress)
         }
         val root = context.getExternalFilesDir("toolchain-pack")
             ?: return settle(ToolchainProgress.Phase.FAILED, "这块设备上没有外部目录可放工具链包", onProgress)
@@ -255,10 +254,21 @@ internal object ToolchainPack {
             zip.delete()
             unpacked.deleteRecursively()
         }
-        val line = answer.output.ifBlank { if (answer.code == 0) "工具链装好了" else "工具链没装成 (exit ${answer.code})" }
+        // 收尾那一句尽量说"装到哪儿了": 特权侧自己报 `installed=true` 就念它那句「已就绪 <版本>」
+        // (2.8.1 #49 的验收就是「结束变已安装」), 认不出再用搬运那一行的回执
+        val staged = answer.code == 0 && installedNow(context)
+        val line = when {
+            answer.code != 0 -> answer.output.ifBlank { "工具链没装成 (exit ${answer.code})" }
+            staged -> status(context)
+            else -> answer.output.ifBlank { "工具链装好了" }
+        }
         val phase = if (answer.code == 0) ToolchainProgress.Phase.READY else ToolchainProgress.Phase.FAILED
         return settle(phase, line, onProgress)
     }
+
+    /** 问一次特权侧"现在装好没有" (通道不在线 / 还没装都算没装) */
+    private fun installedNow(context: Context): Boolean =
+        forgeStatus(context)?.output?.lineSequence()?.any { it.trim() == "installed=true" } == true
 
     /** 一次 `forge.status` 的结论 */
     private data class Status(val code: Int, val output: String)

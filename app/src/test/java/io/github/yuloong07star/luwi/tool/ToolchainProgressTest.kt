@@ -134,4 +134,43 @@ class ToolchainProgressTest {
         assertEquals(25, settled.percent)
         assertEquals("工具链装好了", settled.note)
     }
+
+    /* ── 收尾两档 ───────────────────────────────────────────────────────── */
+
+    /**
+     * 失败那一档: 原因原样留在 note 上, 读数不再算"在跑"
+     *
+     * 界面两条路都靠它: 设置页那一行把这一句交给 `said`, 门户抽屉的「上一趟」那一行念同一个 note
+     * (没有它, 下完 113 MB 却装不上就是"进度条停在 100% 然后没了")
+     */
+    @Test
+    fun `失败那一档带上原因`() {
+        val line = "工具链包没下下来: ghproxy.net: unexpected end of stream"
+        val failed = ToolchainProgress.Snapshot(
+            phase = ToolchainProgress.Phase.FAILED,
+            downloaded = 40L * 1024 * 1024,
+            total = packBytes,
+            note = line,
+        )
+        assertFalse(failed.running)
+        assertEquals(line, failed.note)
+        // 失败时已下的那一段也照实报 (40 / 113 MB 约 35%, 人看得见"断在哪一格")
+        assertEquals(35, failed.percent)
+    }
+
+    /**
+     * 取消 / 重来那一档: 读数回到 IDLE, 已下字节清零、note 空
+     *
+     * 这一档的语义是"一个字节都不算": 门面下一次再按要能从 0% 重新走 (条上不许留着上一次的 100%)
+     */
+    @Test
+    fun `取消那一档回到一个字节不留`() {
+        val cancelled = ToolchainProgress.Snapshot()
+        assertEquals(ToolchainProgress.Phase.IDLE, cancelled.phase)
+        assertEquals(0L, cancelled.downloaded)
+        assertEquals(0L, cancelled.total)
+        assertEquals("", cancelled.note)
+        assertEquals(0, cancelled.percent)
+        assertFalse(cancelled.running)
+    }
 }

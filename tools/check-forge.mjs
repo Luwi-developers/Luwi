@@ -140,6 +140,8 @@ check('成了那一档写 READY', (pack.match(/ToolchainProgress\.Phase\.READY/g
 check('没成那一档写 FAILED', (pack.match(/ToolchainProgress\.Phase\.FAILED/g) ?? []).length >= 3, true)
 check('收尾那一句人话进 note', /progress\.copy\(phase = phase, note = line\)/.test(pack), true)
 check('失败原因原样回给界面', /工具链包没下下来: /.test(pack), true)
+// 验收要的是「结束变已安装」: 装完不靠 exit code 自说自话, 要特权侧 `installed=true` 那一份读数
+check('装完认特权侧那句已就绪', /val staged = answer\.code == 0 && installedNow\(context\)/.test(pack), true)
 
 console.log(`\n${failures === 0 ? 'PASS' : 'FAIL'}: ${checks - failures}/${checks}`)
 process.exit(failures === 0 ? 0 : 1)
