@@ -90,6 +90,13 @@ class LwPrivilegedService(private val context: Context?) : Binder() {
                 display.release(displayId)
             }
 
+            // 应用那一侧对账用: 报现在host着哪几块 (进程重启 / 崩掉之后这份就是"一块都没有")
+            LwServiceProtocol.DISPLAY_LIST -> answering(data, reply) {
+                val hosted = display.ids()
+                writeInt(hosted.size)
+                hosted.forEach { writeInt(it) }
+            }
+
             LwServiceProtocol.INPUT_TAP -> answering(data, reply) {
                 val displayId = data.readInt()
                 val x = data.readFloat()

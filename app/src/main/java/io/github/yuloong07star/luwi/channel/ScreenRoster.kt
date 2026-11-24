@@ -29,16 +29,34 @@ internal object ScreenRoster {
         current.filterNot { it.displayId == displayId }
 
     /**
+     * 没给名字的那块叫什么: 「虚拟屏 1」「虚拟屏 2」…, 取第一个**现在没人用**的号
+     *
+     * 按"第几块"算是不行的: 关掉 2 号再建一块, 按块数又会得到「虚拟屏 2」—— 面板上两行同名, 人分不出
+     * 谁是谁。所以按"哪个号空着"挑
+     */
+    fun defaultLabel(current: List<ScreenState>): String {
+        for (index in 1..(MAX_SCREENS + 1)) {
+            val candidate = "虚拟屏 $index"
+            if (current.none { it.label == candidate }) return candidate
+        }
+        return "虚拟屏 ${current.size + 1}"
+    }
+
+    /**
      * 还能不能再建一块; 不能时给的是那一句**给模型看的话**
      *
      * 说的是"去关一块再回来", 不是"我先关掉最老的" —— 关哪一块是人的事: 屏上可能正跑着他要的东西,
      * 而单槽时代"建新的就把旧的一起带走"正是这一版要撤掉的
+     *
+     * @param building 已经交给特权进程、还没拿到 id 的那几块 (同时两次建屏时, 只数名单会放进第五块)
      */
-    fun capacityProblem(current: List<ScreenState>): String? {
-        if (current.size < MAX_SCREENS) return null
+    fun capacityProblem(current: List<ScreenState>, building: Int = 0): String? {
+        val held = current.size + building
+        if (held < MAX_SCREENS) return null
         val names = current.joinToString(", ") { "\"${it.label}\" (displayId ${it.displayId})" }
-        return "this device already hosts ${current.size} virtual screens, which is as many as it holds" +
-            " at once ($names) - release the one you are done with (lw_screen_release) and ask again," +
-            " rather than trying to build a fifth"
+        val others = if (building > 0) " and $building more being built" else ""
+        return "this device already hosts ${current.size} virtual screens$others, which is as many as it" +
+            " holds at once ($names) - release the one you are done with (lw_screen_release) and ask" +
+            " again, rather than trying to build one more"
     }
 }

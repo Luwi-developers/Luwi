@@ -146,32 +146,44 @@ internal object PortalMenu {
         ).filter { it.enabled }
     }
 
+    /**
+     * 点了一行: 执行
+     *
+     * 2026-11-24 审查 blocker: 屏那两行是按前缀认的 (`screen-` / `screen-release-`), 而
+     * `screen-window` 也以 `screen-` 开头 —— 前缀那条 `when` 排前面时, 小窗那一行会被它接住,
+     * `displayIdOf` 认不出「window」于是静默什么都不做 (小窗开关像是死的)。所以**先按整串认**(空态 /
+     * 小窗 / 触摸 / 菜单那几件), 剩下的才当屏那两行: 一条 id 只可能落到一处
+     */
     private fun run(context: Context, id: String) {
-        when {
-            id == "screens" || id == "none" -> Unit
-            // 2026-11-24 (2.8.1 #52): 屏那几行按 displayId 点名 —— 释放只掉那一块, 选中只换预览
-            id.startsWith(ScreenMenu.RELEASE) -> onScreen(id) { screen ->
-                VirtualScreen.release(screen, byUser = true)
-            }
-            id.startsWith(ScreenMenu.SELECT) -> onScreen(id) { screen ->
-                VirtualScreen.toggle(screen)
-            }
-            id == "screen-window" -> ScreenWindow.hidden = !ScreenWindow.hidden
-            id == "touch" -> PreviewControl.set(context, !PreviewControl.allowed)
+        when (id) {
+            "screens", "none" -> Unit
+            "screen-window" -> ScreenWindow.hidden = !ScreenWindow.hidden
+            "touch" -> PreviewControl.set(context, !PreviewControl.allowed)
             // 页面那一行「开发」(排在探索下面) 走这里: 落一个掷标, 由 HostScreen 弹原生面板
-            id == "dev" -> PortalAsk.ask(PortalAsk.Target.DEV)
-            id == "sync" -> PortalTerminal.open(context)
-            id == "tavern" -> PortalAsk.ask(PortalAsk.Target.TAVERN)
+            "dev" -> PortalAsk.ask(PortalAsk.Target.DEV)
+            "sync" -> PortalTerminal.open(context)
+            "tavern" -> PortalAsk.ask(PortalAsk.Target.TAVERN)
             // 与球菜单那一条同一句: 方向由页面报上来的 `PortalState.open` 决定
-            id == "portal" -> PortalState.run?.invoke(
+            "portal" -> PortalState.run?.invoke(
                 if (PortalState.open) {
                     "window.__LUWI_PORTAL__ && window.__LUWI_PORTAL__.hide()"
                 } else {
                     "window.__LUWI_PORTAL__ && window.__LUWI_PORTAL__.show()"
                 },
             )
-            id == "feedback" -> PortalAsk.ask(PortalAsk.Target.FEEDBACK)
-            id == "settings" -> PortalAsk.ask(PortalAsk.Target.SETTINGS)
+            "feedback" -> PortalAsk.ask(PortalAsk.Target.FEEDBACK)
+            "settings" -> PortalAsk.ask(PortalAsk.Target.SETTINGS)
+            // 2026-11-24 (2.8.1 #52): 屏那几行按 displayId 点名 —— 释放只掉那一块, 选中只换预览
+            else -> {
+                val released = ScreenMenu.displayIdOf(id, ScreenMenu.RELEASE)
+                val chosen = ScreenMenu.displayIdOf(id, ScreenMenu.SELECT)
+                when {
+                    released != null -> onScreen(released) { screen ->
+                        VirtualScreen.release(screen, byUser = true)
+                    }
+                    chosen != null -> onScreen(chosen) { screen -> VirtualScreen.toggle(screen) }
+                }
+            }
         }
     }
 
@@ -179,15 +191,12 @@ internal object PortalMenu {
     // 开关本身只在设置页那一段翻 (改完仍要重启 host 才生效, 那一段自己会做)
 
     /**
-     * 一行屏上的动作: 把 id 里的 displayId 认回来, 找到那一块, 交给 [block]
+     * 屏那两行 (按 displayId 认出来的那个数) 里的一行动作: 找到那一块, 交给 [block]
      *
-     * 认不出 / 那一块已经不在 (别处刚关掉) 就什么都不做 —— 面板下一拍会画新清单, 不能拿一个猜出来的
-     * id 去关屏
+     * 那一块已经不在 (别处刚关掉) 就什么都不做 —— 面板下一拍会画新清单, 不能拿一个过期的号去关屏
      */
-    private fun onScreen(id: String, block: (ScreenState) -> Unit) {
-        val prefix = if (id.startsWith(ScreenMenu.RELEASE)) ScreenMenu.RELEASE else ScreenMenu.SELECT
-        val wanted = ScreenMenu.displayIdOf(id, prefix) ?: return
-        VirtualScreen.screens.firstOrNull { it.displayId == wanted }?.let(block)
+    private fun onScreen(displayId: Int, block: (ScreenState) -> Unit) {
+        VirtualScreen.screens.firstOrNull { it.displayId == displayId }?.let(block)
     }
 
     private fun encode(items: List<Item>): String {

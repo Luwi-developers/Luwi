@@ -77,6 +77,15 @@ class ScreenMenuTest {
     }
 
     @Test
+    fun `小窗那一行不会被当成分屏的行`() {
+        // 2026-11-24 审查 blocker: `screen-window` 也以 `screen-` 开头, 认成屏那一行就会静默吃掉它
+        assertNull(ScreenMenu.displayIdOf("screen-window", ScreenMenu.SELECT))
+        assertNull(ScreenMenu.displayIdOf("screen-window", ScreenMenu.RELEASE))
+        // 它也不该出现在屏那几行里 (面板上小窗是固定的一行, 不随屏数走)
+        assertTrue(ScreenMenu.rows(two, selectedId = -1).none { it.id == "screen-window" })
+    }
+
+    @Test
     fun `一块屏两行的 id 都带着它自己的 displayId`() {
         val rows = ScreenMenu.rows(two, selectedId = -1)
 

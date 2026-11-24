@@ -1,6 +1,7 @@
 package io.github.yuloong07star.luwi.channel
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,5 +70,36 @@ class ScreenRosterTest {
         assertTrue(said.contains("lw_screen_release"))
         assertTrue(said.contains("\"开发台\" (displayId 7)"))
         assertTrue(said.contains("displayId 13"))
+    }
+
+    @Test
+    fun `还在建的那几块也算进上限`() {
+        val three = listOf(screen(7, "a"), screen(9, "b"), screen(11, "c"))
+
+        // 三块 + 一块在建 = 到顶: 只数名单的话 (3 < 4) 会放进第四块, 而那正是并发建屏时的漏洞
+        assertNull(ScreenRoster.capacityProblem(three, building = 0))
+        assertTrue(ScreenRoster.capacityProblem(three, building = 1) != null)
+        assertTrue(ScreenRoster.capacityProblem(three, building = 1)!!.contains("1 more being built"))
+    }
+
+    @Test
+    fun `缺省名取第一个空着的号, 关掉再建不会重名`() {
+        // 建了一块 (虚拟屏 1), 又建一块 (虚拟屏 2), 关掉 2 号那块之后再建:
+        // 按"第几块"算会又得到「虚拟屏 2」, 面板上两行同名
+        val one = screen(7, "虚拟屏 1")
+
+        assertEquals("虚拟屏 2", ScreenRoster.defaultLabel(listOf(one)))
+        assertEquals("虚拟屏 1", ScreenRoster.defaultLabel(listOf(screen(9, "开发台"))))
+        // 1 号空出来就先用 1 号, 不是永远往后加
+        assertEquals("虚拟屏 1", ScreenRoster.defaultLabel(listOf(screen(9, "虚拟屏 2"))))
+    }
+
+    @Test
+    fun `四块都用过缺省名时缺省名仍然唯一`() {
+        val named = (1..ScreenRoster.MAX_SCREENS).map { screen(it, "虚拟屏 $it") }
+
+        val next = ScreenRoster.defaultLabel(named)
+
+        assertFalse(named.any { it.label == next })
     }
 }
