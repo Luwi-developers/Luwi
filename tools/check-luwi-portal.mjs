@@ -4042,16 +4042,39 @@ if (sendFaithful === '' || keydownFaithful === '' || reducerSource === '' || fir
   if (same(held.sends, ['steer'])) notes.push('ok   按住 550 ms: 只投 1 句 steer, 抬起与随后的 click 都不补 queue')
   else failures.push(`按住那一路投成了 ${held.sends.join(',') || '0 条'}`)
 
-  // 按住之后滑走 (2.8.1 #50 审查): 挪过 8 px 撤掉这一趟, 计时器到点也不许投
+  // 按住之后滑走 (2.8.1 #50 审查第二轮): 挪过 SEND_SLIP_PX 就作废这一趟 —— 计时器到点不许投,
+  // **浏览器补来的那一下 click 也不许投**. 小位移 (slop 之内) 时浏览器仍当轻点, 那种情况要投一句
   const slip = makeBench()
   slip.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
   slip.advance(300)
   slip.els.send.dispatch('pointermove', { clientX: 0, clientY: slipLiteral + 2 })
   slip.advance(300)
   slip.els.send.dispatch('pointerup')
+  slip.els.send.dispatch('click')   // 浏览器那点小位移仍会补这一发
   slip.flush()
-  if (same(slip.sends, [])) notes.push(`ok   按住后滑走 ${String(slipLiteral)} px 以上: 计时器撤掉, 一条都不投`)
-  else failures.push(`滑走那一路投成了 ${slip.sends.join(',')}`)
+  if (same(slip.sends, []) && said(slip, 'LwSend: slip=disarm') && firedLines(slip) === 0) {
+    notes.push(`ok   按住后滑走 ${String(slipLiteral)} px 以上: 计时器撤掉, 补来的 click 也不投 (0 条)`)
+  } else {
+    failures.push(`滑走那一路投成了 ${slip.sends.join(',') || '0 条'} (LwSend ${String(firedLines(slip))} 行)`)
+  }
+  // 我们作废那一档不许比浏览器的 tap-cancel 位移 (9~15 px) 小, 否则"我们作废了、浏览器又补一发 click"
+  if (slipLiteral >= 16) {
+    notes.push(`ok   滑走阈值 ${String(slipLiteral)} px >= 浏览器 tap-cancel 的 15 px (两档同源)`)
+  } else {
+    failures.push(`滑走阈值 ${String(slipLiteral)} px 比浏览器 tap-cancel 的 9~15 px 小 —— 滑走仍会被补一发 click`)
+  }
+  // 小位移 (slop 之内) 不动这一趟: 抬起照投 1 句, 补来的 click 由认领吃掉
+  const nudge = makeBench()
+  nudge.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  nudge.els.send.dispatch('pointermove', { clientX: 0, clientY: 4 })
+  nudge.els.send.dispatch('pointerup')
+  nudge.els.send.dispatch('click')
+  nudge.flush()
+  if (same(nudge.sends, ['queue']) && said(nudge, 'LwSend: gesture=tap')) {
+    notes.push('ok   4 px 抖一下不算滑走: 这一趟照投 1 句 (只有超过阈值才作废)')
+  } else {
+    failures.push(`4 px 抖动那一路投成了 ${nudge.sends.join(',') || '0 条'}`)
+  }
 
   // pointer 整条不来, 只剩浏览器合成的 click: 每一下都是独立的轻点, 一下一条
   const clickOnly = makeBench()

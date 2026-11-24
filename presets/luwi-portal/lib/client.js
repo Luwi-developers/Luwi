@@ -1762,8 +1762,15 @@ window.__ModuleLoader__.load({
       var sendFails = []
       /** 发送钮按住多久算长按 (长按 = steer, 轻点 = queue; 见 [sendGesture]) */
       var SEND_HOLD_MS = 550
-      /** 按住之后挪过这么多 px 就当"这不是按住发送", 这一趟作废 (钮上有 touch-action:none, 得自己看) */
-      var SEND_SLIP_PX = 8
+      /**
+       * 按住之后挪过这么多 px 就当"这不是点按 / 不是按住发送", 这一趟作废
+       *
+       * **不许比浏览器的 tap-cancel 位移小** (实测 9~15 px): 比它小的话, 位移落在两者之间时我们作废、
+       * 浏览器仍当轻点并补一发 `click`, 那一发就又会投一句 —— 症状正是"按住滑走照样发出去".
+       * 定在 16 px (≥ 15) 之后两档同源: 我们作废 ⇒ 浏览器也不会给 click; 我们没作废 ⇒ 它给的
+       * click 本来就算一次轻点 (2.8.1 #50 审查第二轮)
+       */
+      var SEND_SLIP_PX = 16
       /**
        * 这一次投递还没落进 dsh 快照时, 屏上先占那一行 (2.8.1 #33)
        *
@@ -5923,19 +5930,23 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 发送钮那一趟的完整状态机 (2.8.1 #33 起, 2.8.1 #50 扩到 click / enter / settle)
+       * 发送钮那一趟的完整状态机 (2.8.1 #33 起, 2.8.1 #50 扩到 click / enter / void / settle)
        *
        * 纯函数, 真监听器只负责把事件喂进来 —— 判据工具把这一个函数抽出来, 配一台假 DOM 跑**真接线**
-       * (check-luwi-portal 第三十 / 三十一节). 三格状态:
-       * `pressed` 手指还按着 / `fired` 这一趟已经投过 / `latch` 还欠一次 `click` 认领
+       * (check-luwi-portal 第三十 / 三十一节). 四格状态:
+       * `pressed` 手指还按着 / `fired` 这一趟已经投过 / `latch` 还欠一次 `click` 认领 /
+       * `dead` 这一趟已经作废 (滑走), 紧随其后的 `click` 一律不投
        *
        * 为什么要有 `latch`: 一次轻点在 WebView 里连来 pointerdown → pointerup → click 三下, 手势那一路
        * 已经投了一句, 紧跟的 `click` 必须判 'ignore'; 而 pointer 那一路整条不来时只剩合成的 `click`,
        * 那时 `latch` 是 false, 它自己投一句 —— 两条路加起来正好一句
        * 为什么要有 `settle`: 投递成功那一拍按钮被置 disabled (Chromium 不给 disabled 控件派发 click),
        * 同一趟的 `click` 根本不会来, `latch` 就永远停在 true, 下一次轻点会被它吞掉 (2.8.1 #50 审查)
-       * @param state `{pressed, fired, latch}` 上一拍 (不改它)
-       * @param event `down` / `hold` / `up` / `cancel` / `click` / `enter` / `settle`
+       * 为什么要有 `dead`: 按住之后滑出去这一趟不该投, 而浏览器的 tap-cancel 位移只有 9~15 px ——
+       * 我们作废那一档 (`SEND_SLIP_PX`) 定在它上面, 所以"小位移 + 松手"浏览器仍当轻点、会给一发
+       * `click`, 那一发必须被 `dead` 吃掉, 否则滑走照样投一句 (2.8.1 #50 审查第二轮)
+       * @param state `{pressed, fired, latch, dead}` 上一拍 (不改它)
+       * @param event `down` / `hold` / `up` / `cancel` / `void` / `click` / `enter` / `settle`
        * @returns `{state, act}`; act: `arm` 挂计时器 / `hold` 投 steer / `tap` 投 queue / `queue` 投
        *   queue (click / enter 那两路) / `disarm` 撤计时器 / `ignore` 什么都不投
        */
@@ -5943,39 +5954,48 @@ window.__ModuleLoader__.load({
         var pressed = state !== null && state !== undefined && state.pressed === true
         var fired = state !== null && state !== undefined && state.fired === true
         var latch = state !== null && state !== undefined && state.latch === true
-        var same = { pressed: pressed, fired: fired, latch: latch }
+        var dead = state !== null && state !== undefined && state.dead === true
+        var same = { pressed: pressed, fired: fired, latch: latch, dead: dead }
         if (event === 'down') {
           // 已经按着就不再挂第二个计时器 (第二根手指不许变成第二次投递); 新的一下也不许被上一趟的认领挡住
           if (pressed) return { state: same, act: 'ignore' }
-          return { state: { pressed: true, fired: false, latch: false }, act: 'arm' }
+          return { state: { pressed: true, fired: false, latch: false, dead: false }, act: 'arm' }
         }
         if (event === 'hold') {
           if (!pressed || fired) return { state: same, act: 'ignore' }
-          return { state: { pressed: false, fired: true, latch: true }, act: 'hold' }
+          return { state: { pressed: false, fired: true, latch: true, dead: false }, act: 'hold' }
         }
         if (event === 'up') {
           // 已经投过 (长按那一路) 或还没按过: 抬起什么都不投, 但**认领不许丢** —— 同一趟的 click 还没来
           if (!pressed) return { state: same, act: 'ignore' }
-          if (fired) return { state: { pressed: false, fired: true, latch: true }, act: 'ignore' }
-          return { state: { pressed: false, fired: true, latch: true }, act: 'tap' }
+          if (fired) return { state: { pressed: false, fired: true, latch: true, dead: false }, act: 'ignore' }
+          return { state: { pressed: false, fired: true, latch: true, dead: false }, act: 'tap' }
+        }
+        if (event === 'void') {
+          // 滑走 / 判定为不是一次点按: 这一趟作废, 认领一起撤, 但**立一个 `dead`** ——
+          // 浏览器那点小位移仍会补一发 click, 那一发不许投
+          if (!pressed) return { state: same, act: 'ignore' }
+          return { state: { pressed: false, fired: true, latch: false, dead: true }, act: 'disarm' }
         }
         if (event === 'click') {
+          // 这一趟已经作废 (滑走): 浏览器补来的那一下不投
+          if (dead) return { state: { pressed: false, fired: false, latch: false, dead: false }, act: 'ignore' }
           // 手势那一路刚投过: 这一下是同一次按下的尾巴, 认领掉, 再投就是两句
-          if (latch) return { state: { pressed: false, fired: false, latch: false }, act: 'ignore' }
+          if (latch) return { state: { pressed: false, fired: false, latch: false, dead: false }, act: 'ignore' }
           // pointer 那一路没来: 这一下 click 自己就是一次轻点 (每一下都是独立的轻点, 不许交替吞掉)
-          return { state: { pressed: false, fired: true, latch: false }, act: 'queue' }
+          return { state: { pressed: false, fired: true, latch: false, dead: false }, act: 'queue' }
         }
         if (event === 'enter') {
           // 回车与那颗钮走同一处投递, 但它不欠任何 click 认领: 回车之后手一伸去点钮, 那一下仍要能投
-          return { state: { pressed: false, fired: false, latch: false }, act: 'queue' }
+          return { state: { pressed: false, fired: false, latch: false, dead: false }, act: 'queue' }
         }
         if (event === 'cancel') {
-          // 滑走 / 被系统打断: 这一趟不投, 认领也一起撤 (没有 click 会跟着来)
+          // 被系统打断 / 按钮中途被置 disabled: 这一趟不投, 认领一起撤 —— 作废那一档另走 'void'
           if (!pressed) return { state: same, act: 'ignore' }
-          return { state: { pressed: false, fired: true, latch: false }, act: 'disarm' }
+          return { state: { pressed: false, fired: true, latch: false, dead: false }, act: 'disarm' }
         }
         // settle: 这一趟已经走完 (同一拍那一下 click 认领过了, 或者钮被置 disabled 没有 click 来)
-        return { state: { pressed: false, fired: false, latch: false }, act: 'ignore' }
+        return { state: { pressed: false, fired: false, latch: false, dead: false }, act: 'ignore' }
       }
 
       function kv(key, value) {
@@ -8559,11 +8579,11 @@ window.__ModuleLoader__.load({
          *
          * 投递成功那一拍按钮被置 disabled, 同一趟的 `click` 不会来了 —— 不撤的话 `latch` 停在 true,
          * 下一次轻点被判 'ignore' 吞掉 (每两次只投一条). 挂在 0 ms 计时器上: 同一拍里那一下 `click`
-         * 先到、先认领, 计时器后到才清. `latch` 已经为假时什么都不做 (新的按下已经开始了)
+         * 先到、先认领, 计时器后到才清. `latch` 与 `dead` 都为假时什么都不做 (新的按下已经开始了)
          */
         function sendSettle() {
           setTimeout(function () {
-            if (sendPress.latch !== true) return
+            if (sendPress.latch !== true && sendPress.dead !== true) return
             sendPress = sendGesture(sendPress, 'settle').state
           }, 0)
         }
@@ -8601,15 +8621,17 @@ window.__ModuleLoader__.load({
           console.log('[luwi-portal] LwSend: gesture=' + step.act)
           sendSettle()
         })
-        // 按住之后滑走: 挪过 8 px 就撤掉这一趟 (不然手指滑到别处停下, 550 ms 一到仍然投一句 steer)
+        // 按住之后滑走: 挪过 SEND_SLIP_PX 就作废这一趟 (不然手指滑到别处停下, 550 ms 一到仍然投一句
+        // steer). 判成 'void' 而不是 'cancel': 浏览器那点小位移还会补一发 click, 那一发也得一并吃掉.
+        // **这里不挂 sendSettle**: 作废标记要一直留到这一趟真的结束 (抬手那一拍), 否则手指还按着、
+        // 计时器先到, 标记先清, 抬手补来的 click 照样投一句
         els.send.addEventListener('pointermove', function (event) {
           if (sendPress.pressed !== true) return
           var dx = (Number(event && event.clientX) || 0) - sendSlipX
           var dy = (Number(event && event.clientY) || 0) - sendSlipY
           if (Math.sqrt(dx * dx + dy * dy) <= SEND_SLIP_PX) return
-          var step = endSendPress('cancel')
+          var step = endSendPress('void')
           console.log('[luwi-portal] LwSend: slip=' + step.act)
-          sendSettle()
         })
         /* 点按兜底 (2.8.1 #50) —— 「在门户里点发送没反应, 只有敲回车能发」那条的正解
          *
