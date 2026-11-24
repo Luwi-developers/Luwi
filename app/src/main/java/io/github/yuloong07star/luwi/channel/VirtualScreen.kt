@@ -92,6 +92,24 @@ object VirtualScreen {
      */
     data class Sheet(val shot: Shot, val columns: Int, val rows: Int)
 
+    /**
+     * 名册这一份状态的锁 (2026-11-24 审查 blocker, 2.8.1 #52)
+     *
+     * 建屏在 [worker] 上, 释放与选中在调用方线程上 (主线程 / 桥的请求线程): 两个线程同时做"读一份
+     * 名单, 改, 写回"时, 后写的那一份会把前一份盖掉 —— 症状是建了两块而名单里只剩一块, 或者刚放掉的
+     * 那块又被写回来。名单 / 选中 / 帧源 / 已关账四处都只在这把锁里改
+     *
+     * 锁里只做内存操作: binder 往返与 `FrameCache.close()` 一律在外面 (那两样都会等)
+     */
+    private val lock = Any()
+
+    /**
+     * 已经交给特权进程、id 还没回来的那几块
+     *
+     * 上限按"名单里的 + 正在建的"算: 只数名单的话, 两次并发建屏都会看到还有空位, 结果多出一块
+     */
+    private var building = 0
+
     /** Every screen the device is hosting, in the order they were made */
     var screens: List<ScreenState> by mutableStateOf(emptyList())
         private set
@@ -211,34 +229,46 @@ object VirtualScreen {
         val density = if (dpi > 0) dpi else metrics.densityDpi
         Log.i(TAG, "asking for a ${pixelsWide}x$pixelsHigh screen at ${density}dpi named ${name ?: "(none)"}")
         return try {
+            // 建一块屏就是让合成器分配一块全屏 buffer: 尺寸是调用方随手写的数, 与 resize 同一道闸
+            // (以前只有 resize 有, 建屏这条路能把一个手写的尺寸直接交给系统)
+            requireSize(pixelsWide, "width")
+            requireSize(pixelsHigh, "height")
             var made: ScreenState? = null
             worker.submit {
-                // 到顶就说清楚: 这是"能不能再建一块"唯一的闸 (单槽撤掉之后没人替它把关)
-                ScreenRoster.capacityProblem(screens)?.let { throw IllegalStateException(it) }
-                val service = requireService()
                 val frame = FrameCache(pixelsWide, pixelsHigh)
+                // 名册里"这一块正在建"要从**过了上限那道闸**算起, 到 id 回来为止
+                var reserved = false
                 try {
+                    val service = requireService()
+                    // 先对一次账: 特权进程重启过的话, 名单里那几块早就不在了 —— 不对账就会拿死屏占着
+                    // 上限, 于是一句"去关一块再回来"而那块根本关不掉
+                    reconcileWith(service)
+                    // 到顶就说清楚: 这是"能不能再建一块"唯一的闸 (单槽撤掉之后没人替它把关)
+                    synchronized(lock) {
+                        ScreenRoster.capacityProblem(screens, building)?.let { throw IllegalStateException(it) }
+                        building += 1
+                    }
+                    reserved = true
                     // 这个面从建屏那一刻就交上去: 预览可能过很久才挂上, 也可能一直不挂, 而屏从
                     // 存在的那一刻起就该有画面 —— 有画面才有窗口, 窗口才是工具找得到它的东西
                     val id = service.createDisplay(pixelsWide, pixelsHigh, density, frame.surface)
-                    val screen = ScreenState(
-                        id,
-                        pixelsWide,
-                        pixelsHigh,
-                        density,
-                        label(name, screens.size + 1),
-                    )
-                    frames[id] = frame
-                    // 追加, 不替换: 面板与 `lw_screen` 里的先后就是建出来的先后
-                    screens = ScreenRoster.withAdded(screens, screen)
-                    selected = screen
-                    lastError = null
+                    val label = synchronized(lock) { label(name, screens) }
+                    val screen = ScreenState(id, pixelsWide, pixelsHigh, density, label)
+                    synchronized(lock) {
+                        frames[id] = frame
+                        // 追加, 不替换: 面板与 `lw_screen` 里的先后就是建出来的先后
+                        screens = ScreenRoster.withAdded(screens, screen)
+                        selected = screen
+                        lastError = null
+                    }
                     // 记下这块屏多大: 重启之后 [ReadyCard] 照着它重建, 而不是赌设备默认尺寸
                     application?.let { RecoveryStore.remember(it, screen) }
                     made = screen
                 } catch (problem: Throwable) {
                     frame.close()
                     throw problem
+                } finally {
+                    if (reserved) synchronized(lock) { building -= 1 }
                 }
             }.get(CREATE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             made
@@ -289,14 +319,19 @@ object VirtualScreen {
                     next.close()
                     throw problem
                 }
-                frames.remove(screen.displayId)?.close()
-                frames[screen.displayId] = next
-                // 预览还是同一块面, 换了帧源要重新挂上去, 否则预览停在上一帧
-                surfaces[screen.displayId]?.let { next.mirror(it) }
                 val updated = screen.copy(width = pixelsWide, height = pixelsHigh, dpi = density)
-                screens = screens.map { if (it.displayId == screen.displayId) updated else it }
-                if (selected?.displayId == screen.displayId) selected = updated
-                lastError = null
+                val previous = synchronized(lock) {
+                    val old = frames.remove(screen.displayId)
+                    frames[screen.displayId] = next
+                    screens = screens.map { if (it.displayId == screen.displayId) updated else it }
+                    if (selected?.displayId == screen.displayId) selected = updated
+                    lastError = null
+                    // 预览还是同一块面, 换了帧源要重新挂上去, 否则预览停在上一帧
+                    surfaces[screen.displayId]?.let { surface -> next.mirror(surface) }
+                    old
+                }
+                // reader 的释放会等它自己的回调线程: 放在锁外面, 免得主线程那一侧被这一下挡着
+                previous?.close()
                 // 记下这块屏现在多大: 重启之后 [ReadyCard] 要照着这个尺寸把它重建回来, 而不是
                 // 赌设备默认尺寸 (有人特意换过比例的屏, 重建成别的比例就是另一块屏了)
                 application?.let { RecoveryStore.remember(it, updated) }
@@ -319,13 +354,12 @@ object VirtualScreen {
     }
 
     /**
-     * What to call a screen: the name its creator gave it, or a plain one when it said none
+     * 名字: 调用方给的那个, 或者 [ScreenRoster.defaultLabel] 挑的那个还没人用的号
      *
-     * 没给名字的那几块不能都叫「虚拟屏」: 屏可以有多块之后, 面板上两行同名就是两行分不出谁是谁 ——
-     * 于是缺省名字带上它是第几块 (与特权进程给合成器那个 "Luwi N" 同一个序号口径)
+     * 缺省名不能按"第几块"算 —— 关掉 2 号再建一块, 按块数又会得到「虚拟屏 2」, 面板上两行同名
      */
-    private fun label(name: String?, index: Int): String =
-        name?.trim().orEmpty().ifEmpty { "虚拟屏 $index" }
+    private fun label(name: String?, screens: List<ScreenState>): String =
+        name?.trim().orEmpty().ifEmpty { ScreenRoster.defaultLabel(screens) }
 
     /** Show one screen, or stop showing the one that is already showing */
     fun toggle(screen: ScreenState) {
@@ -341,12 +375,14 @@ object VirtualScreen {
      * refuse until it is turned back on
      */
     fun setAcceptsControl(screen: ScreenState, accepts: Boolean) {
-        screens = screens.map {
-            if (it.displayId == screen.displayId) it.copy(acceptsControl = accepts) else it
-        }
-        // 选中的那个是列表里的一份旧拷贝, 不跟着换菜单里就还是旧状态
-        if (selected?.displayId == screen.displayId) {
-            selected = screens.firstOrNull { it.displayId == screen.displayId }
+        synchronized(lock) {
+            screens = screens.map {
+                if (it.displayId == screen.displayId) it.copy(acceptsControl = accepts) else it
+            }
+            // 选中的那个是列表里的一份旧拷贝, 不跟着换菜单里就还是旧状态
+            if (selected?.displayId == screen.displayId) {
+                selected = screens.firstOrNull { it.displayId == screen.displayId }
+            }
         }
     }
 
@@ -393,8 +429,48 @@ object VirtualScreen {
 
     /** Show a screen, or none: 预览只是一路镜像, 显不显示都不影响这块屏与它的帧 */
     private fun select(screen: ScreenState?) {
-        if (selected?.displayId == screen?.displayId) return
-        selected = screen
+        synchronized(lock) {
+            if (selected?.displayId == screen?.displayId) return
+            selected = screen
+        }
+    }
+
+    /**
+     * 对一次账: 名单里那几块, 特权进程现在还host着吗
+     *
+     * 屏活在那个进程里, 而名单在应用这一侧: 它重启 / 崩掉时系统把所有虚拟屏一起带走, 而这边还列着
+     * 几块点不动的屏 —— 面板上删不掉, 模型拿着死 id 一次次失败。问的是**它** (`displays()`), 不是
+     * DisplayManager: "我看得见的屏"和"它host的屏"不是同一份, 拿前者判会把还活着的屏一次关光
+     *
+     * 两条分寸: 通道没连着时**一块都不动** (这一趟的结论是"问不到", 不是"都没有"), 而且这一条不负责
+     * 起进程 —— 列个清单不该等一次 spawn (建屏那条路自己刚 ensure 过, 见 [reconcileWith])
+     */
+    fun reconcile() {
+        if (!PrivilegedChannel.state().connected) return
+        val service = try {
+            PrivilegedChannel.ensure()
+        } catch (problem: Throwable) {
+            Log.w(TAG, "reconcile: the privileged process is not reachable", problem)
+            return
+        } ?: return
+        reconcileWith(service)
+    }
+
+    /** 拿一条已经连上的通道对账 */
+    private fun reconcileWith(service: LwServiceProxy) {
+        val hosted = try {
+            service.displays()
+        } catch (problem: Throwable) {
+            Log.w(TAG, "reconcile: asking for the hosted screens failed", problem)
+            return
+        }
+        val gone = synchronized(lock) {
+            screens.filterNot { screen -> hosted.contains(screen.displayId) }
+        }
+        gone.forEach { closeLocal(it, ClosedBy.LOST) }
+        if (gone.isNotEmpty()) {
+            Log.i(TAG, "reconcile: ${gone.size} screen(s) are no longer hosted, ${screens.size} left")
+        }
     }
 
     /**
@@ -404,7 +480,7 @@ object VirtualScreen {
      *   what lets a later call on this id say who closed it
      */
     fun release(screen: ScreenState, byUser: Boolean = false) {
-        closeLocal(screen, byUser)
+        closeLocal(screen, if (byUser) ClosedBy.USER else ClosedBy.AGENT)
         working = true
         worker.execute {
             try {
@@ -423,13 +499,19 @@ object VirtualScreen {
      *
      * 与 [release] 分开是因为这一侧的状态要在排 binder 之前就对上 (面板点一下当场就该少一行),
      * 而 binder 那一趟是异步的
+     *
+     * 帧源在锁里摘下来、在锁外关: `FrameCache.close()` 会等它自己的回调线程, 攥着锁等它就把主线程
+     * 那条路一起堵住了
      */
-    private fun closeLocal(screen: ScreenState, byUser: Boolean) {
-        screens = ScreenRoster.without(screens, screen.displayId)
-        surfaces.remove(screen.displayId)
-        frames.remove(screen.displayId)?.close()
-        if (selected?.displayId == screen.displayId) selected = null
-        remember(screen, byUser)
+    private fun closeLocal(screen: ScreenState, by: ClosedBy) {
+        val frame = synchronized(lock) {
+            screens = ScreenRoster.without(screens, screen.displayId)
+            surfaces.remove(screen.displayId)
+            if (selected?.displayId == screen.displayId) selected = null
+            remember(screen, by)
+            frames.remove(screen.displayId)
+        }
+        frame?.close()
     }
 
     /**
@@ -441,19 +523,27 @@ object VirtualScreen {
      * - the user closed it from the phone: a person's decision, so stop and ask them
      * - an agent closed it through `lw_screen_release`: screens are shared, so another session may
      *   be the one that did it, and making a replacement is the user's call rather than the model's
+     * - the privileged process stopped hosting it (it restarted, or something else released it):
+     *   nothing was decided here at all, so say that rather than blaming a person
      *
      * 2026-11-24 (2.8.1 #52): 单槽那条「建新屏时被替换掉」的说法整条撤了 —— 建新屏不再关任何一块
      */
     fun missingScreenReason(displayId: Int): String {
-        val gone = closed[displayId]
+        val gone = synchronized(lock) { closed[displayId] }
         return when {
             gone == null ->
                 "no screen with displayId $displayId, ask screen for the ones that exist"
 
-            gone.byUser ->
+            gone.by == ClosedBy.USER ->
                 "the user closed the virtual screen \"${gone.label}\" (displayId $displayId) from" +
                     " the phone's menu, so it is gone - stop and ask them what they want before" +
                     " acting again (lw_screen lists the ones that are left)"
+
+            gone.by == ClosedBy.LOST ->
+                "the virtual screen \"${gone.label}\" (displayId $displayId) is no longer hosted by" +
+                    " the privileged process - it restarted, or the screen was released from" +
+                    " somewhere else - so the id is gone and nothing here decided that: lw_screen" +
+                    " lists the ones that are left"
 
             else ->
                 "the virtual screen \"${gone.label}\" (displayId $displayId) was closed by an" +
@@ -463,9 +553,9 @@ object VirtualScreen {
         }
     }
 
-    /** Remember one closed screen, keeping only the last few, for the sentence above */
-    private fun remember(screen: ScreenState, byUser: Boolean) {
-        closed[screen.displayId] = ClosedScreen(screen.label, byUser)
+    /** Remember one closed screen, keeping only the last few, for the sentence above; caller holds [lock] */
+    private fun remember(screen: ScreenState, by: ClosedBy) {
+        closed[screen.displayId] = ClosedScreen(screen.label, by)
         while (closed.size > CLOSED_REMEMBERED) {
             closed.remove(closed.keys.first())
         }
@@ -478,8 +568,10 @@ object VirtualScreen {
      * 窗口被拆) 是正常状态, 屏照旧合成、照旧能拍, 工具照旧看得见它
      */
     fun attach(screen: ScreenState, surface: Surface?) {
-        surfaces[screen.displayId] = surface
-        frames[screen.displayId]?.mirror(surface)
+        synchronized(lock) {
+            surfaces[screen.displayId] = surface
+            frames[screen.displayId]?.mirror(surface)
+        }
     }
 
     /** A finger touched the screen, at a point in the screen's own coordinates */
@@ -656,7 +748,7 @@ object VirtualScreen {
                 }
                 staging.copyTo(picture, overwrite = true)
             } else {
-                val frame = frames[screen.displayId]?.latest() ?: run {
+                val frame = synchronized(lock) { frames[screen.displayId] }?.latest() ?: run {
                     lastError = NOTHING_DRAWN
                     return null
                 }
@@ -900,7 +992,7 @@ object VirtualScreen {
                 // raw 读不出来时再按 PNG 解一遍: 万一那头还是老版本, 只认 `-p`, 写回来的仍是 PNG
                 rawFrame(staging) ?: BitmapFactory.decodeFile(staging.absolutePath)
             } else {
-                frames[screen.displayId]?.latest()
+                synchronized(lock) { frames[screen.displayId] }?.latest()
             }.also { bitmap ->
                 lastError = if (bitmap == null) NOTHING_DRAWN else null
             }
@@ -1001,5 +1093,13 @@ object VirtualScreen {
             " take the picture again"
 }
 
-/** A screen that is gone, and whether the person holding the phone is the one who closed it */
-private data class ClosedScreen(val label: String, val byUser: Boolean)
+/** A screen that is gone, and what closed it — a person, an agent, or the hosting process itself */
+private data class ClosedScreen(val label: String, val by: ClosedBy)
+
+/**
+ * 一块屏是怎么没的
+ *
+ * 三种说法对应三种下一步: 人关的要去问人, agent 关的不要自己补一块, [LOST] 是"谁都没决定" ——
+ * 特权进程重启 / 崩掉时系统把它们一起带走了
+ */
+internal enum class ClosedBy { USER, AGENT, LOST }

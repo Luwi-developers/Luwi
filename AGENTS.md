@@ -543,6 +543,15 @@
   到顶时说"去关一块再回来", **不替人关最老的**。三条算术全在纯函数 `channel/ScreenRoster.kt`
   (`ScreenRosterTest`), 面板那几行在 `ui/ScreenMenu.kt` (`ScreenMenuTest`), 判据 `check-single-screen`
   (文件名是旧账) + `check-luwi-portal` 第三十一节 (#51 占了三十)
+- **名册只在 `VirtualScreen.lock` 里改, 列清单前先对账** (2026-11-24 轮内审查 7 条): 建屏在 `worker` 上、
+  释放与选中在调用方线程上, 所以 `screens` / `selected` / `frames` / `surfaces` / 已关账四处都 `synchronized(lock)`
+  (binder 往返与 `FrameCache.close()` 留在锁外), 并发建屏靠 `building` 计数算进上限; 名单与特权进程之间要
+  **对账** —— `DISPLAY_LIST` (`+27`, `LwServiceProxy.displays()`) 报它 host 着哪几块, `VirtualScreen.reconcile()`
+  把认不出来的记 `ClosedBy.LOST` 收掉 (通道没连着时一块都不动, 也不负责 spawn; 建屏那条路 `reconcileWith`
+  直接用手上那条通道); 缺省名取**第一个没人用的号** (`ScreenRoster.defaultLabel`), 不按"第几块"算,
+  否则关掉 2 号再建一块又是「虚拟屏 2」; 建屏与 resize 同一道 `requireSize` 尺寸闸。
+  面板那两行 id 是 `screen-<id>` / `screen-release-<id>`, `PortalMenu.run()` **先按整串认**(`screen-window` /
+  `touch` / `none` / 菜单那几件), 剩下的才当屏那两行 —— 前缀认法会把 `screen-window` 静默吃掉 (审查抓到的)
 - **取帧在 app 进程 `FrameCache` (ImageReader)**: 有预览按 150 MB/s 自适应 (夹 33~200 ms), 截图与 OCR 读缓存;
   **虚拟屏不跑 `screencap`** (K40 上恒 0 字节)
 - **只有主屏走 uid**: display 0 才 `screencap -p`, 虚拟屏是内存拷贝

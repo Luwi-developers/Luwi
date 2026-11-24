@@ -358,6 +358,9 @@ object PrivilegedBridge {
         // it is about to touch. The phone's own screen is listed beside them rather than among
         // them: it can be named by every call, but it is nobody's to give back
         "screen" -> buildJsonObject {
+            // 列清单之前对一次账 (2026-11-24 审查 blocker): 特权进程重启 / 崩掉时系统把所有虚拟屏
+            // 一起带走, 而应用这份名单还在 —— 面板于是列着几块点不动的屏, 模型拿着死 id 反复失败
+            VirtualScreen.reconcile()
             val primary = VirtualScreen.mainScreen()
             put("count", VirtualScreen.screens.size)
             put("max", ScreenRoster.MAX_SCREENS)

@@ -86,13 +86,25 @@ check.run(
 )
 check.run(
   '应用侧: 建屏前先问上限 (到顶时给一句能照做的话)',
-  createApp.includes('ScreenRoster.capacityProblem(screens)'),
-  'VirtualScreen.create() 要在调特权通道之前问一次 capacityProblem',
+  createApp.includes('ScreenRoster.capacityProblem(screens, building)'),
+  'VirtualScreen.create() 要在调特权通道之前问一次 capacityProblem (在建的那几块也算进去)',
 )
 check.run(
   '应用侧: 释放按 displayId 只掉那一块',
   virtual.includes('screens = ScreenRoster.without(screens, screen.displayId)'),
   'closeLocal 要 by displayId 从名单里去掉, 不是清空重来',
+)
+check.run(
+  '应用侧: 建屏的尺寸与 resize 同一道闸 (手写的数不许直接交给系统)',
+  createApp.includes('requireSize(pixelsWide, "width")')
+    && createApp.includes('requireSize(pixelsHigh, "height")'),
+  'VirtualScreen.create() 建之前要过 requireSize —— 以前只有 resize 有这一道',
+)
+check.run(
+  '应用侧: 谁关的记在 ClosedBy 上 (人 / agent / 对账发现没了)',
+  virtual.includes('closeLocal(screen, if (byUser) ClosedBy.USER else ClosedBy.AGENT)')
+    && virtual.includes('closeLocal(it, ClosedBy.LOST)'),
+  '对账发现的那几块记 LOST, 与"人关的 / agent 关的"分开说',
 )
 check.run(
   '名单三条算术都在纯函数里 (追加 / 只去一块 / 上限那句话)',

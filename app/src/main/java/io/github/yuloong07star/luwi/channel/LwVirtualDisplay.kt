@@ -119,6 +119,13 @@ internal class LwVirtualDisplay(private val context: Context?) {
     }
 
     /**
+     * 现在host着哪几块, 给应用那一侧对账 (`VirtualScreen.reconcile`)
+     *
+     * 名单以**这一侧**为准: 建屏 / 释放都发生在这个进程里, 系统把它们一起带走时也只有这里看得见
+     */
+    fun ids(): IntArray = screens.keys.toIntArray()
+
+    /**
      * A hardware display, or the system refuses it
      *
      * Every flag below the public ones is a plain bit from the platform's own list, and the set

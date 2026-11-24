@@ -4039,10 +4039,60 @@ if (virtualKt.includes('screens = listOf(screen)')) {
 } else {
   notes.push('ok   应用侧建屏不再落成单元素名单')
 }
-expect('应用侧建屏先问上限', virtualKt, 'ScreenRoster.capacityProblem(screens)')
+expect('应用侧建屏先问上限', virtualKt, 'ScreenRoster.capacityProblem(screens, building)')
 expect('ScreenRoster 按 id 只去一块', rosterKt, 'current.filterNot { it.displayId == displayId }')
+// 审查 blocker ②: "把 withAdded 改坏仍全绿" —— 名字在这儿不算数, **那一行算式**才算
+expect(
+  'ScreenRoster: 追加就是 current + added (改坏就红)',
+  rosterKt.replace(/\s+/gu, ' '),
+  'fun withAdded(current: List<ScreenState>, added: ScreenState): List<ScreenState> = current + added',
+)
+expect(
+  'ScreenRoster: 去掉一块就是 filterNot displayId (改坏就红)',
+  rosterKt.replace(/\s+/gu, ' '),
+  'fun without(current: List<ScreenState>, displayId: Int): List<ScreenState> = current.filterNot { it.displayId == displayId }',
+)
+expect('缺省名按"空着的号"挑', rosterKt.replace(/\s+/gu, ' '),
+  'fun defaultLabel(current: List<ScreenState>): String {')
+expect('ScreenRoster 里的缺省名一处的口径', rosterKt, 'if (current.none { it.label == candidate }) return candidate')
+// 审查 blocker ①: 名册要锁 (建屏在 worker 上, 释放与选中在调用方线程上)
+expect('名册有锁', virtualKt, 'private val lock = Any()')
+const lockedWrites = (virtualKt.match(/synchronized\(lock\)/gu) ?? []).length
+if (lockedWrites >= 8) {
+  notes.push(`ok   名册的读写都在锁里 (${lockedWrites} 处 synchronized(lock))`)
+} else {
+  failures.push(`名册只有 ${lockedWrites} 处 synchronized(lock): 建屏 / 释放 / 选中 / 帧源要一起锁上`)
+}
+expect('还在建的那几块也算进上限', virtualKt, 'private var building = 0')
+expect('建屏尺寸与 resize 同一道闸', virtualKt, 'requireSize(pixelsWide, "width")')
+// 审查 blocker ③: 名单与特权进程对账 (进程重启 / 崩掉之后名单里全是死屏)
+expect('对账问的是特权进程', virtualKt, 'service.displays()')
+expect('对账把认不出来的就地收掉', virtualKt, 'screens.filterNot { screen -> hosted.contains(screen.displayId) }')
+expect('协议有 DISPLAY_LIST', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwServiceProtocol.kt'),
+  'const val DISPLAY_LIST = IBinder.FIRST_CALL_TRANSACTION + 27')
+expect('代理有 displays()', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwServiceProtocol.kt'),
+  'fun displays(): IntArray = transact(')
+expect('特权侧答得出自己host着哪几块', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwPrivilegedService.kt'),
+  'LwServiceProtocol.DISPLAY_LIST -> answering(data, reply) {')
+expect('列清单之前对一次账', read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt'),
+  'VirtualScreen.reconcile()')
 
 // ② 面板按屏数出行, 行 id 带 displayId
+// 审查 blocker: `screen-window` 也以 `screen-` 开头 —— 前缀那条 when 排前面时小窗那行被静默吃掉。
+// 所以这里量的是**顺序**: 整串那几个 id 先认, 剩下的才当屏那两行
+const runAt = portalMenu.indexOf('private fun run(context: Context, id: String)')
+const runBody = runAt < 0 ? '' : portalMenu.slice(runAt)
+const exactWindowAt = runBody.indexOf('"screen-window" ->')
+const prefixAt = runBody.indexOf('ScreenMenu.displayIdOf(id, ScreenMenu.RELEASE)')
+if (exactWindowAt < 0 || prefixAt < 0) {
+  failures.push('PortalMenu.run(): 认不出「小窗那一行」或「屏那两行」的落点')
+} else if (exactWindowAt > prefixAt) {
+  failures.push('PortalMenu.run(): 前缀那条排在「screen-window」前面 (小窗开关会被静默吃掉)')
+} else if (/id\.startsWith\(/u.test(runBody)) {
+  failures.push('PortalMenu.run(): 还在按 startsWith 认 id (screen-window 会被 screen- 接住)')
+} else {
+  notes.push('ok   PortalMenu.run(): 整串 id 先认, 屏那两行才按 displayId 解析')
+}
 expect('ScreenMenu 的选中行前缀', screenMenuKt, 'const val SELECT = "screen-"')
 expect('ScreenMenu 的释放行前缀', screenMenuKt, 'const val RELEASE = "screen-release-"')
 expect('ScreenMenu 一行两块屏各两行', screenMenuKt, 'fun rows(screens: List<ScreenState>, selectedId: Int): List<Row>')

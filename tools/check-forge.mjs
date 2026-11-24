@@ -102,6 +102,13 @@ check(
     && /put\("screens"/.test(forgeDispatch),
   true,
 )
+// 审查: "把名册那一行改坏仍然绿" —— 所以量的是**合并那一行**本身, 不是"有没有提到 screens"
+check(
+  '记一块时是合并, 不是整份覆盖',
+  /val records = savedScreens\(context\)\.filterNot \{ it\.optInt\("displayId", -1\) == screen\.displayId \}/
+    .test(forgeDispatch),
+  true,
+)
 check(
   '单槽时代那一份读得进来 (迁移)',
   /if \(rows == null\) \{[\s\S]{0,400}?optInt\("displayId", -1\)/.test(forgeDispatch),
