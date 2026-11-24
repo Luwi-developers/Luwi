@@ -404,8 +404,10 @@
   **`__LUWI_PORTAL__.show()` 里不再问 `portal.isOpen()`** —— 那个方法从没暴露在对象上, 一按就是 TypeError,
   「回到前台」因此一直是死的 (2026-11-14 真机 logcat 抓到; `mount()` 自己幂等, 直接调它)
 - **「开发」那一行在 探索 下面** (2026-11-17): 前台点进去是**页内抽屉** (`drawer === 'dev'` → `renderDevDrawer`), 与判断 / 探索 / 虚拟屏同一套排法, 读数走 `portalDev`, 动作走 `portalDevPick`; 后台球菜单那一份仍是**原生**下拉, 点「开发」弹 `DevPanelDialog`
-  **虚拟屏子项 = 触摸控制 / 释放 / 显隐小窗**: 屏名那几行与「接受控制」那行刹车撤掉 (两个菜单同口径), 屏名连 `summary`
-  都不再写 —— 同一时刻只一块屏, 那些行只是占位置
+  **虚拟屏子项 = 每块屏两行 (选中 / 释放) + 触摸控制 + 显隐小窗** (2026-11-24 改口径): 屏可以有多块之后
+  屏名那几行回来了 —— 一行选中它 (预览画那一块)、一行只释放它 (`screen-release-<displayId>`), 头顶那句
+  带块数 (「虚拟屏 2 块」); 排法与文案只写在纯函数 `ui/ScreenMenu.kt`, 门户抽屉与球菜单照同一份拼
+  (「接受控制」那行刹车仍然不在)
 - **首启直接默认使用 `<工作区根>/Luwi`, 门户里没有任何选工作区入口** (2026-11-13 改口径, 原 #37 的按钮作废):
   ① 宿主一起来 (客户端开屏前) 就 `ensureExploreWorkspace` —— 目录不在就建 (`/sdcard/DSH/Luwi`), 建完注册,
   dsh 那一侧于是不会去问系统 Documents (安卓上必失败, 日志 `system Documents directory is unavailable`);
@@ -551,7 +553,12 @@
 
 ## 虚拟屏
 
-- **同一时刻只一块**: 建新屏就地关旧屏; 应用 `create()` 先 `closeLocal`, 特权 `create()` 建前 `releaseAll()`
+- **同时可以有多块, 上限 4** (2026-11-24, 2.8.1 #52: 主人 "允许 luwi 使用多个虚拟屏, 数量与名称要显示在
+  虚拟屏面板上"): 建新屏**不碰**已有的, 应用 `create()` 走 `ScreenRoster.withAdded` 追加, 特权 `create()`
+  只在上限处拒 (以前那句"建前 `releaseAll()`"已撤); 释放按 displayId 只掉那一块 (`ScreenRoster.without`);
+  到顶时说"去关一块再回来", **不替人关最老的**。三条算术全在纯函数 `channel/ScreenRoster.kt`
+  (`ScreenRosterTest`), 面板那几行在 `ui/ScreenMenu.kt` (`ScreenMenuTest`), 判据 `check-single-screen`
+  (文件名是旧账) + `check-luwi-portal` 第三十一节 (#51 占了三十)
 - **取帧在 app 进程 `FrameCache` (ImageReader)**: 有预览按 150 MB/s 自适应 (夹 33~200 ms), 截图与 OCR 读缓存;
   **虚拟屏不跑 `screencap`** (K40 上恒 0 字节)
 - **只有主屏走 uid**: display 0 才 `screencap -p`, 虚拟屏是内存拷贝

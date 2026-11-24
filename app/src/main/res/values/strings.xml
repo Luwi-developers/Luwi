@@ -1220,6 +1220,8 @@
 
     <string name="screen_window_hide">Hide the screen window</string>
     <string name="screen_window_show">Show the screen window</string>
+    <string name="screen_menu_title">Virtual screens</string>
+    <string name="screen_menu_count">%1$d virtual screens</string>
 
     <string name="exit_hint_again">Press back again to exit</string>
 

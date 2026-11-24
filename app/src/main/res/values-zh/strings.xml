@@ -1219,6 +1219,8 @@
 
     <string name="screen_window_hide">隐藏虚拟屏小窗</string>
     <string name="screen_window_show">显示虚拟屏小窗</string>
+    <string name="screen_menu_title">虚拟屏</string>
+    <string name="screen_menu_count">虚拟屏 %1$d 块</string>
 
     <string name="exit_hint_again">再按一次退出</string>
 
