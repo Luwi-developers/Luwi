@@ -22,9 +22,9 @@ import android.view.Surface
  * at all. Detaching is a first-class state, because the surface dies with the app's window while
  * the screen is meant to outlive it
  *
- * 同一时刻只允许一块 (2026-10-28 的硬限制), 所以调用里那个 displayId 永远只指这一块; 名字仍然必须
- * 唯一, 因为它是屏与合成器自己的 id 之间唯一的纽带 —— 不过取帧已经不看它了, 帧在 app 进程的
- * [FrameCache] 里, 这个类只负责把屏建出来、改形状、交还
+ * 2026-11-24 (2.8.1 #52): **屏可以有多块** —— 一段时期内的单槽限制 (2026-10-28) 撤了, 建屏改成往名单
+ * 里追加, 关哪一块由调用方点名 displayId。名字仍然必须唯一, 因为它是屏与合成器自己的 id 之间唯一的
+ * 纽带 —— 不过取帧已经不看它了, 帧在 app 进程的 [FrameCache] 里, 这个类只负责把屏建出来、改形状、交还
  */
 internal class LwVirtualDisplay(private val context: Context?) {
 
@@ -36,15 +36,18 @@ internal class LwVirtualDisplay(private val context: Context?) {
     /** Counts up rather than following the map's size, so a name is never handed out twice */
     private var created = 0
 
-    /** Build the one screen over the given surface, and answer with its display id */
+    /** Build one more screen over the given surface, and answer with its display id */
     fun create(width: Int, height: Int, dpi: Int, surface: Surface?): Int {
         val displays = manager()
             ?: throw IllegalStateException("the privileged process has no context to ask for displays")
-        // 同一时刻只允许一块虚拟屏 (2026-10-28 的硬限制): 这里是最后一道闸, 应用那一侧建屏前
-        // 已经先关过一遍, 但任何绕过它的调用方到这里也得先交出旧的
-        if (screens.isNotEmpty()) {
-            Log.i(TAG, "one screen at a time, so the ${screens.size} already hosted is going first")
-            releaseAll()
+        // 上限在应用那一侧已经拦过一次 (`ScreenRoster.capacityProblem`), 这里是最后一道闸: 无论谁
+        // 绕过那一道, 都不该让这台机器上悄悄多出一块没人管的屏 —— 到顶就拒, 不静默挤掉任何一块
+        if (screens.size >= ScreenRoster.MAX_SCREENS) {
+            throw IllegalStateException(
+                "this process already hosts ${screens.size} virtual screens, which is the most it" +
+                    " may hold at once (${ScreenRoster.MAX_SCREENS}), so this one was not created:" +
+                    " release one first",
+            )
         }
         created += 1
         val name = name(created)

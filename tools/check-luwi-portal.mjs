@@ -1939,7 +1939,7 @@ expect('client.js', client, "drawerRow('收起'")
 // 原生清单里那几件一件都不能少 (少一件就是前台少一个入口)
 expect('PortalMenu.kt', portalMenu, 'fun json(context: Context): String')
 expect('PortalMenu.kt', portalMenu, 'fun pick(context: Context, id: String): String')
-for (const id of ['screens', 'screen-release', 'screen-window', 'touch', 'sync', 'tavern', 'portal', 'feedback', 'settings']) {
+for (const id of ['screens', 'screen-window', 'touch', 'sync', 'tavern', 'portal', 'feedback', 'settings']) {
   expect(`PortalMenu.kt 的 ${id} 那一行`, portalMenu, `id = "${id}"`)
 }
 // 2026-11-17: 虚拟屏子项只留回收与小窗 —— 屏名行与「暂停接受控制」撤掉 (两个菜单同一条口径)
@@ -1949,7 +1949,9 @@ expect('球菜单里也没有暂停接受控制', String(!/暂停接受控制|�
 expect('后台「开发」仍由掷标开原生面板', portalMenu, 'PortalAsk.Target.DEV')
 expect('球菜单有开发那一行', hostScreen, 'text = "开发"')
 expect('开发面板复用同一份 DevItems', hostScreen, 'DevPanelDialog(')
-expect('释放仍带 byUser', portalMenu, 'VirtualScreen.release(it, byUser = true)')
+// 2026-11-24 (#52): 释放那几行按 displayId 点名 (`screen-release-<id>`), 于是文案里的 `it` 换成了
+// 从 id 里认出来的那一块; 用户关的还是"用户关的"那一支 (`byUser = true`)
+expect('释放仍带 byUser', portalMenu, 'VirtualScreen.release(screen, byUser = true)')
 // 2026-11-21 终端那一行改口径: 点它 = 打开终端那一页 (手机管电脑), 不再在菜单里翻开关
 expect('终端那一行打开终端页', portalMenu, 'PortalTerminal.open(context)')
 expect('终端的开关只剩设置页一处', String(!/SyncSetting\.setSyncOn\(context, wanted\)/u.test(portalMenu)), 'true')
@@ -4011,6 +4013,105 @@ if (inputHeightWrites === 1) {
   notes.push('ok   输入框写高度的地方只有 autoSizeInput 一处')
 } else {
   failures.push(`client.js: 写输入框高度的地方有 ${String(inputHeightWrites)} 处 (应该只有 autoSizeInput)`)
+}
+
+// ── 第三十一节: 屏可以有多块, 数量与名字都进面板 (2026-11-24, 2.8.1 #52) ────
+//
+// 主人: "允许 luwi 使用多个虚拟屏, 虚拟屏数量和名称要显示在虚拟屏面板上"。这条单子要的三件事都
+// 落成可量的事实:
+//
+//   ① **建两块 = 两块**: 应用侧追加 (`ScreenRoster.withAdded`), 特权侧建屏不再关任何一块, 到上限才拒
+//   ② **面板 item 随屏数走**: 每块屏两行 (选中 / 只释放那一块), 顶上那句带块数
+//   ③ **按 displayId 释放只掉一块**: 行 id 里带 displayId, 关的是点名那一块
+//
+// 纯函数那几条在这里真跑 (screenPanelModel 从 client.js 里抽出来, 喂三种清单)
+
+const screenMenuKt = read('app/src/main/java/io/github/yuloong07star/luwi/ui/ScreenMenu.kt')
+const rosterKt = read('app/src/main/java/io/github/yuloong07star/luwi/channel/ScreenRoster.kt')
+const virtualKt = read('app/src/main/java/io/github/yuloong07star/luwi/channel/VirtualScreen.kt')
+// `stringsEn` / `stringsZh` 在本文件前面就读过了 (一份文件只读一次)
+
+// ① 两层都不再"建一块先关一块"
+expect('ScreenRoster 有上限常数', rosterKt, 'const val MAX_SCREENS = 4')
+expect('应用侧建屏是追加', virtualKt, 'screens = ScreenRoster.withAdded(screens, screen)')
+if (virtualKt.includes('screens = listOf(screen)')) {
+  failures.push('VirtualScreen.create 还在把名单换成单元素那一份 (建第二块会把第一块挤掉)')
+} else {
+  notes.push('ok   应用侧建屏不再落成单元素名单')
+}
+expect('应用侧建屏先问上限', virtualKt, 'ScreenRoster.capacityProblem(screens)')
+expect('ScreenRoster 按 id 只去一块', rosterKt, 'current.filterNot { it.displayId == displayId }')
+
+// ② 面板按屏数出行, 行 id 带 displayId
+expect('ScreenMenu 的选中行前缀', screenMenuKt, 'const val SELECT = "screen-"')
+expect('ScreenMenu 的释放行前缀', screenMenuKt, 'const val RELEASE = "screen-release-"')
+expect('ScreenMenu 一行两块屏各两行', screenMenuKt, 'fun rows(screens: List<ScreenState>, selectedId: Int): List<Row>')
+expect('ScreenMenu 认得出 id 里的 displayId', screenMenuKt, 'fun displayIdOf(id: String, prefix: String): Int?')
+expect('ScreenMenu 头顶那句带块数', screenMenuKt, 'fun headline(count: Int, plain: String, numbered: String): String')
+expect('门户抽屉照 ScreenMenu 画', portalMenu, 'ScreenMenu.rows(screens, selected?.displayId ?: -1)')
+expect('门户抽屉顶上带块数', portalMenu, 'ScreenMenu.headline(')
+expect('球菜单照同一份 ScreenMenu 画', hostScreen, 'ScreenMenu.rows(screens, selected?.displayId ?: -1)')
+expect('球菜单顶上带块数', hostScreen, 'ScreenMenu.headline(')
+expect('两块文案都在 (en)', stringsEn, '<string name="screen_menu_count">%1$d virtual screens</string>')
+expect('两块文案都在 (zh)', stringsZh, '<string name="screen_menu_count">虚拟屏 %1$d 块</string>')
+// 桥: 建屏答案报"现在一共几块", 不再有 replaced
+expect('桥的建屏答案带块数', read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt'),
+  'put("count", VirtualScreen.screens.size)')
+if (read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt').includes('put("replaced"')) {
+  failures.push('PrivilegedBridge 还在报 replaced (建新屏已经不再关掉旧的)')
+} else {
+  notes.push('ok   桥的建屏答案不再报 replaced')
+}
+
+// ③ client.js: 面板那几行由纯函数算 (真跑: 块数 / 空态占位 / 行顺序)
+expect('client.js 有 screenPanelModel', client, 'function screenPanelModel(item)')
+expect('面板标题照抄原生那一份', client, "els.drawer.appendChild(h('h3', null, panel.title))")
+expect('面板照 model 那几行画', client, 'for (var i = 0; i < panel.rows.length; i += 1) portalRow(panel.rows[i])')
+
+const panelSource = sliceFunction('screenPanelModel')
+if (panelSource === '') {
+  failures.push('client.js: 抽不出 screenPanelModel (虚拟屏面板那几行)')
+} else {
+  const screenPanelModel = new Function(`${panelSource}\nreturn screenPanelModel`)()
+  const two = {
+    title: '虚拟屏 2 块',
+    children: [
+      { id: 'screen-7', title: '开发台', summary: 'displayId 7 · 已选中' },
+      { id: 'screen-release-7', title: '释放 开发台', summary: 'displayId 7 · 只收这一块' },
+      { id: 'screen-9', title: '看片', summary: 'displayId 9 · 未选中' },
+      { id: 'screen-release-9', title: '释放 看片', summary: 'displayId 9 · 只收这一块' },
+      { id: 'touch', title: '虚拟屏触摸控制' },
+      { id: 'screen-window', title: '显示虚拟屏小窗' },
+    ],
+  }
+  const empty = {
+    title: '虚拟屏',
+    children: [{ id: 'none', title: '还没有已创建的虚拟屏', enabled: false }, { id: 'touch', title: '虚拟屏触摸控制' }],
+  }
+  const stale = {
+    title: '虚拟屏 2 块',
+    children: [{ id: 'none', title: '还没有已创建的虚拟屏' }, { id: 'screen-7', title: '开发台' }, { id: 'screen-9', title: '看片' }],
+  }
+  const none = screenPanelModel(null)
+  const twoOut = screenPanelModel(two)
+  const emptyOut = screenPanelModel(empty)
+  const staleOut = screenPanelModel(stale)
+  const cases = [
+    ['没有那一项', none.count === 0 && none.rows.length === 0 && none.title === '虚拟屏'],
+    ['两块屏 = 数出 2', twoOut.count === 2 && twoOut.title === '虚拟屏 2 块'],
+    ['行随屏数走 (两块屏 6 行)', twoOut.rows.length === 6],
+    ['行顺序照原生的 (选中/释放交替)', twoOut.rows.map((one) => one.id).join(',')
+      === 'screen-7,screen-release-7,screen-9,screen-release-9,touch,screen-window'],
+    ['空态那条占位留着', emptyOut.count === 0 && emptyOut.rows[0].id === 'none' && emptyOut.rows.length === 2],
+    ['有屏时占位不画 (自相矛盾的那一行)', staleOut.count === 2 && !staleOut.rows.some((one) => one.id === 'none')],
+    ['认不出的行不画', screenPanelModel({ children: [null, { id: 3 }, { id: 'screen-7' }] }).rows.length === 1],
+  ]
+  const broken = cases.filter((one) => one[1] !== true).map((one) => one[0])
+  if (broken.length === 0) {
+    notes.push('ok   screenPanelModel: 块数 / 行数 / 行顺序 / 空态占位都对')
+  } else {
+    failures.push(`虚拟屏面板那几行算错了: ${broken.join(' / ')}`)
+  }
 }
 
 // ── 读数 ──────────────────────────────────────────────────────────────────────

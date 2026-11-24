@@ -89,6 +89,49 @@ check(
   OPS.length,
 )
 check('docs 23 说清了"对齐自己写"', /对齐自己写/.test(docs), true)
+
+/* ── 四、开发屏的账 (2026-11-24, 2.8.1 #52: 屏可以有多块) ──────────────── */
+//
+// 同一时刻只许一块屏的时代, `lw/dev/screen.json` 记一条就够 (`displayId` / `project`)。屏可以有多块
+// 之后, 打开工程 B 的开发屏不该把工程 A 那条盖掉 —— 那一盖, 回头 `op=preview` 会把 A 的成品拉到 B 的
+// 屏上。于是账变成一份清单, 老文件读一次迁进来, 释放一块只划掉一条。
+
+check(
+  'LwForge 的屏账是一份清单',
+  /put\("v", 2\)/.test(forgeDispatch) && /optJSONArray\("screens"\)/.test(forgeDispatch)
+    && /put\("screens"/.test(forgeDispatch),
+  true,
+)
+check(
+  '单槽时代那一份读得进来 (迁移)',
+  /if \(rows == null\) \{[\s\S]{0,400}?optInt\("displayId", -1\)/.test(forgeDispatch),
+  true,
+)
+check(
+  '建屏那句话不再说"换掉了谁"',
+  /换掉了 \$\{/.test(forgeDispatch),
+  false,
+)
+check(
+  '开发屏建完报的是"现在一共几块"',
+  /现在一共 \$\{before \+ 1\} 块/.test(forgeDispatch),
+  true,
+)
+check(
+  '收开发屏只划掉那一条',
+  /forgetScreen\(context, displayId\)/.test(forgeDispatch) && /VirtualScreen\.release\(screen\)/.test(forgeDispatch),
+  true,
+)
+check(
+  '账上那块必须现在还活着 (不再往死 id 上拉应用)',
+  /live\.any \{ it\.displayId == displayId \}/.test(forgeDispatch),
+  true,
+)
+check(
+  '"开发屏开着没有"只认开发屏那一块',
+  /VirtualScreen\.screens\.any \{ it\.label == LwForge\.DEV_SCREEN_NAME \}/.test(await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PortalDev.kt')),
+  true,
+)
 const aidl = []
 for (const dir of ['app']) {
   const found = await readdir(new URL(`${dir}/src/main`, root), { recursive: true }).catch(() => [])

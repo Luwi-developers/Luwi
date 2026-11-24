@@ -6164,23 +6164,60 @@ window.__ModuleLoader__.load({
         drawerRow('直链', 'GitHub Releases 直连', '', false, true, function () { pickOne('download:direct') })
         drawerRow('镜像', 'ghproxy / gh-proxy / ghfast 三个代理', '', false, true, function () { pickOne('download:mirror') })
       }
+      /**
+       * 「虚拟屏」那一层的几行 (纯函数, 2026-11-24 / 2.8.1 #52)
+       *
+       * 原生清单里 `screens` 那一项现在每块屏两行 (`screen-<displayId>` 选中 / `screen-release-<id>`
+       * 只释放那一块), 再跟触摸控制与小窗。页面只画收到的东西, 但有两件事要在这里算:
+       *
+       * 1. **块数**: 数那些 `screen-<数字>` 行 —— 面板顶上那句「虚拟屏 N 块」就是它; 页面不自己猜
+       * 2. **空态那条占位** (`none`) 只许在没有屏时出现: 两块屏的时候还挂着「还没有已创建的虚拟屏」
+       *    就是自相矛盾 (点一行回来重画、清单还是上一拍那份时真会出现)
+       *
+       * @param item 原生清单里 `screens` 那一项 (`{title, children}`), 没有就传 null
+       * @returns `{title, count, rows}`: 标题照抄原生那一份 (中文只在 Kotlin 那一处), 行照原生的顺序
+       */
+      function screenPanelModel(item) {
+        var children = item && Array.isArray(item.children) ? item.children : []
+        var rows = []
+        var count = 0
+        var placeholder = null
+        for (var i = 0; i < children.length; i += 1) {
+          var one = children[i]
+          if (!one || typeof one.id !== 'string') continue
+          if (one.id === 'none') {
+            if (placeholder === null) placeholder = one
+            continue
+          }
+          if (/^screen-\d+$/u.test(one.id)) count += 1
+          rows.push(one)
+        }
+        if (count === 0 && placeholder !== null) rows.unshift(placeholder)
+        var title = item && typeof item.title === 'string' && item.title !== '' ? item.title : '虚拟屏'
+        return { title: title, count: count, rows: rows }
+      }
+
       function renderScreenDrawer() {
-        // 每画一次都拿最新的那一份: 点「释放」之后列表里那块就该没了
+        // 每画一次都拿最新的那一份: 点「选中」或「释放」之后列表里那几行就该变了
         var menu = call('portalMenu')
+        var item = null
         if (Array.isArray(menu)) {
           for (var j = 0; j < menu.length; j += 1) {
             if (menu[j] && Array.isArray(menu[j].children) && menu[j].children.length > 0) {
-              screenItems = menu[j].children
+              item = menu[j]
               break
             }
           }
         }
-        els.drawer.appendChild(h('h3', null, '虚拟屏'))
-        if (screenItems.length === 0) {
+        var panel = screenPanelModel(item)
+        screenItems = panel.rows
+        // 顶上那一句由原生给 (「虚拟屏 N 块」): 块数与名字只在那儿算一次
+        els.drawer.appendChild(h('h3', null, panel.title))
+        if (panel.rows.length === 0) {
           drawerRow('还没有已创建的虚拟屏', '', '', false, false, function () {})
           return
         }
-        for (var i = 0; i < screenItems.length; i += 1) portalRow(screenItems[i])
+        for (var i = 0; i < panel.rows.length; i += 1) portalRow(panel.rows[i])
       }
 
       function renderDrawer() {

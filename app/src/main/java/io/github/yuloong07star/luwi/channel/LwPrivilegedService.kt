@@ -22,7 +22,7 @@ import io.github.yuloong07star.luwi.lock.LockSteps
  */
 class LwPrivilegedService(private val context: Context?) : Binder() {
 
-    /** The screen this process hosts, which outlives every connection the app makes to it */
+    /** The screens this process hosts, which outlive every connection the app makes to it */
     private val display = LwVirtualDisplay(context)
 
     /** Touch aimed at a screen, which only works from a uid the platform trusts to inject */
