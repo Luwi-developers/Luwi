@@ -123,17 +123,25 @@ internal fun DevItems() {
                     got = 0L
                     size = 0L
                     scope.launch {
-                        said = withContext(Dispatchers.IO) {
-                            DevToolchain.install(context) { downloaded, total ->
-                                // 回调在下载线程上: 只搬数, 阶段跟着 ToolchainPack 那一份走
-                                got = downloaded
-                                size = total
-                                stage = ToolchainPack.progress.phase
+                        // 兜底 (2026-11-24 审查): install 自己会把读数收成 FAILED, 这一层再挡一次 ——
+                        // 协程里抛出去就是一场没人报的失败, 那一行会永远停在"正在装"
+                        said = runCatching {
+                            withContext(Dispatchers.IO) {
+                                DevToolchain.install(context) { downloaded, total ->
+                                    // 回调在下载线程上: 只搬数, 阶段跟着 ToolchainPack 那一份走
+                                    got = downloaded
+                                    size = total
+                                    stage = ToolchainPack.progress.phase
+                                }
                             }
+                        }.getOrElse { error ->
+                            "工具链没装成: ${error.message ?: error.javaClass.simpleName}"
                         }
-                        stage = ToolchainPack.progress.phase
-                        got = ToolchainPack.progress.downloaded
-                        size = ToolchainPack.progress.total
+                        // 读数收尾: 还在"在跑"就不许留在那一档 (否则这一行永远点不动)
+                        val settled = ToolchainPack.progress
+                        stage = if (settled.running) ToolchainProgress.Phase.FAILED else settled.phase
+                        got = settled.downloaded
+                        size = settled.total
                         revision += 1
                     }
                 }

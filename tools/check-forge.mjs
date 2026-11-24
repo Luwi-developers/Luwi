@@ -143,5 +143,17 @@ check('失败原因原样回给界面', /工具链包没下下来: /.test(pack),
 // 验收要的是「结束变已安装」: 装完不靠 exit code 自说自话, 要特权侧 `installed=true` 那一份读数
 check('装完认特权侧那句已就绪', /val staged = answer\.code == 0 && installedNow\(context\)/.test(pack), true)
 
+// 2026-11-24 审查 blocker: 特权那一步在 try 之外 —— 通道掉线时异常穿出去, 读数停在 STAGING
+// 且 running 仍为真, 门户那条 ticker 从此一直问, 设置页那一行也永远点不动。三道闸都要在:
+//   ① install 整条有兜底 (任何一跳抛出来都收成 FAILED)
+//   ② forge.stage 那一发就地 runCatching (说清是"交给特权进程"断的)
+//   ③ 设置页那条协程也挡一层, 收尾时读数还在"在跑"就按失败收
+check('install 整条有兜底', /installNow\(context, hosts, onProgress\)\s*\n\s*\}\.getOrElse \{ error ->/.test(pack), true)
+check('摊开那条也有兜底', /installFromZipNow\(context, zip, onProgress\)/.test(pack), true)
+check('forge.stage 就地 catch', /val answer = runCatching \{\s*\n\s*service\.linux\(/.test(pack), true)
+check('掉线时收成 FAILED 并说清哪一步', pack.includes('brokeDown("交给特权进程", error)'), true)
+check('设置页协程挡一层', devItems.includes('said = runCatching {'), true)
+check('收尾不许停在"在跑"', devItems.includes('if (settled.running) ToolchainProgress.Phase.FAILED else settled.phase'), true)
+
 console.log(`\n${failures === 0 ? 'PASS' : 'FAIL'}: ${checks - failures}/${checks}`)
 process.exit(failures === 0 ? 0 : 1)

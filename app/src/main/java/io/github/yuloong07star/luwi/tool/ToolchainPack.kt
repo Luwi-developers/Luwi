@@ -132,6 +132,10 @@ internal object ToolchainPack {
      *
      * 已经装好就直接回一句 —— 不重下 113 MB
      *
+     * **一道兜底**: 里面任何一跳抛出来 (特权通道掉线 / 盘上读不动 / 解包时对端不老实) 都要把读数
+     * 收成 FAILED 再回一句人话 —— 放过去就会停在 STAGING 且 `running` 还是真, 门户那条 ticker
+     * 从此一直问下去, 设置页那一行也永远点不动 (2026-11-24 审查 blocker)
+     *
      * @param onProgress 每过 1% 或 256 KB 叫一次 (已下字节, 总字节); 总长拿不到时第二个数是 0.
      *   默认空实现: 「从文件导入」与 `lw_forge op=toolchain` 那些调用点一个字节都不用改
      */
@@ -139,6 +143,17 @@ internal object ToolchainPack {
         context: Context,
         hosts: List<String> = DevTools.HOSTS,
         onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+    ): String = runCatching {
+        installNow(context, hosts, onProgress)
+    }.getOrElse { error ->
+        settle(ToolchainProgress.Phase.FAILED, brokeDown("下载那几跳", error), onProgress)
+    }
+
+    /** [install] 的主体 (兜底那一层在外面: 这里每一跳都可以放心抛) */
+    private fun installNow(
+        context: Context,
+        hosts: List<String>,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
     ): String {
         val before = forgeStatus(context)?.output.orEmpty()
         if (before.lineSequence().any { it.trim() == "installed=true" }) {
@@ -175,6 +190,10 @@ internal object ToolchainPack {
         return installFromZip(context, zip, onProgress)
     }
 
+    /** 抛出来的那一句人话: 说清断在哪一步, 带上异常自己的话 (界面与门户都念这一句) */
+    private fun brokeDown(where: String, error: Throwable): String =
+        "$where 断了: ${error.message ?: error.javaClass.simpleName}"
+
     /**
      * 拿一份**已经在盘上的** zip 去装 (设置页「从文件导入」与 [install] 共用这一条)
      *
@@ -183,12 +202,25 @@ internal object ToolchainPack {
      * 摊开与搬运这两跳没有可数的字节, 但**换站那两笔一定要报**: 113 MB 下完之后还要解几十秒,
      * 界面上停在"下载中 100%"与"卡死了"分不出来
      *
+     * 这一条自己也有兜底 (它也能被「从文件导入」直接调): 任何一跳抛出来都收成 FAILED
+     *
      * @param onProgress 与 [install] 同一个回调 (这里只报换站与收尾那几笔)
      */
     fun installFromZip(
         context: Context,
         zip: File,
         onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+    ): String = runCatching {
+        installFromZipNow(context, zip, onProgress)
+    }.getOrElse { error ->
+        settle(ToolchainProgress.Phase.FAILED, brokeDown("摊开与搬运那几跳", error), onProgress)
+    }
+
+    /** [installFromZip] 的主体 (兜底那一层在外面) */
+    private fun installFromZipNow(
+        context: Context,
+        zip: File,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
     ): String {
         if (!zip.isFile) {
             return settle(ToolchainProgress.Phase.FAILED, "这份 zip 不在: ${zip.absolutePath}", onProgress)
@@ -241,14 +273,21 @@ internal object ToolchainPack {
                 onProgress,
             )
         emit(ToolchainProgress.Phase.STAGING, zip.length(), zip.length(), onProgress)
-        val answer = service.linux(
-            operation = "forge.stage",
-            command = payload.toString(),
-            work = LwForgeExec.TOOLCHAIN_DIRECTORY,
-            timeoutMs = STAGE_TIMEOUT_MS,
-            source = "",
-            version = "",
-        )
+        // 这一步是跨进程的: 通道掉线 / binder 断了都会当场抛 —— 必须就地收成 FAILED,
+        // 否则读数的 phase 停在 STAGING 且 running 仍为真, 门户那条 ticker 永远摘不掉
+        val answer = runCatching {
+            service.linux(
+                operation = "forge.stage",
+                command = payload.toString(),
+                work = LwForgeExec.TOOLCHAIN_DIRECTORY,
+                timeoutMs = STAGE_TIMEOUT_MS,
+                source = "",
+                version = "",
+            )
+        }.getOrElse { error ->
+            Log.w(TAG, "forge.stage failed: ${error.message}")
+            return settle(ToolchainProgress.Phase.FAILED, brokeDown("交给特权进程", error), onProgress)
+        }
         if (answer.code == 0) {
             // 成功了就把 100 MB 级的两份中间物清掉: 留着的唯一作用是占地方
             zip.delete()
