@@ -22,12 +22,12 @@
  * 退出码: 0 = 每一条都成立; 1 = 有失败项 (逐条印出哪一条与它的判据)
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { register } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { join, dirname, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 /**
  * 让 `@deepseek-ai/dsh-tools` 解得开 —— 插件模块一被 import 就要它
@@ -1185,21 +1185,78 @@ delete process.env.LW_CHANNEL_TOKEN
  *   ② 跑一份 3 步 → 顺序全绿, 3 条逐步回执, 设备按 tap / swipe / key 的顺序收到
  *   ③ 第 2 步失败 → `stoppedAt=2`, 第 3 步一次都没发
  *   ④ 按了个没反应的地方 (错误坐标那一档) → `stoppedAt=1`, 后续步骤没跑
- *   ⑤ dryrun → 一步都不调 (零次桥请求)
+ *   ⑤ dryrun 一步都不调 (零次桥请求), 32 步边界也在这里
  *   ⑥ 超 32 步被拒, 正好 32 步可以
  *   ⑦ list 列全, delete 只删一份, 另一份还能跑
  *   ⑧ 一次 run 只碰被点名的那一份
  *
- * 脚本目录落在临时 `DSH_HOME` 里 (`mkdtemp`), 跑完连目录一起删 —— 这一节不留产物
+ * 轮内审查 (2026-11-25) 那几条也各有一条真值:
+ *   ⑨ 每一步都过派发层那几道闸 —— 主动场 full 档跑 3 步 → 审计 3 行 (lw_tap / lw_swipe / lw_key)
+ *   ⑩ 主动场 remind 档 → 第 1 步就被拒, 一次桥调用都不发 (不是"整份只算 1 步就绕过去")
+ *   ⑪ 屏睡着 (screen=off) → 那一步算没成, 后面的不跑 (swipe 与 verify:off 的点按都量)
+ *   ⑫ 一次只跑一份: 第一份还在跑时第二份当场被拒
+ *   ⑬ 预算到点不再等这一步 (硬闸, 不是每步之间才核一次)
+ *   ⑭ 凭据形状的 type 文字不许落盘 (脚本是明文 JSON)
+ *   ⑮ 屏上写的字 / 输入框里回显的字正好带着 effect=unchanged / skip= 不算失败
+ *   ⑯ 本机 %TEMP% 不可写时整份判据不许跟着崩: 临时目录按候选链找
+ *
+ * 脚本目录落在临时 `DSH_HOME` 里, 跑完连目录一起删 —— 这一节不留产物
  */
 
 const scriptTool = registered.find((tool) => tool.name === 'lw_script')
+
+/** 本目录的上一级 (仓库根): 临时目录链里最后一档候选, 与 TMPDIR 是否可写无关 */
+const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+
+/**
+ * 一个能写的临时目录: 候选挨个试, 第一个写不了就换下一个
+ *
+ * 2026-11-25 审查 blocker ③: 原来直接 `mkdtempSync(tmpdir())`, 本机 %TEMP% 不可写时整份判据
+ * EPERM 崩、0 条输出, 回执里的读数根本复现不出来
+ */
+function mkdtempPreferring(bases, prefix) {
+  for (const base of bases) {
+    if (typeof base !== 'string' || base.trim() === '') continue
+    try {
+      mkdirSync(base, { recursive: true })
+      return mkdtempSync(join(base, prefix))
+    } catch {
+      // 这一档写不了就换下一档
+    }
+  }
+  return null
+}
+
+// ⑯ 候选链本身也量一遍: 第一档是一个"建不了"的路径 (父级是文件), 第二档才写得进去
+const lwtmpBase = join(repoRoot, '.lwtmp')
+const lwtmpExisted = existsSync(lwtmpBase)
+const probeHome = mkdtempPreferring(
+  [join(repoRoot, 'README.md', 'never-a-directory'), lwtmpBase],
+  'lw-script-probe-',
+)
+check.run(
+  'lw_script: 临时目录按候选链找 —— 第一档写不了就换下一档 (TMPDIR 不可写时不许整份判据 EPERM 崩)',
+  probeHome !== null && existsSync(probeHome),
+  `got ${JSON.stringify(probeHome)}`,
+)
+if (probeHome !== null) rmSync(probeHome, { recursive: true, force: true })
+if (!lwtmpExisted) {
+  try {
+    rmSync(lwtmpBase, { force: true })
+  } catch {
+    // 非空就不动它
+  }
+}
 
 /** 一台记账的假设备: 每次请求按方法名记一笔, 点按之后树里多一行 (与 #32 的 changed 同一套) */
 let scriptCalls = []
 let scriptRows = []
 let scriptRefuse = ''
 let scriptQuiet = false
+/** 这一台设备的屏状态: `off` 就是"睡着, 收下事件却什么也不做" */
+let scriptScreen = 'on'
+/** 读屏那一路回哪几行 (等字 / 回显那几条自己摆) */
+let scriptOcrLines = [{ text: '已完成', box: [40, 400, 500, 480], center: [270, 440], score: 0.95 }]
 
 const scriptAnswer = (request) => {
   scriptCalls.push(request.method)
@@ -1226,10 +1283,10 @@ const scriptAnswer = (request) => {
         clickable: false,
       }]
     }
-    return { tapped: true, displayId: 0, x: request.x, y: request.y, holdMs: 0, screen: 'on' }
+    return { tapped: true, displayId: 0, x: request.x, y: request.y, holdMs: 0, screen: scriptScreen }
   }
   if (request.method === 'swipe') {
-    return { swiped: true, displayId: 0, durationMs: request.durationMs ?? 300, screen: 'on' }
+    return { swiped: true, displayId: 0, durationMs: request.durationMs ?? 300, screen: scriptScreen }
   }
   if (request.method === 'key') {
     return { key: 'BACK', code: 4, displayId: 0, label: 'BACK', longPress: false, holdMs: 0 }
@@ -1242,16 +1299,13 @@ const scriptAnswer = (request) => {
       text: String(request.text ?? ''),
       displayId: 0,
       label: 'Settings',
+      screen: scriptScreen,
     }
   }
   if (request.method === 'ocr') {
-    return {
-      displayId: 0,
-      screen: 'on',
-      lines: [{ text: '已完成', box: [40, 400, 500, 480], center: [270, 440], score: 0.95 }],
-    }
+    return { displayId: 0, screen: scriptScreen, lines: scriptOcrLines }
   }
-  return { displayId: 0, screen: 'on' }
+  return { displayId: 0, screen: scriptScreen }
 }
 
 const scriptServer = createServer((socket) => {
@@ -1271,16 +1325,29 @@ const scriptServer = createServer((socket) => {
 await new Promise((listening) => scriptServer.listen(0, '127.0.0.1', listening))
 
 /** 这一节的 `DSH_HOME`: 脚本目录与账都落在这里, 收尾整棵删掉 */
-const scriptHome = mkdtempSync(join(tmpdir(), 'lw-script-'))
+const scriptHome = mkdtempPreferring([
+  tmpdir(), process.env.TMPDIR, process.env.TEMP, process.env.TMP,
+  lwtmpBase, join(repoRoot, '.tmp'), repoRoot,
+], 'lw-script-')
+if (scriptHome === null) {
+  throw new Error('this check needs one writable directory: TMPDIR, TEMP, TMP, .lwtmp and the repo'
+    + ' root all refused')
+}
 process.env.DSH_HOME = scriptHome
 process.env.LW_CHANNEL_ENDPOINT = `127.0.0.1:${scriptServer.address().port}`
 process.env.LW_CHANNEL_TOKEN = 'check-phone-actions'
 
-/** 跑一次 `lw_script`, 顺手把 stdout 收下来 (真机 logcat 认那几行逐步回执) */
+/**
+ * 跑一次 `lw_script`, 顺手把 stdout 收下来 (真机 logcat 认那几行逐步回执)
+ *
+ * `options.context` 给整份会话身份 (主动场那两条要 `agent.session.meta.agentPreset`);
+ * `options.session` 只是 id 的简写
+ */
 async function script(args, options = {}) {
   const lines = []
   const keep = console.log
-  const context = options.session === undefined ? undefined : { agent: { id: options.session } }
+  const context = options.context
+    ?? (options.session === undefined ? undefined : { agent: { id: options.session } })
   try {
     console.log = (...parts) => { lines.push(parts.join(' ')) }
     const answer = await scriptTool.execute({ note: 'check-phone-actions', ...args }, context)
@@ -1294,6 +1361,17 @@ async function script(args, options = {}) {
 const scriptReply = (answer) => {
   const start = answer.indexOf('\n{\n')
   return start < 0 ? {} : JSON.parse(answer.slice(start + 1))
+}
+
+/** 等到 probe 有东西 (审计那几行是宿主后台写的, 不等一下会读到半份) */
+async function waitFor(probe, timeoutMs = 3000) {
+  const until = Date.now() + timeoutMs
+  while (Date.now() < until) {
+    const value = probe()
+    if (value) return value
+    await new Promise((resume) => setTimeout(resume, 50))
+  }
+  return null
 }
 
 try {
@@ -1550,6 +1628,215 @@ try {
     'lw_script: 那一份没有的脚本没有被顺手建出来 (拒绝就是拒绝)',
     !existsSync(join(scriptsDir, '没有这份.json')) && !existsSync(join(scriptsDir, '带别的 op.json')),
     '拒绝之后落一份空脚本, 下一次 run 就会当成"跑完了"',
+  )
+
+  /* ── 轮内审查 (2026-11-25) 那几条的真值 ─────────────────────────────────── */
+
+  // ⑨/⑩ 机制: 每一步都过派发层那几道闸 (原来整份只过 1 次 = 32 步只算 1 步、只写 1 行审计)
+  const guardCalls = [...pluginSource.matchAll(/^ {2}ctx\.tools\.guard\(/gmu)].length
+  const guarded = [...pluginSource.matchAll(/(?:^|\n)\s*registerGuard\(ctx, /gu)].length
+  check.run(
+    'lw_script: 派发层那几道闸都从 registerGuard 挂, 每一步都重放一遍 (blocker ①)',
+    /function registerGuard\(ctx, guard\)/u.test(pluginSource)
+      && guardCalls === 1
+      && guarded === 3
+      && /scriptStepGuard\(exec, scriptToolNameOf\(step\.op\), stepArgs\)/u.test(pluginSource)
+      && /scriptRunStopped\(exec\)/u.test(pluginSource),
+    `ctx.tools.guard( 直接调用 ${guardCalls} 处 / registerGuard( 挂了 ${guarded} 道`,
+  )
+
+  const simPath = join(scriptHome, 'lw', 'sim.json')
+  const auditPath = join(scriptHome, 'lw', 'proactive-act.jsonl')
+  const proactiveContext = {
+    agent: { id: 'script-proactive', session: { meta: { agentPreset: 'proactive' } } },
+  }
+  await script({
+    op: 'create',
+    name: '审计',
+    steps: [
+      { op: 'tap', args: { displayId: 0, x: 540, y: 1200 } },
+      { op: 'swipe', args: { displayId: 0, fromX: 540, fromY: 1800, toX: 540, toY: 600 } },
+      { op: 'key', args: { displayId: 0, key: 'BACK' } },
+    ],
+  })
+  mkdirSync(dirname(simPath), { recursive: true })
+  writeFileSync(simPath, JSON.stringify({ proactive: { acting: 'full' } }), 'utf8')
+  scriptCalls = []
+  scriptRows = []
+  scriptQuiet = false
+  const audited = await script({ op: 'run', name: '审计' }, { context: proactiveContext })
+  const auditRows = await waitFor(() => {
+    if (!existsSync(auditPath)) return null
+    const rows = readFileSync(auditPath, 'utf8').split('\n').filter(Boolean)
+      .map((line) => JSON.parse(line))
+    return rows.length >= 3 ? rows : null
+  })
+  const auditedNames = (auditRows ?? []).map((one) => one.name)
+  check.run(
+    'lw_script: 主动场 full 档跑 3 步 → 审计 3 行, 名字就是那三步的工具 (数步 / 审计都按步算)',
+    auditedNames.join(',') === 'lw_tap,lw_swipe,lw_key'
+      && scriptReply(audited.answer).ok === true,
+    `got ${JSON.stringify(auditedNames)}`,
+  )
+
+  // 档位缓存 3 s: 换档之前等过去, 否则读到的还是上一档
+  rmSync(simPath, { force: true })
+  await new Promise((resume) => setTimeout(resume, 3_200))
+  scriptCalls = []
+  const reminded = await script({ op: 'run', name: '审计' }, { context: proactiveContext })
+  const remindedJson = scriptReply(reminded.answer)
+  check.run(
+    'lw_script: 主动场 remind 档 → 第 1 步就被那道闸拒, 设备一次都没被碰 (⑩)',
+    remindedJson.ok === false
+      && remindedJson.stoppedAt === 1
+      && scriptCalls.length === 0
+      && /remind-only tier/u.test(reminded.answer),
+    `got ${JSON.stringify(reminded.answer.split('\n')[0])} / ${JSON.stringify(scriptCalls)}`,
+  )
+
+  // ⑪ 屏睡着: 设备回的是 "送了", 只有 screen=off 说得清什么也没发生
+  await script({
+    op: 'create',
+    name: '睡屏',
+    steps: [
+      { op: 'swipe', args: { displayId: 0, fromX: 540, fromY: 1800, toX: 540, toY: 600 } },
+      { op: 'key', args: { displayId: 0, key: 'HOME' } },
+    ],
+  })
+  scriptCalls = []
+  scriptScreen = 'off'
+  const asleep = await script({ op: 'run', name: '睡屏' }, { session: 'script-asleep' })
+  scriptScreen = 'on'
+  const asleepJson = scriptReply(asleep.answer)
+  check.run(
+    'lw_script: 屏睡着 (screen=off) → 那一步算没成, 后面的步骤没跑 (blocker ②)',
+    asleepJson.ok === false
+      && asleepJson.stoppedAt === 1
+      && !scriptCalls.includes('key')
+      && /does not take injected presses/u.test(String(asleepJson.error ?? '')),
+    `got ${JSON.stringify(asleepJson.error)} / ${JSON.stringify(scriptCalls)}`,
+  )
+
+  await script({
+    op: 'create',
+    name: '睡屏点',
+    steps: [
+      { op: 'tap', args: { displayId: 0, x: 540, y: 1200, verify: 'off' } },
+      { op: 'key', args: { displayId: 0, key: 'HOME' } },
+    ],
+  })
+  scriptCalls = []
+  scriptScreen = 'off'
+  const asleepTap = await script({ op: 'run', name: '睡屏点' }, { session: 'script-asleep-tap' })
+  scriptScreen = 'on'
+  check.run(
+    'lw_script: verify:off 的点按在睡屏上一样算没成 (它回 tapped=true, 只有 screen 说得清)',
+    scriptReply(asleepTap.answer).stoppedAt === 1 && !scriptCalls.includes('key'),
+    `got ${JSON.stringify(scriptReply(asleepTap.answer).error)}`,
+  )
+
+  // ⑫ 一次只跑一份
+  await script({
+    op: 'create',
+    name: '接力',
+    steps: [
+      { op: 'tap', args: { displayId: 0, x: 540, y: 1200 } },
+      { op: 'tap', args: { displayId: 0, x: 300, y: 900 } },
+      { op: 'tap', args: { displayId: 0, x: 700, y: 1500 } },
+    ],
+  })
+  scriptCalls = []
+  scriptRows = []
+  const firstRun = script({ op: 'run', name: '接力' }, { session: 'script-mutex-a' })
+  let mutexRefusal = ''
+  try {
+    await scriptTool.execute(
+      { op: 'run', name: '接力', note: 'the second one' },
+      { agent: { id: 'script-mutex-b' } },
+    )
+  } catch (error) {
+    mutexRefusal = String(error?.message ?? error)
+  }
+  const firstRan = await firstRun
+  check.run(
+    'lw_script: 第一份还在跑时第二份当场被拒 (一次只跑一份, ⑫)',
+    /another script is running right now/u.test(mutexRefusal)
+      && scriptReply(firstRan.answer).ok === true,
+    `got ${JSON.stringify(mutexRefusal)}`,
+  )
+
+  // ⑬ 预算硬闸: 到点就不再等这一步
+  await script({
+    op: 'create',
+    name: '预算',
+    steps: [
+      { op: 'wait_text', args: { displayId: 0, text: '永远不到', timeoutMs: 5_000 } },
+      { op: 'key', args: { displayId: 0, key: 'HOME' } },
+    ],
+  })
+  scriptCalls = []
+  scriptOcrLines = [{ text: '别的', box: [0, 0, 10, 10], center: [5, 5], score: 0.9 }]
+  const spent = await script({ op: 'run', name: '预算', timeoutMs: 1_000 }, { session: 'script-budget' })
+  const spentJson = scriptReply(spent.answer)
+  check.run(
+    'lw_script: 预算到点就不再等这一步 (硬闸), 后面的步骤没跑 (⑬)',
+    spentJson.ok === false
+      && spentJson.stoppedAt === 1
+      && !scriptCalls.includes('key')
+      && /budget while this step was running/u.test(String(spentJson.error ?? '')),
+    `got ${JSON.stringify(spentJson.error)} / ${JSON.stringify(scriptCalls)}`,
+  )
+
+  // ⑮ 回显的文字里带着那些记号不算失败 (不再拿整段答案做子串)
+  await script({
+    op: 'create',
+    name: '回显',
+    steps: [
+      { op: 'type', args: { displayId: 0, text: 'effect=unchanged' } },
+      { op: 'wait_text', args: { displayId: 0, text: 'skip=ambiguous', timeoutMs: 2_000 } },
+    ],
+  })
+  scriptCalls = []
+  scriptOcrLines = [{ text: 'skip=ambiguous', box: [40, 500, 500, 580], center: [270, 540], score: 0.9 }]
+  const echoed = await script({ op: 'run', name: '回显' }, { session: 'script-echo' })
+  scriptOcrLines = [{ text: '已完成', box: [40, 400, 500, 480], center: [270, 440], score: 0.95 }]
+  const echoedJson = scriptReply(echoed.answer)
+  check.run(
+    'lw_script: 输入框回显 / 屏上那行字正好写着 effect=unchanged 或 skip= 不算失败 (⑥)',
+    echoedJson.ok === true
+      && echoedJson.receipts.length === 2
+      && echoedJson.receipts.every((one) => one.ok === true),
+    `got ${JSON.stringify(echoedJson.receipts)}`,
+  )
+
+  // ⑭ 凭据形状的 type 文字不许落盘
+  let secretRefusal = ''
+  try {
+    await script({
+      op: 'create',
+      name: '带密码',
+      steps: [{ op: 'type', args: { displayId: 0, text: '123456' } }],
+    })
+  } catch (error) {
+    secretRefusal = String(error?.message ?? error)
+  }
+  check.run(
+    'lw_script create: 凭据形状的 type 文字被拒 (脚本是明文 JSON), 一个文件都不落 (⑦)',
+    /looks like a verification code, card or account number/u.test(secretRefusal)
+      && !existsSync(join(scriptsDir, '带密码.json')),
+    `got ${JSON.stringify(secretRefusal)}`,
+  )
+
+  // ⑧ dryrun 也要核那个工具在不在
+  const dryBranch = between(
+    pluginSource,
+    'if (dryrun) {',
+    "receipts.push({ index: at, op: step.op, ok: true, summary: 'checked only (dryrun)",
+  )
+  check.run(
+    'lw_script dryrun: 每一步还要核它那个工具在这台机器上装没装 (⑧)',
+    dryBranch.includes('scriptToolFor(step.op)'),
+    `got ${JSON.stringify(dryBranch.slice(0, 100))}`,
   )
 } finally {
   scriptServer.close()

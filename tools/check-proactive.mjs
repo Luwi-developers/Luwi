@@ -377,7 +377,8 @@ check('startProactive 里没有一条建屏 / 选屏的路', [
   /defaultDisplayId/u.test(startBody),
   /lw_screenshot/u.test(startBody),
 ], [false, false, false, false])
-check('那道闸挂的是三表那一条', /ctx\.tools\.guard\(proactiveGate\)/u.test(host), true)
+// 2026-11-25 (#54): 闸统一从 `registerGuard` 挂 —— 插件手里留同一份, `lw_script` 的每一步要重放
+check('那道闸挂的是三表那一条', /registerGuard\(ctx, proactiveGate\)/u.test(host), true)
 check('旧名字 (proactiveScreenGate) 还留着, 不引新代码去挂它', [
   /function proactiveScreenGate\(exec\)/u.test(section),
   /ctx\.tools\.guard\(proactiveScreenGate\)/u.test(host),

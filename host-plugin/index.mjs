@@ -85,6 +85,25 @@ export const name = 'luwi-channel'
 /** The tool registry has to exist before anything can be registered on it */
 export const inject = ['tools', 'agents', 'sessions']
 
+/**
+ * 本插件挂在派发层的那几道闸 (与 dsh 手里那一份是同一批函数)
+ *
+ * 留着这一份是为了 `lw_script`: 它的每一步是宿主内部调别的工具的 `execute`, **不经过 dsh 的派发
+ * 层** —— 没有这一份, 一份 32 步的脚本只算 1 步、只写 1 行审计, 而探索那两道闸 (30 分钟 / 60 步)
+ * 同时对它失效, 到点取消之后脚本还会接着在主人的真屏上按 (2026-11-25 审查 blocker ①)
+ */
+const pluginGuards = []
+
+/**
+ * 挂一道闸: 交给 dsh, 同时留在 [pluginGuards] 里给脚本的每一步重放
+ *
+ * **新加的闸一律走这里**: 直接 `ctx.tools.guard(...)` 的那一道, 脚本的步骤就绕过去了
+ */
+function registerGuard(ctx, guard) {
+  pluginGuards.push(guard)
+  ctx.tools.guard(guard)
+}
+
 export function apply(ctx) {
   hostCtx = ctx
   for (const tool of TOOLS) ctx.tools.register(tool)
@@ -108,7 +127,7 @@ export function apply(ctx) {
   // 两道闸 (批次 3, 需求 17 与需求 3): 视频模式里屏幕类工具一律拒; 相机与视频模式同时只许一场会话用。
   // 名单外的工具在这道闸里只多一次 Set 查找 (见 [cameraAndModeGate])
   try {
-    ctx.tools.guard(cameraAndModeGate)
+    registerGuard(ctx, cameraAndModeGate)
   } catch (error) {
     warn(ctx, `the mode and camera gate was not registered: ${error?.message ?? error}`)
   }
@@ -235,7 +254,7 @@ export function apply(ctx) {
 
   // 探索那一档的预算 (2.7.8 批次 7): 数步那道闸 (只数不拒) 与到点那一拍 (5 s), 与上面两道闸并列
   try {
-    ctx.tools.guard(exploreStepGuard)
+    registerGuard(ctx, exploreStepGuard)
   } catch (error) {
     warn(ctx, `the explore step guard was not registered: ${error?.message ?? error}`)
   }
@@ -249,7 +268,7 @@ export function apply(ctx) {
   // C 命令按 `sim.json` 的 `proactive.acting` 判, 缺省 `remind` 全拒 —— "那一场能做什么"不再只靠
   // 提示词; 三张表都不认识的名字一次都不碰会话身份
   try {
-    ctx.tools.guard(proactiveGate)
+    registerGuard(ctx, proactiveGate)
   } catch (error) {
     warn(ctx, `the proactive guard was not registered: ${error?.message ?? error}`)
   }
@@ -6681,9 +6700,19 @@ const TOOLS = [
       + 'or its answer says the action did not happen (effect=unchanged, skip=, a refused key, a '
       + 'text that did not appear, a picture that was not taken) - stops the run there: the answer '
       + 'carries stoppedAt=<index> with that step\'s reason, and no step after it is sent. The '
-      + 'whole run also has a time budget (600000ms by default, checked before each step). Pass '
+      + 'whole run also has a time budget (600000ms by default, checked before each step and again'
+      + ' while one is running, so a step cannot carry the run past it). Pass '
       + 'dryrun: true with op=run to check every step of a script without touching anything at '
-      + 'all: the steps are validated and answered one by one, and nothing goes to the device. A '
+      + 'all: the steps are validated, each step\'s tool is checked to exist on this machine, and '
+      + 'nothing goes to the device. **A step is a real tool call in every other way too**: it '
+      + 'passes the same host gates, it counts as a step of the exploration it runs inside (so a '
+      + 'script cannot use up one step of a sixty-step budget while pressing sixty times), and a '
+      + 'step a gate refuses stops the run. A press answered with the screen asleep (any screen '
+      + 'state other than on) fails that step rather than reporting success, and **one script runs '
+      + 'at a time** - a second run is refused while the first is still going. Scripts are plain '
+      + 'JSON files on the phone, so a type step whose text looks like a credential (six or more '
+      + 'digits, a password, a key) is refused when the script is created: type that with lw_type '
+      + 'directly instead. A '
       + 'step behaves exactly like the tool its op names, the #32 read-back included - put '
       + 'verify: "off" in that step\'s args for a screen that answers in a picture or a sound.',
     parameters: {
@@ -6768,26 +6797,6 @@ const SCRIPT_STEP_TOOLS = new Map([
 
 /** op 表念成一行 (说明与报错用) */
 const SCRIPT_OPS_TEXT = [...SCRIPT_STEP_TOOLS.keys()].join(' / ')
-
-/**
- * 一步的答案里出现这些就是"这件事没成"
- *
- * 步骤之间只有两档: 成了, 或者没成. 没成就停 —— 原因那句话由单步工具自己写好了 (按不动 /
- * 名字对不上 / 屏没变 / 键被拒 / 没等到 / 没拍成), 这里只负责认出来
- */
-const SCRIPT_FAILURE_MARKS = [
-  /the device did not report the gesture as delivered/u,
-  /effect=unchanged/u,
-  /reason=anchor-mismatch/u,
-  /reason=effect-missing/u,
-  /recover=giveup/u,
-  /skip=/u,
-  /nothing was pressed/u,
-  /did not appear/u,
-  /no picture was written/u,
-  /was refused/u,
-  /^refused:/mu,
-]
 
 /** 脚本目录: `$DSH_HOME/lw/scripts`, 没设 DSH_HOME 回 null */
 function scriptRoot() {
@@ -6923,15 +6932,159 @@ function scriptStepNote(given, name, index) {
   return `script "${name}" step ${index}`
 }
 
-/** 这一步的答案说的是"没成"吗 (纯函数): 空串 = 成了 */
-function scriptFailureOf(answer) {
+/** 这一步要调哪个工具 (op 已经过校验, 一定有) */
+function scriptToolNameOf(op) {
+  return SCRIPT_STEP_TOOLS.get(op) ?? ''
+}
+
+/**
+ * 一步也要过派发层那几道闸 (blocker ①)
+ *
+ * 参数按"这一步就是一次工具调用"交过去 —— 数步那道闸于是数得到这一步 (探索的 60 步预算不会再被
+ * 一份脚本压成 1 步), 主动场那道闸于是按步写审计、按档位拒, 视频模式那道闸于是按步拒
+ *
+ * 闸回一句理由就是拒: **这一下不发出去**, 脚本停在这一步 —— 与真的调用被拒是同一句话
+ */
+function scriptStepGuard(exec, name, args) {
+  if (name === '') return ''
+  const call = { ...(exec ?? {}), name, arguments: args }
+  for (const guard of pluginGuards) {
+    let verdict
+    try {
+      verdict = guard(call)
+    } catch (error) {
+      // 闸自己坏了不许静默放行: 记一行, 按拒处理 (与 dsh 派发层同一个口径)
+      console.warn(`luwi-channel: a tool guard threw on a script step (${name}): ${error?.message ?? error}`)
+      return `${name} was refused: the host gate could not decide (${error?.message ?? error})`
+    }
+    if (typeof verdict === 'string' && verdict !== '') return verdict
+  }
+  return ''
+}
+
+/**
+ * 这一场探索是否已经收摊 (blocker ①: 到点 / 步数用完之后, 脚本不许再往主人的真屏上按)
+ *
+ * 只认"脚本跑在探索那一场里"这一档: 别的会话里 `exploreRun.session` 是空的, 一次都不多问
+ */
+function scriptRunStopped(exec) {
+  const session = sessionIdOf(exec)
+  if (session === null || exploreRun.session === null || session !== exploreRun.session) return ''
+  if (exploreRun.over === true) {
+    return 'the exploration this script runs inside is over (out of time, out of steps, or cancelled)'
+  }
+  if (exploreRun.stepLimit > 0 && exploreRun.steps >= exploreRun.stepLimit) {
+    return `the exploration used its whole step budget (${exploreRun.steps}/${exploreRun.stepLimit})`
+  }
+  return ''
+}
+
+/**
+ * 脚本是明文 JSON 落在盘上: 凭据形状的 `type` 文字不写进去 (审查 minor ⑦)
+ *
+ * 与记忆那道形状闸同一个理由, 但只拦"明显是凭据"的那几类 —— 搜索词 / 地址 / 链接这类用户真的想
+ * 让脚本重复输入的东西不拦
+ */
+const SCRIPT_SECRET_SHAPES = Object.freeze([
+  { label: 'a verification code, card or account number (6+ digits in a row)', test: /\d{6,}/u },
+  { label: 'a password / passcode / PIN', test: /(password|passcode|\bpin\b|密码|口令|验证码)/iu },
+  { label: 'a key or a token', test: /(api[_-]?key|access[_-]?token|secret|sk-[A-Za-z0-9]{12,})/iu },
+])
+
+/** 这一步要不要拒收落盘 (空串 = 可以): 只看 type 那一步的文字 */
+function scriptSecretIn(step) {
+  if (step?.op !== 'type') return ''
+  const text = typeof step.args?.text === 'string' ? step.args.text : ''
+  for (const one of SCRIPT_SECRET_SHAPES) {
+    if (one.test.test(text)) return one.label
+  }
+  return ''
+}
+
+/**
+ * 同一刻只跑一份脚本 (审查 minor ⑤)
+ *
+ * 两份脚本同时按同一块屏, 步与步之间就会互相踩 (A 的第二步落在 B 刚换过的界面上), 而回执照样说
+ * "成功" —— 后到的那一份直接拒掉
+ */
+const scriptRun = { name: '', startedAt: 0 }
+
+/** 预算到点的那一记标记 (答案永远不是 symbol, 所以拿它认) */
+const SCRIPT_BUDGET_OUT = Symbol('script-budget-out')
+
+/**
+ * 答尾那段机器可读的 JSON (没按格式交就回 null)
+ *
+ * 从**最后一个** `\n{\n` 起算, 解析不过就当没有 —— 工具自己写的那一段永远在最后, 而屏上的字 /
+ * 输入的文字不会被当成判据 (2026-11-25 审查 minor: 拿整段答案做子串会被回显文字误伤)
+ */
+function scriptAnswerJson(answer) {
   const text = String(answer ?? '')
-  // 慢一拍的成功 (#32 那一档): 恢复走到 reread 就说明界面真的变了 —— 回执里仍留着 effect=unchanged
-  // 那一句, 但这一下是成的
+  const start = text.lastIndexOf('\n{\n')
+  if (start < 0) return null
+  try {
+    const value = JSON.parse(text.slice(start + 1))
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 这几行是**工具自己写的整行** (行首对齐), 不是屏上或输入框里的字
+ *
+ * 只认行首, 于是"屏幕上一行字正好写着 effect=unchanged"不会被当成失败 —— 那种行在答案里是
+ * `  + "effect=unchanged"` 或被引号包着的, 顶不到行首
+ */
+const SCRIPT_FAILURE_LINES = Object.freeze([
+  { test: /^not pressed:/mu, why: 'the step was not sent (the tool said not pressed)' },
+  { test: /^effect=unchanged:/mu, why: 'the press changed nothing (effect=unchanged)' },
+  { test: /^recover=giveup:/mu, why: 'the press changed nothing and the target is gone (recover=giveup)' },
+  { test: /^the device did not report the gesture as delivered/mu, why: 'the device did not report the gesture as delivered' },
+  { test: /^no picture was written:/mu, why: 'no picture was written' },
+  { test: /^nothing matched: /mu, why: 'nothing on the screen matched that name' },
+  { test: /^[0-9]+ controls on displayId [0-9]+ say that, so nothing was pressed/mu, why: 'more than one control says that name, so nothing was pressed' },
+  { test: /^the press did not go through: /mu, why: 'the press did not go through' },
+  { test: /^the accessibility service is off/mu, why: 'the accessibility service is off, so nothing can be pressed by name' },
+  { test: /^the screen could not be read:/mu, why: 'the screen could not be read' },
+  { test: /^could not read displayId [0-9]+ while waiting/mu, why: 'the screen could not be read while waiting' },
+  { test: /^"[^\n]*" did not appear on displayId [0-9]+ within/mu, why: 'the text did not appear in time' },
+  { test: /^refused:/mu, why: 'the step was refused' },
+  { test: /so nothing was pressed: a sleeping screen keeps showing/u, why: 'the screen was asleep, so nothing was pressed' },
+])
+
+/**
+ * 这一步的答案说的是"没成"吗 (纯函数): 空串 = 成了
+ *
+ * 两档证据, 都不用"整段答案里有没有某个词"这种判法 (审查 blocker ② / minor ⑥):
+ *   ① **设备自己报的那一份** (答尾 JSON: `screen` / `tapped` / `swiped` / `skip` / `written`) ——
+ *      睡着的屏照样收下事件却什么也不做, 它回来的仍是 `swiped:true`, 只有 `screen` 说得清
+ *   ② 工具自己写的**整行**协议标记 (见 [SCRIPT_FAILURE_LINES])
+ */
+function scriptStepFailureOf(op, answer) {
+  const text = String(answer ?? '')
+  const tail = scriptAnswerJson(text)
+  const screen = typeof tail?.screen === 'string' ? tail.screen : ''
+  if (screen !== '' && screen !== 'on') {
+    return `the screen was ${screen}, and a sleeping screen does not take injected presses`
+  }
+  if (tail?.tapped === false || tail?.swiped === false) {
+    return 'the device did not report the gesture as delivered'
+  }
+  if (typeof tail?.skip === 'string' && tail.skip !== '') {
+    return `the press was skipped before it was sent (skip=${tail.skip})`
+  }
+  if (Array.isArray(tail?.candidates) && tail.candidates.length > 0) {
+    // 候选那一段只出现在"一个都没按"的回执里 (按成功了不带候选)
+    return 'nothing was pressed: the answer lists the closest lines instead'
+  }
+  if (op === 'type' && Number(tail?.written ?? 1) === 0) {
+    return 'nothing was typed (written=0)'
+  }
+  // 慢一拍的成功 (#32 那一档): 恢复走到 reread 就说明界面真的变了, 不算失败
   if (/recover=reread/u.test(text)) return ''
-  for (const mark of SCRIPT_FAILURE_MARKS) {
-    const hit = mark.exec(text)
-    if (hit !== null) return `the step answered ${JSON.stringify(hit[0])}`
+  for (const mark of SCRIPT_FAILURE_LINES) {
+    if (mark.test.test(text)) return mark.why
   }
   return ''
 }
@@ -6972,6 +7125,15 @@ async function createScript(rawName, steps) {
   const name = scriptNameOf(rawName)
   const parsed = scriptStepsOf(steps)
   if (parsed.problem !== undefined) throw new Error(parsed.problem)
+  // 审查 minor ⑦: 脚本是明文 JSON 落在盘上, 凭据形状的 type 文字不许写进去
+  for (let index = 0; index < parsed.steps.length; index += 1) {
+    const secret = scriptSecretIn(parsed.steps[index])
+    if (secret !== '') {
+      throw new Error(`refused: step ${index + 1} (type) looks like ${secret}, and a script is stored`
+        + ' as plain JSON in DSH_HOME/lw/scripts - type a credential with lw_type directly instead'
+        + ' of saving it in a script')
+    }
+  }
   const file = scriptPathOf(name)
   const previous = readScriptFile(file)
   const now = Date.now()
@@ -7017,8 +7179,11 @@ async function deleteScript(rawName) {
 /**
  * op=run: 按顺序跑, 每步一条回执, 失败即停
  *
- * 三件事分开: ① 整份先过一遍 (dryrun 就停在这里, 一次桥调用都不发) ② 每步开跑之前核总预算
- * ③ 一步交给那个单步工具, 它抛了或者答"没成"就记 stoppedAt 并收手 —— 后面的步骤一个都不发
+ * 六件事分开: ① 整份先过一遍 (不齐就一步都不发) ② 同一刻只许一份脚本在跑 ③ dryrun 只校验:
+ * 每一步还要核"它那个工具在这台机器上装没装", 一次桥调用都不发、也不数步不写审计 ④ 每步开跑
+ * 之前先看探索那一场收没收摊, 再核总预算 (硬闸: 到点就不等这一步) ⑤ 这一步按一次真的工具调用
+ * 过派发层那几道闸 ⑥ 交给那个单步工具, 它抛了或者答"没成"就记 stoppedAt 并收手 —— 后面的步骤
+ * 一个都不发
  */
 async function runScript(args, exec) {
   const name = scriptNameOf(args?.name)
@@ -7040,6 +7205,28 @@ async function runScript(args, exec) {
       op: 'run', name, dryrun, steps: 0, ok: false, stoppedAt, error: parsed.problem, receipts: [],
     })
   }
+  // ② 同一刻只跑一份 (dryrun 不占这把锁: 它一个字节都不动)
+  if (!dryrun) {
+    if (scriptRun.name !== '') {
+      throw new Error(`another script is running right now (${JSON.stringify(scriptRun.name)}, started`
+        + ` ${formatMs(Math.max(0, Date.now() - scriptRun.startedAt))} ago): one script at a time,`
+        + ' because two of them on one screen would step on each other')
+    }
+    scriptRun.name = name
+    scriptRun.startedAt = Date.now()
+  }
+  try {
+    return await scriptRunSteps({ args, exec, name, parsed, dryrun })
+  } finally {
+    if (!dryrun) {
+      scriptRun.name = ''
+      scriptRun.startedAt = 0
+    }
+  }
+}
+
+/** 那一份脚本的步骤循环 (只管跑: 锁在 [runScript] 里拿, 拿完一定放) */
+async function scriptRunSteps({ args, exec, name, parsed, dryrun }) {
   const budget = Math.min(
     Math.max(Number(args?.timeoutMs ?? SCRIPT_RUN_BUDGET_MS) || SCRIPT_RUN_BUDGET_MS, 1_000),
     SCRIPT_RUN_BUDGET_MAX_MS,
@@ -7048,40 +7235,80 @@ async function runScript(args, exec) {
   const receipts = []
   let stoppedAt = null
   let stopReason = ''
+  /** 停在第 at 步: 记一条 ok=false 的回执 + 账 + 一行读数 */
+  const halt = (at, op, why, summary) => {
+    stoppedAt = at
+    stopReason = why
+    receipts.push({ index: at, op, ok: false, summary: summary ?? why })
+    console.log(`lw_script: run "${name}" stopped at step ${at}/${parsed.steps.length}: ${why}`)
+  }
   for (let index = 0; index < parsed.steps.length; index += 1) {
     const step = parsed.steps[index]
     const at = index + 1
     if (dryrun) {
+      // ③ dryrun 也要核"这一步的工具在这台机器上装没装" (审查 minor ⑧): 只校验, 一次都不调
+      try {
+        scriptToolFor(step.op)
+      } catch (error) {
+        halt(at, step.op, String(error?.message ?? error))
+        break
+      }
       receipts.push({ index: at, op: step.op, ok: true, summary: 'checked only (dryrun): nothing was sent' })
       continue
     }
-    if (Date.now() - started > budget) {
-      stoppedAt = at
-      stopReason = `the whole run used its ${formatMs(budget)} budget before this step`
-      receipts.push({ index: at, op: step.op, ok: false, summary: stopReason })
-      console.log(`lw_script: run "${name}" stopped at step ${at}/${parsed.steps.length}: ${stopReason}`)
+    // ④ 探索那一场收摊了就不再往屏上按 (到点 / 步数用完 / 被取消)
+    const closed = scriptRunStopped(exec)
+    if (closed !== '') {
+      halt(at, step.op, closed)
+      break
+    }
+    const remaining = budget - (Date.now() - started)
+    if (remaining <= 0) {
+      halt(at, step.op, `the whole run used its ${formatMs(budget)} budget before this step`)
       break
     }
     const stepArgs = { ...step.args, note: scriptStepNote(step.args?.note, name, at) }
+    // 等字那一步按剩下的预算收口, 否则它自己就能跨过预算
+    if (step.op === 'wait_text') {
+      const asked = Number(stepArgs.timeoutMs) || 0
+      if (asked <= 0 || asked > remaining) stepArgs.timeoutMs = Math.max(1_000, Math.round(remaining))
+    }
+    // ⑤ 按一次真的工具调用过闸: 数步 / 审计 / 视频模式 / 主动场都从这里过
+    const refusal = scriptStepGuard(exec, scriptToolNameOf(step.op), stepArgs)
+    if (refusal !== '') {
+      halt(at, step.op, refusal)
+      break
+    }
     console.log(`lw_script: run "${name}" step ${at}/${parsed.steps.length} op=${step.op}`)
-    let answer = ''
+    // ⑥ 交给那个单步工具; 预算到点就不再等这一步 (硬闸: 后面的步骤一个都不会发)
+    let answer
+    let timer = null
+    const stepCall = (async () => scriptToolFor(step.op).execute(stepArgs, exec))()
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(SCRIPT_BUDGET_OUT), Math.max(1, remaining))
+    })
+    // 被丢下的那一路晚一点才抛也是要接住的: 否则就是一条 unhandled rejection
+    stepCall.catch(() => {})
     try {
-      answer = String(await scriptToolFor(step.op).execute(stepArgs, exec) ?? '')
+      answer = await Promise.race([stepCall, late])
     } catch (error) {
-      stoppedAt = at
-      stopReason = String(error?.message ?? error)
-      receipts.push({ index: at, op: step.op, ok: false, summary: stopReason })
-      console.log(`lw_script: run "${name}" stopped at step ${at}/${parsed.steps.length}: ${stopReason}`)
+      if (timer !== null) clearTimeout(timer)
+      halt(at, step.op, String(error?.message ?? error))
       break
     }
-    const failed = scriptFailureOf(answer)
-    receipts.push({ index: at, op: step.op, ok: failed === '', summary: answer.split('\n')[0] ?? '' })
+    if (timer !== null) clearTimeout(timer)
+    if (answer === SCRIPT_BUDGET_OUT) {
+      halt(at, step.op, `the whole run used its ${formatMs(budget)} budget while this step was running`)
+      break
+    }
+    const text = String(answer ?? '')
+    const failed = scriptStepFailureOf(step.op, text)
+    const summary = text.split('\n')[0] ?? ''
     if (failed !== '') {
-      stoppedAt = at
-      stopReason = failed
-      console.log(`lw_script: run "${name}" stopped at step ${at}/${parsed.steps.length}: ${failed}`)
+      halt(at, step.op, failed, summary)
       break
     }
+    receipts.push({ index: at, op: step.op, ok: true, summary })
     console.log(`lw_script: run "${name}" step ${at}/${parsed.steps.length} ok`)
   }
   const lines = []
