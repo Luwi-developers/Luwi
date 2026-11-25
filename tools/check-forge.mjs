@@ -18,6 +18,19 @@ import { readFile, readdir } from 'node:fs/promises'
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
 
+/**
+ * 读一份可缺的文档: 规划文档在仓库外 (`../docs`), 隔离工位里那一层可能是空的 —— 那就退回仓库
+ * 自己的 `docs/`, 两边都没有回空串, 由下面那条 check 报"读不到"而不是整个脚本 ENOENT 抛出去
+ * (2026-11-25 审查: 整脚本一抛, 后面几十条断言一条都不跑, 看着像"全绿"或"全红"都说不清)
+ */
+async function readIfAny(...paths) {
+  for (const path of paths) {
+    const text = await readFile(new URL(path, root), 'utf8').catch(() => null)
+    if (text !== null) return { text, path }
+  }
+  return { text: '', path: paths[0] }
+}
+
 let failures = 0
 let checks = 0
 function check(name, got, want) {
@@ -42,7 +55,11 @@ const build = await read('app/src/main/java/io/github/yuloong07star/luwi/channel
 const exec = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwForgeExec.kt')
 const bridge = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt')
 const path = await read('app/src/main/java/io/github/yuloong07star/luwi/forge/ProjectPath.kt')
-const docs = await read('../docs/Luwi-2.8.x/23-2.8.1-开发台与工坊.md')
+const doc23 = await readIfAny(
+  '../docs/Luwi-2.8.x/23-2.8.1-开发台与工坊.md',
+  'docs/Luwi-2.8.x/23-2.8.1-开发台与工坊.md',
+)
+const docs = doc23.text
 
 /* ── 一、host 那一侧 ─────────────────────────────────────────────────── */
 
@@ -83,6 +100,9 @@ check('项目根这一层叫 app-projects', /const val PARENT = "app-projects"/.
 
 /* ── 三、文档与目录约定 ─────────────────────────────────────────────── */
 
+// 先单独报一条"读到了没有": 隔离工位里 ../docs 那一层不在时, 原因要落在这里,
+// 而不是让整脚本 ENOENT 抛出去 (那样一条断言都没跑)
+check('docs 23 读得到', docs.length > 0, true)
 check(
   'docs 23 的 op 表逐行在',
   OPS.filter((op) => docs.includes(`\`${op}\``)).length,
@@ -158,6 +178,13 @@ check('收尾不许停在"在跑"', devItems.includes('if (settled.running) Tool
 check('两层都不吞取消', (pack.match(/catch \(cancel: CancellationException\)/g) ?? []).length >= 2, true)
 check('取消原样抛回去 (下载那几跳)', pack.includes('throw cancel'), true)
 check('设置页协程也不吞取消', devItems.includes('catch (cancel: CancellationException)') && devItems.includes('throw cancel'), true)
+
+// 2026-11-25 结转的三条 (审查标 pre-existing, 都在本卡落点里):
+// ① 设置页与门户两条入口同写一份 zip ② 残包之后 Range 416 死路 ③ 非 zip 的残包留着会一直死循环
+check('两条入口共用一个闸', (pack.match(/if \(!beginRun\(\)\) return BUSY_LINE/g) ?? []).length >= 2, true)
+check('416 当残包删掉重来', pack.includes('Range 416 at'), true)
+check('非 zip 的残包当场删掉', /target\.delete\(\)\s*\n\s*throw IllegalStateException\("这不是一份 zip/.test(pack), true)
+check('设置页也看进程里那一趟', devItems.includes('snapshot.running || ToolchainPack.progress.running'), true)
 
 console.log(`\n${failures === 0 ? 'PASS' : 'FAIL'}: ${checks - failures}/${checks}`)
 process.exit(failures === 0 ? 0 : 1)

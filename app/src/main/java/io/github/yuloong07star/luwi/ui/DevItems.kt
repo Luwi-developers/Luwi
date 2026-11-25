@@ -114,8 +114,10 @@ internal fun DevItems() {
             // 下载中那一行写「下载中 42% (47.3 MB / 113.0 MB)」; 平时还是那句说明
             summary = if (snapshot.running) progressText else stringResource(R.string.settings_dev_toolchain_summary),
             onClick = {
-                // 同一条链上只许跑一趟: 113 MB 两趟一起冲只会两个都慢
-                if (snapshot.running) {
+                // 同一条链上只许跑一趟: 113 MB 两趟一起冲只会两个都慢。
+                // 本页的 stage 只看得见自己点的那一趟 —— 门户 worker 正在下时本页 stage 还是 IDLE,
+                // 所以还要看进程里那一份读数 (2026-11-25 审查: 跨入口互斥)
+                if (snapshot.running || ToolchainPack.progress.running) {
                     haptic.contextClick()
                     said = context.getString(R.string.settings_dev_toolchain_wait)
                 } else {

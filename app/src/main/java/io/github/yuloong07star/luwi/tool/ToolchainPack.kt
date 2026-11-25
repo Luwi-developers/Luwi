@@ -49,6 +49,36 @@ internal object ToolchainPack {
     /** 搬运那一步的预算 (拷 245 MB + 逐文件 sha256) */
     private const val STAGE_TIMEOUT_MS = 300_000L
 
+    /** 抢不到那一趟时回的话 (设置页与门户念同一句) */
+    private const val BUSY_LINE = "工具链正在下, 这一趟没起来 (等上一趟收尾)"
+
+    /**
+     * 同一刻只许一趟 (2026-11-25 审查)
+     *
+     * 入口有两条: 设置页那一行与门户 worker。两条线程同写一份 `luwi-toolchain.zip` 就是坏文件
+     * (一条 append 一条 truncate), 结果只会是「下的字节数对不上」或 sha 对不上 —— 所以第二条
+     * **当场回一句**, 一个字节都不碰那一趟
+     */
+    private val gate = Any()
+
+    @Volatile
+    private var running = false
+
+    /** 抢这一趟; 已经在跑就回 false */
+    private fun beginRun(): Boolean = synchronized(gate) {
+        if (running) {
+            false
+        } else {
+            running = true
+            true
+        }
+    }
+
+    /** 放掉这一趟 (成功 / 失败 / 取消都要走到) */
+    private fun endRun() {
+        synchronized(gate) { running = false }
+    }
+
     /** 只认 https */
     private fun requireHttps(url: String) {
         if (!url.startsWith("https://", ignoreCase = true)) {
@@ -144,13 +174,19 @@ internal object ToolchainPack {
         context: Context,
         hosts: List<String> = DevTools.HOSTS,
         onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
-    ): String = try {
-        installNow(context, hosts, onProgress)
-    } catch (cancel: CancellationException) {
-        // 取消不是失败: 原样抛回去 (runCatching 会把 CancellationException 一起接住, 2026-11-25 审查)
-        throw cancel
-    } catch (error: Throwable) {
-        settle(ToolchainProgress.Phase.FAILED, brokeDown("下载那几跳", error), onProgress)
+    ): String {
+        // 另一条入口 (门户 worker / 设置页) 正在跑: 当场回一句, 一个字节都不碰那一趟
+        if (!beginRun()) return BUSY_LINE
+        return try {
+            installNow(context, hosts, onProgress)
+        } catch (cancel: CancellationException) {
+            // 取消不是失败: 原样抛回去 (runCatching 会把 CancellationException 一起接住, 2026-11-25 审查)
+            throw cancel
+        } catch (error: Throwable) {
+            settle(ToolchainProgress.Phase.FAILED, brokeDown("下载那几跳", error), onProgress)
+        } finally {
+            endRun()
+        }
     }
 
     /** [install] 的主体 (兜底那一层在外面: 这里每一跳都可以放心抛) */
@@ -214,12 +250,18 @@ internal object ToolchainPack {
         context: Context,
         zip: File,
         onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
-    ): String = try {
-        installFromZipNow(context, zip, onProgress)
-    } catch (cancel: CancellationException) {
-        throw cancel
-    } catch (error: Throwable) {
-        settle(ToolchainProgress.Phase.FAILED, brokeDown("摊开与搬运那几跳", error), onProgress)
+    ): String {
+        // 与 [install] 同一个闸: 「从文件导入」与门户/设置页那两条入口不许同时动特权区
+        if (!beginRun()) return BUSY_LINE
+        return try {
+            installFromZipNow(context, zip, onProgress)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Throwable) {
+            settle(ToolchainProgress.Phase.FAILED, brokeDown("摊开与搬运那几跳", error), onProgress)
+        } finally {
+            endRun()
+        }
     }
 
     /** [installFromZip] 的主体 (兜底那一层在外面) */
@@ -372,6 +414,7 @@ internal object ToolchainPack {
                 .header("Accept", "*/*")
                 .apply { if (have > 0) header("Range", "bytes=$have-") }
                 .build()
+            var dropped = false
             try {
                 client.newCall(request).execute().use { response ->
                     if (response.code == 206) {
@@ -388,6 +431,14 @@ internal object ToolchainPack {
                         response.body.byteStream().use { input ->
                             target.outputStream().use { sink -> pump(input, sink, 0L, expected, reporter) }
                         }
+                    } else if (response.code == 416 && have > 0L) {
+                        // 盘上那份已经 >= 服务端那一份 (残包: 导错的 zip、代理回的 200 HTML 页):
+                        // 再发 Range 就是 416 死路 —— 删掉从 0 重来, 这一轮不算一次失败
+                        // (2026-11-25 审查: 直链只有一条地址时, 换站才删包那句永不执行)
+                        Log.w(TAG, "Range 416 at ${target.length()} bytes, dropping the partial pack")
+                        target.delete()
+                        expected = -1L
+                        dropped = true
                     } else {
                         throw IllegalStateException("这个链接回了 ${response.code}")
                     }
@@ -396,6 +447,11 @@ internal object ToolchainPack {
                 Log.w(TAG, "download attempt $attempt/$ATTEMPTS from $url failed at ${target.length()} bytes: ${error.message}")
                 if (attempt >= ATTEMPTS) throw error
                 Thread.sleep(1_500L)
+                continue
+            }
+            if (dropped) {
+                // 这一次不是网络的错: 不睡也不消耗重试次数, 下一轮从 0 字节开始
+                attempt -= 1
                 continue
             }
             if (expected <= 0 || target.length() >= expected) break
@@ -409,6 +465,8 @@ internal object ToolchainPack {
         val head = ByteArray(2)
         target.inputStream().use { it.read(head) }
         if (head[0] != 'P'.code.toByte() || head[1] != 'K'.code.toByte()) {
+            // 残包不留: 留着的话下一趟又是"长度够、内容不对"→ Range 从全长开始 → 416 死路
+            target.delete()
             throw IllegalStateException("这不是一份 zip (头两个字节不是 PK)")
         }
         Log.i(TAG, "downloaded $url -> ${target.length()} bytes in $attempt attempt(s)")

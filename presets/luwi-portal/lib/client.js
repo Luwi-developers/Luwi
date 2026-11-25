@@ -1472,6 +1472,13 @@ window.__ModuleLoader__.load({
       var pollTimer = null
       /** 工具链下载那一条的轮询 (2.8.1 #49; 只有在跑时才挂, 收尾那一拍自己摘) */
       var devTicker = null
+      /**
+       * 那一条进度此刻的两个活节点 (文字与填充) —— ticker 逐拍只改它们
+       *
+       * 重画整张抽屉会把压在某一行上的点击换掉 (700 ms 一拍的 churn), 所以跑的时候只在原地改数字
+       * (2026-11-25 审查); 抽屉重画 / 收起时这里跟着作废
+       */
+      var devLive = null
       var renderTimer = null
       var streamKey = ''
       var sessionId = null
@@ -6158,15 +6165,22 @@ window.__ModuleLoader__.load({
       /**
        * 抽屉里那一条进度: 一句人话 + 一条 4 px 的条
        *
-       * 宽度就是原生给的百分比 —— 页这一侧不另算一次 (算了就会与那一行字对不上)
+       * 宽度就是原生给的百分比 —— 页这一侧不另算一次 (算了就会与那一行字对不上)。
+       * 两个节点留给 ticker 逐拍改写 (`devLive`), 整张抽屉不再重画 (2026-11-25 审查: 700 ms 重画
+       * 会把压在行上的那一下点击吞掉)
        */
       function devProgressRow(info) {
-        els.drawer.appendChild(kv('进度', info.text))
+        var row = h('div', 'lwp-kv')
+        row.appendChild(h('b', null, '进度'))
+        var text = h('span', null, info.text)
+        row.appendChild(text)
+        els.drawer.appendChild(row)
         var bar = h('div', 'lwp-bar')
         var fill = h('div', 'lwp-bar-fill')
         fill.style.width = info.percent + '%'
         bar.appendChild(fill)
         els.drawer.appendChild(bar)
+        devLive = { text: text, fill: fill }
       }
 
       /**
@@ -6181,6 +6195,12 @@ window.__ModuleLoader__.load({
         devTicker = setInterval(function () {
           var info = devProgressOf(call('portalDev'))
           if (info !== null && info.running) {
+            // 只改那条进度 (字与宽度): 抽屉不重画, 人正按着的那一行不会被换掉
+            if (devLive !== null) {
+              devLive.text.textContent = info.text
+              devLive.fill.style.width = info.percent + '%'
+              return
+            }
             if (drawer === 'dev' || drawer === 'devdl') renderDrawer()
             return
           }
@@ -6197,6 +6217,7 @@ window.__ModuleLoader__.load({
       function stopDevTicker() {
         if (devTicker !== null) clearInterval(devTicker)
         devTicker = null
+        devLive = null
       }
 
       /**
@@ -6218,8 +6239,9 @@ window.__ModuleLoader__.load({
         // 正在下时这一格让给进度: 否则同一屏上一半写"没装 (点一下下载)", 一半写"下了 42%"
         els.drawer.appendChild(kv('工具链', running ? dl.text : (String(dev.toolchain || '') || '状态读不到')))
         if (dl !== null) {
-          devProgressRow(dl)
-          if (!dl.running && dl.note !== '') els.drawer.appendChild(kv('上一趟', dl.note))
+          // 进度那一条只在跑的时候画: 收尾之后它已经念过一次 (再挂一条 100% 的条只是噪音)
+          if (dl.running) devProgressRow(dl)
+          else if (dl.note !== '') els.drawer.appendChild(kv('上一趟', dl.note))
         }
         var act = function (id) {
           var line = call('portalDevPick', id)
@@ -6257,7 +6279,8 @@ window.__ModuleLoader__.load({
         var running = dl !== null && dl.running
         els.drawer.appendChild(h('h3', null, '下载 luwi 开发安卓工具'))
         els.drawer.appendChild(kv('包', 'luwi-toolchain.zip · 113 MB'))
-        if (dl !== null) devProgressRow(dl)
+        // 与上一层同一条口径: 只在跑的时候画那条进度, 收尾之后就只剩结论那一行
+        if (dl !== null && dl.running) devProgressRow(dl)
         var pickOne = function (id) {
           var line = call('portalDevPick', id)
           if (line === null) {
@@ -6308,6 +6331,8 @@ window.__ModuleLoader__.load({
 
       function renderDrawer() {
         if (!els.drawer) return
+        // 这一画会把旧的节点全丢掉: ticker 手里那两个引用跟着作废, 否则它改的是一批已经从屏上摘掉的元素
+        devLive = null
         if (drawer === '') {
           els.drawer.hidden = true
           els.drawer.textContent = ''
