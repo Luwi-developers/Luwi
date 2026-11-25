@@ -32,6 +32,7 @@ import io.github.yuloong07star.luwi.tool.DevTools
 import io.github.yuloong07star.luwi.tool.LwForge
 import io.github.yuloong07star.luwi.tool.ToolchainPack
 import io.github.yuloong07star.luwi.tool.ToolchainProgress
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -125,7 +126,10 @@ internal fun DevItems() {
                     scope.launch {
                         // 兜底 (2026-11-24 审查): install 自己会把读数收成 FAILED, 这一层再挡一次 ——
                         // 协程里抛出去就是一场没人报的失败, 那一行会永远停在"正在装"
-                        said = runCatching {
+                        //
+                        // **取消要原样抛回去** (2026-11-25 审查): 人离开这一页时 scope 被取消,
+                        // 那不是"没装成" —— 接住它会往已取消的协程写 said / stage, 屏幕上闪一句假失败
+                        said = try {
                             withContext(Dispatchers.IO) {
                                 DevToolchain.install(context) { downloaded, total ->
                                     // 回调在下载线程上: 只搬数, 阶段跟着 ToolchainPack 那一份走
@@ -134,7 +138,9 @@ internal fun DevItems() {
                                     stage = ToolchainPack.progress.phase
                                 }
                             }
-                        }.getOrElse { error ->
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (error: Throwable) {
                             "工具链没装成: ${error.message ?: error.javaClass.simpleName}"
                         }
                         // 读数收尾: 还在"在跑"就不许留在那一档 (否则这一行永远点不动)

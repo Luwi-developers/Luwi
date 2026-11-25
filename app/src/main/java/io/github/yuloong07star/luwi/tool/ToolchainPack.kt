@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yuloong07star.luwi.channel.LwForgeExec
 import io.github.yuloong07star.luwi.channel.PrivilegedChannel
+import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -143,9 +144,12 @@ internal object ToolchainPack {
         context: Context,
         hosts: List<String> = DevTools.HOSTS,
         onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
-    ): String = runCatching {
+    ): String = try {
         installNow(context, hosts, onProgress)
-    }.getOrElse { error ->
+    } catch (cancel: CancellationException) {
+        // 取消不是失败: 原样抛回去 (runCatching 会把 CancellationException 一起接住, 2026-11-25 审查)
+        throw cancel
+    } catch (error: Throwable) {
         settle(ToolchainProgress.Phase.FAILED, brokeDown("下载那几跳", error), onProgress)
     }
 
@@ -210,9 +214,11 @@ internal object ToolchainPack {
         context: Context,
         zip: File,
         onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
-    ): String = runCatching {
+    ): String = try {
         installFromZipNow(context, zip, onProgress)
-    }.getOrElse { error ->
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (error: Throwable) {
         settle(ToolchainProgress.Phase.FAILED, brokeDown("摊开与搬运那几跳", error), onProgress)
     }
 

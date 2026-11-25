@@ -148,12 +148,16 @@ check('装完认特权侧那句已就绪', /val staged = answer\.code == 0 && in
 //   ① install 整条有兜底 (任何一跳抛出来都收成 FAILED)
 //   ② forge.stage 那一发就地 runCatching (说清是"交给特权进程"断的)
 //   ③ 设置页那条协程也挡一层, 收尾时读数还在"在跑"就按失败收
-check('install 整条有兜底', /installNow\(context, hosts, onProgress\)\s*\n\s*\}\.getOrElse \{ error ->/.test(pack), true)
+check('install 整条有兜底', /installNow\(context, hosts, onProgress\)\s*\n\s*\} catch \(cancel: CancellationException\)/.test(pack), true)
 check('摊开那条也有兜底', /installFromZipNow\(context, zip, onProgress\)/.test(pack), true)
 check('forge.stage 就地 catch', /val answer = runCatching \{\s*\n\s*service\.linux\(/.test(pack), true)
 check('掉线时收成 FAILED 并说清哪一步', pack.includes('brokeDown("交给特权进程", error)'), true)
-check('设置页协程挡一层', devItems.includes('said = runCatching {'), true)
+check('设置页协程挡一层', devItems.includes('said = try {'), true)
 check('收尾不许停在"在跑"', devItems.includes('if (settled.running) ToolchainProgress.Phase.FAILED else settled.phase'), true)
+// 2026-11-25 审查: runCatching 会把 CancellationException 一起接住 —— 取消不能翻成"没装成"
+check('两层都不吞取消', (pack.match(/catch \(cancel: CancellationException\)/g) ?? []).length >= 2, true)
+check('取消原样抛回去 (下载那几跳)', pack.includes('throw cancel'), true)
+check('设置页协程也不吞取消', devItems.includes('catch (cancel: CancellationException)') && devItems.includes('throw cancel'), true)
 
 console.log(`\n${failures === 0 ? 'PASS' : 'FAIL'}: ${checks - failures}/${checks}`)
 process.exit(failures === 0 ? 0 : 1)
