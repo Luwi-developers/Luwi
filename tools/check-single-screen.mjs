@@ -74,8 +74,8 @@ check.run(
 )
 check.run(
   '特权侧: 建好的屏进名单 (追加)',
-  createDisplay.includes('screens[id] = Screen(name, created)'),
-  '建屏那句之后要把它记进 screens, 否则 release(displayId) 找不到它',
+  createDisplay.includes('screens[id] = Screen(name, made)'),
+  '建屏那句之后要把它记进 screens (锁里), 否则 release(displayId) 找不到它',
 )
 
 const createApp = between(virtual, 'fun create(', 'fun resize(')
@@ -165,7 +165,12 @@ check.run(
 )
 
 /* ── 插件: 工具定义与答案 ────────────────────────────────────────────────── */
+//
+// `host-plugin/index.mjs` 要 `@deepseek-ai/dsh-tools` (宿主那一侧的 dsh 包)。隔离 checkout 或只跑判据
+// 的机器上解析不到它 —— 以前这里直接抛 ERR_MODULE_NOT_FOUND, **整份判据一条都跑不到** (回执里的读数
+// 于是不可复现)。现在解析不到就跳过"要看 register 结果"的那几条并印出来, 其余照跑
 
+const hostSource = source('../host-plugin/index.mjs')
 const registered = []
 const ctx = {
   tools: {
@@ -177,43 +182,52 @@ const ctx = {
   on() {},
 }
 
-const plugin = await import(pathToFileURL(resolve('host-plugin/index.mjs')).href)
-plugin.apply(ctx)
+let pluginLoaded = true
+try {
+  const plugin = await import(pathToFileURL(resolve('host-plugin/index.mjs')).href)
+  plugin.apply(ctx)
+} catch (error) {
+  pluginLoaded = false
+  console.log(`skip 插件那几条 (要看 register 结果的): ${error.code ?? error.message}`)
+}
 
-const create = registered.find((tool) => tool.name === 'lw_screen_create')
-check.run('插件: 有 lw_screen_create', create !== undefined)
+if (pluginLoaded) {
+  const create = registered.find((tool) => tool.name === 'lw_screen_create')
+  check.run('插件: 有 lw_screen_create', create !== undefined)
+  check.run('插件: 有 lw_wait_text', registered.some((tool) => tool.name === 'lw_wait_text'))
+  check.run(
+    '插件: lw_ocr 有调试图开关',
+    registered.find((tool) => tool.name === 'lw_ocr')
+      ?.parameters?.properties?.debug !== undefined,
+    'lw_ocr 的 debug 参数要在',
+  )
+  // `register` 收到的是 defineTool 编译过的参数 schema: 参数在 properties 里, 必填在 required 里
+  const withDisplay = registered.filter((tool) => tool.parameters?.properties?.displayId !== undefined)
+  check.run(
+    '插件: displayId 一律可以省略 (省略时补手里那块)',
+    withDisplay.length > 10
+      && withDisplay.every((tool) => !(tool.parameters?.required ?? []).includes('displayId')),
+    `${withDisplay.length} 个带 displayId 的工具里仍有标成必填的`,
+  )
+}
+
+// 这几条只读源码, 不需要宿主那棵树
 check.run(
   '插件: 描述里写清"最多四块, 建新的不关旧的"',
-  typeof create?.description === 'string'
-    && /up to four virtual screens/i.test(create.description)
-    && /never closes another/i.test(create.description),
+  // 描述是拼出来的两段字符串, 中间隔着 `+ '` —— 所以量两段各自的原话
+  hostSource.includes('**Up to four ')
+    && hostSource.includes('virtual screens exist at once, and creating one never closes another'),
   'lw_screen_create.description 要写明上限与"建一块不动别的块"',
 )
 check.run(
   '插件: 答案里念出现在一共几块',
-  source('../host-plugin/index.mjs').includes('that makes ${count} virtual screens at once'),
+  hostSource.includes('that makes ${count} virtual screens at once'),
   'formatCreated 要在 count > 1 时说清楚别的屏还在',
 )
 check.run(
   '插件: 单槽那几句已经撤干净',
-  !/only one virtual screen|may exist at a time/u.test(source('../host-plugin/index.mjs')),
+  !/only one virtual screen|may exist at a time/u.test(hostSource),
   'host-plugin 里不该再有"同时只有一块 / 建新的先关旧的"那几句',
-)
-check.run('插件: 有 lw_wait_text', registered.some((tool) => tool.name === 'lw_wait_text'))
-check.run(
-  '插件: lw_ocr 有调试图开关',
-  registered.find((tool) => tool.name === 'lw_ocr')
-    ?.parameters?.properties?.debug !== undefined,
-  'lw_ocr 的 debug 参数要在',
-)
-
-// `register` 收到的是 defineTool 编译过的参数 schema: 参数在 properties 里, 必填在 required 里
-const withDisplay = registered.filter((tool) => tool.parameters?.properties?.displayId !== undefined)
-check.run(
-  '插件: displayId 一律可以省略 (省略时补手里那块)',
-  withDisplay.length > 10
-    && withDisplay.every((tool) => !(tool.parameters?.required ?? []).includes('displayId')),
-  `${withDisplay.length} 个带 displayId 的工具里仍有标成必填的`,
 )
 check.run(
   '插件: 事件订阅的 displayId 不注入默认值',

@@ -4053,21 +4053,54 @@ expect(
   'fun without(current: List<ScreenState>, displayId: Int): List<ScreenState> = current.filterNot { it.displayId == displayId }',
 )
 expect('缺省名按"空着的号"挑', rosterKt.replace(/\s+/gu, ' '),
-  'fun defaultLabel(current: List<ScreenState>): String {')
-expect('ScreenRoster 里的缺省名一处的口径', rosterKt, 'if (current.none { it.label == candidate }) return candidate')
+  'fun defaultLabel(current: List<ScreenState>): String { for (index in 1..(MAX_SCREENS + 1)) { val candidate = "虚拟屏 $index" if (current.none { it.label == candidate }) return candidate }')
 // 审查 blocker ①: 名册要锁 (建屏在 worker 上, 释放与选中在调用方线程上)
 expect('名册有锁', virtualKt, 'private val lock = Any()')
-const lockedWrites = (virtualKt.match(/synchronized\(lock\)/gu) ?? []).length
-if (lockedWrites >= 8) {
-  notes.push(`ok   名册的读写都在锁里 (${lockedWrites} 处 synchronized(lock))`)
+// 不按"有几处 synchronized"这种字面计数判 (那只能证明写过几行锁): 逐条看**每一处 screens 赋值**
+// 的前面十行里有没有 synchronized(lock) —— 少一处就是一条会互相覆盖的读改写
+const rosterLines = virtualKt.split('\n')
+const unlockedWrites = []
+rosterLines.forEach((line, index) => {
+  if (!/^\s*screens = /u.test(line)) return
+  const above = rosterLines.slice(Math.max(0, index - 10), index).join('\n')
+  if (!above.includes('synchronized(lock)')) unlockedWrites.push(`第 ${index + 1} 行`)
+})
+if (unlockedWrites.length === 0) {
+  notes.push('ok   名册的每一条 screens 赋值都在 synchronized(lock) 里')
 } else {
-  failures.push(`名册只有 ${lockedWrites} 处 synchronized(lock): 建屏 / 释放 / 选中 / 帧源要一起锁上`)
+  failures.push(`名册有 ${unlockedWrites.length} 处 screens 赋值不在锁里: ${unlockedWrites.join(' / ')}`)
 }
 expect('还在建的那几块也算进上限', virtualKt, 'private var building = 0')
 expect('建屏尺寸与 resize 同一道闸', virtualKt, 'requireSize(pixelsWide, "width")')
+// 贴面 (mirror) 会等合成器: 只许在"出了锁之后"贴 —— 每一条 .mirror( 都得挂在出锁时取出来的那份
+// frame / 面上, 不许再走 frames[..]?.mirror(..) 这种锁里贴面
+const mirrorLines = virtualKt.split('\n').map((line) => line.trim()).filter((line) => line.includes('.mirror('))
+const mirrorOutOfLock = mirrorLines.length >= 2
+  && mirrorLines.every((line) => line.startsWith('frame?.mirror(') || line.startsWith('mirrorTo?.let'))
+if (mirrorOutOfLock) {
+  notes.push('ok   贴面在锁外 (attach 与 resize 各一处)')
+} else {
+  failures.push(`有 ${mirrorLines.length} 处 .mirror( 不是"出锁再贴": ${mirrorLines.join(' / ')}`)
+}
 // 审查 blocker ③: 名单与特权进程对账 (进程重启 / 崩掉之后名单里全是死屏)
 expect('对账问的是特权进程', virtualKt, 'service.displays()')
-expect('对账把认不出来的就地收掉', virtualKt, 'screens.filterNot { screen -> hosted.contains(screen.displayId) }')
+// 顺序: **先拍 id 快照, 再问** (反过来问的过程中新建的屏会被判 LOST)
+const snapshotAt = virtualKt.indexOf('val before = synchronized(lock) { screens.map { it.displayId } }')
+const askAt = virtualKt.indexOf('service.displays()')
+if (snapshotAt < 0 || askAt < 0) {
+  failures.push('reconcileWith: 认不出"快照"或"问它 host 着哪几块"这两步')
+} else if (snapshotAt > askAt) {
+  failures.push('reconcileWith: 先问再拍快照 —— 问的过程中新建的屏会被判 LOST (帧源关掉、特权侧还占着名额)')
+} else {
+  notes.push('ok   对账先拍 id 快照再问 (问的过程中新建的屏不会被判死)')
+}
+expect('对账只判"拍之前就在"的那些', virtualKt.replace(/\s+/gu, ' '),
+  'before.filterNot { id -> hosted.contains(id) } .mapNotNull { id -> screens.firstOrNull { it.displayId == id } }')
+expect('对账不负责起进程', virtualKt, 'reconcileWith(PrivilegedChannel.current() ?: return)')
+expect('不 spawn 的那条通道在', read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedChannel.kt'),
+  'fun current(): LwServiceProxy? = live()')
+expect('特权侧报名单也上锁', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwVirtualDisplay.kt'),
+  'fun ids(): IntArray = synchronized(lock) { screens.keys.toIntArray() }')
 expect('协议有 DISPLAY_LIST', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwServiceProtocol.kt'),
   'const val DISPLAY_LIST = IBinder.FIRST_CALL_TRANSACTION + 27')
 expect('代理有 displays()', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwServiceProtocol.kt'),

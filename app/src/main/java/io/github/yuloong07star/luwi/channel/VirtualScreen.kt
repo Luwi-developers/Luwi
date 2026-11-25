@@ -320,17 +320,17 @@ object VirtualScreen {
                     throw problem
                 }
                 val updated = screen.copy(width = pixelsWide, height = pixelsHigh, dpi = density)
-                val previous = synchronized(lock) {
+                val (previous, mirrorTo) = synchronized(lock) {
                     val old = frames.remove(screen.displayId)
                     frames[screen.displayId] = next
                     screens = screens.map { if (it.displayId == screen.displayId) updated else it }
                     if (selected?.displayId == screen.displayId) selected = updated
                     lastError = null
-                    // 预览还是同一块面, 换了帧源要重新挂上去, 否则预览停在上一帧
-                    surfaces[screen.displayId]?.let { surface -> next.mirror(surface) }
-                    old
+                    old to surfaces[screen.displayId]
                 }
-                // reader 的释放会等它自己的回调线程: 放在锁外面, 免得主线程那一侧被这一下挡着
+                // 预览还是同一块面, 换了帧源要重新挂上去, 否则预览停在上一帧 —— 贴面要等合成器,
+                // 与 reader 的释放一样留在锁外, 免得主线程那一侧被堵在名单锁上
+                mirrorTo?.let { surface -> next.mirror(surface) }
                 previous?.close()
                 // 记下这块屏现在多大: 重启之后 [ReadyCard] 要照着这个尺寸把它重建回来, 而不是
                 // 赌设备默认尺寸 (有人特意换过比例的屏, 重建成别的比例就是另一块屏了)
@@ -443,21 +443,23 @@ object VirtualScreen {
      * DisplayManager: "我看得见的屏"和"它host的屏"不是同一份, 拿前者判会把还活着的屏一次关光
      *
      * 两条分寸: 通道没连着时**一块都不动** (这一趟的结论是"问不到", 不是"都没有"), 而且这一条不负责
-     * 起进程 —— 列个清单不该等一次 spawn (建屏那条路自己刚 ensure 过, 见 [reconcileWith])
+     * 起进程 —— 列个清单不该等一次 spawn, 所以只拿现成那条 ([PrivilegedChannel.current]; 建屏那条路自己
+     * 刚 ensure 过, 见 [reconcileWith])
      */
     fun reconcile() {
-        if (!PrivilegedChannel.state().connected) return
-        val service = try {
-            PrivilegedChannel.ensure()
-        } catch (problem: Throwable) {
-            Log.w(TAG, "reconcile: the privileged process is not reachable", problem)
-            return
-        } ?: return
-        reconcileWith(service)
+        reconcileWith(PrivilegedChannel.current() ?: return)
     }
 
-    /** 拿一条已经连上的通道对账 */
+    /**
+     * 拿一条已经连上的通道对账
+     *
+     * **先拍 id 快照, 再问, 后判** (2026-11-25 轮内审查 blocker): 反过来先问再拍的话, 这一趟问的过程中
+     * 刚建好的那块不在回答里, 于是被判成 LOST —— 帧源关掉、面板上没有、却还在特权侧占着 1/4 名额。
+     * 快照只在锁里拍, 判死也只认"拍之前就在、问回来还在名单里、而它那边没有"的那些; 问的过程中新加的、
+     * 以及问的途中被放掉的, 都不碰
+     */
     private fun reconcileWith(service: LwServiceProxy) {
+        val before = synchronized(lock) { screens.map { it.displayId } }
         val hosted = try {
             service.displays()
         } catch (problem: Throwable) {
@@ -465,7 +467,8 @@ object VirtualScreen {
             return
         }
         val gone = synchronized(lock) {
-            screens.filterNot { screen -> hosted.contains(screen.displayId) }
+            before.filterNot { id -> hosted.contains(id) }
+                .mapNotNull { id -> screens.firstOrNull { it.displayId == id } }
         }
         gone.forEach { closeLocal(it, ClosedBy.LOST) }
         if (gone.isNotEmpty()) {
@@ -568,10 +571,12 @@ object VirtualScreen {
      * 窗口被拆) 是正常状态, 屏照旧合成、照旧能拍, 工具照旧看得见它
      */
     fun attach(screen: ScreenState, surface: Surface?) {
-        synchronized(lock) {
+        val frame = synchronized(lock) {
             surfaces[screen.displayId] = surface
-            frames[screen.displayId]?.mirror(surface)
+            frames[screen.displayId]
         }
+        // 贴面会等合成器: 出了锁再贴, 别让主线程那一侧排在名单锁后面
+        frame?.mirror(surface)
     }
 
     /** A finger touched the screen, at a point in the screen's own coordinates */
