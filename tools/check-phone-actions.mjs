@@ -22,10 +22,11 @@
  * 退出码: 0 = 每一条都成立; 1 = 有失败项 (逐条印出哪一条与它的判据)
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { register } from 'node:module'
 import { createServer } from 'node:net'
-import { resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 /**
@@ -1174,5 +1175,388 @@ check.run(
 preChannel.close()
 delete process.env.LW_CHANNEL_ENDPOINT
 delete process.env.LW_CHANNEL_TOKEN
+
+/* ── 九、触摸脚本: 建 / 列 / 跑 / 删 (2.8.1 落实表 #54) ──────────────────────── */
+
+/**
+ * 这一节量的是 `lw_script` 那张真值表, 不接设备也全部成立:
+ *
+ *   ① 建两份各自独立 (两个文件, 名字不串)
+ *   ② 跑一份 3 步 → 顺序全绿, 3 条逐步回执, 设备按 tap / swipe / key 的顺序收到
+ *   ③ 第 2 步失败 → `stoppedAt=2`, 第 3 步一次都没发
+ *   ④ 按了个没反应的地方 (错误坐标那一档) → `stoppedAt=1`, 后续步骤没跑
+ *   ⑤ dryrun → 一步都不调 (零次桥请求)
+ *   ⑥ 超 32 步被拒, 正好 32 步可以
+ *   ⑦ list 列全, delete 只删一份, 另一份还能跑
+ *   ⑧ 一次 run 只碰被点名的那一份
+ *
+ * 脚本目录落在临时 `DSH_HOME` 里 (`mkdtemp`), 跑完连目录一起删 —— 这一节不留产物
+ */
+
+const scriptTool = registered.find((tool) => tool.name === 'lw_script')
+
+/** 一台记账的假设备: 每次请求按方法名记一笔, 点按之后树里多一行 (与 #32 的 changed 同一套) */
+let scriptCalls = []
+let scriptRows = []
+let scriptRefuse = ''
+let scriptQuiet = false
+
+const scriptAnswer = (request) => {
+  scriptCalls.push(request.method)
+  if (scriptRefuse !== '' && request.method === scriptRefuse) return null
+  if (request.method === 'ui') {
+    return {
+      enabled: true,
+      displayId: 0,
+      label: 'Settings',
+      package: 'com.android.settings',
+      width: 1080,
+      height: 2460,
+      nodes: [
+        { text: '设置', bounds: [40, 200, 900, 280], clickable: true, target: [40, 200, 900, 280] },
+        ...scriptRows,
+      ],
+    }
+  }
+  if (request.method === 'tap') {
+    if (!scriptQuiet) {
+      scriptRows = [...scriptRows, {
+        text: `已按 ${scriptRows.length + 1}`,
+        bounds: [40, 700 + scriptRows.length * 80, 900, 760 + scriptRows.length * 80],
+        clickable: false,
+      }]
+    }
+    return { tapped: true, displayId: 0, x: request.x, y: request.y, holdMs: 0, screen: 'on' }
+  }
+  if (request.method === 'swipe') {
+    return { swiped: true, displayId: 0, durationMs: request.durationMs ?? 300, screen: 'on' }
+  }
+  if (request.method === 'key') {
+    return { key: 'BACK', code: 4, displayId: 0, label: 'BACK', longPress: false, holdMs: 0 }
+  }
+  if (request.method === 'type') {
+    return {
+      written: String(request.text ?? '').length,
+      via: 'field',
+      field: { className: 'EditText', bounds: [40, 300, 900, 380] },
+      text: String(request.text ?? ''),
+      displayId: 0,
+      label: 'Settings',
+    }
+  }
+  if (request.method === 'ocr') {
+    return {
+      displayId: 0,
+      screen: 'on',
+      lines: [{ text: '已完成', box: [40, 400, 500, 480], center: [270, 440], score: 0.95 }],
+    }
+  }
+  return { displayId: 0, screen: 'on' }
+}
+
+const scriptServer = createServer((socket) => {
+  socket.setEncoding('utf8')
+  let buffer = ''
+  socket.on('data', (chunk) => {
+    buffer += chunk
+    const end = buffer.indexOf('\n')
+    if (end < 0) return
+    const request = JSON.parse(buffer.slice(0, end))
+    const result = scriptAnswer(request)
+    socket.write(`${JSON.stringify(result === null
+      ? { ok: false, error: 'the device refused this one' }
+      : { ok: true, result })}\n`)
+  })
+})
+await new Promise((listening) => scriptServer.listen(0, '127.0.0.1', listening))
+
+/** 这一节的 `DSH_HOME`: 脚本目录与账都落在这里, 收尾整棵删掉 */
+const scriptHome = mkdtempSync(join(tmpdir(), 'lw-script-'))
+process.env.DSH_HOME = scriptHome
+process.env.LW_CHANNEL_ENDPOINT = `127.0.0.1:${scriptServer.address().port}`
+process.env.LW_CHANNEL_TOKEN = 'check-phone-actions'
+
+/** 跑一次 `lw_script`, 顺手把 stdout 收下来 (真机 logcat 认那几行逐步回执) */
+async function script(args, options = {}) {
+  const lines = []
+  const keep = console.log
+  const context = options.session === undefined ? undefined : { agent: { id: options.session } }
+  try {
+    console.log = (...parts) => { lines.push(parts.join(' ')) }
+    const answer = await scriptTool.execute({ note: 'check-phone-actions', ...args }, context)
+    return { answer, logged: lines }
+  } finally {
+    console.log = keep
+  }
+}
+
+/** 答案尾巴上那段机器可读的 JSON (与 `lw_ocr` 同一个位置: 人读的几句之后) */
+const scriptReply = (answer) => {
+  const start = answer.indexOf('\n{\n')
+  return start < 0 ? {} : JSON.parse(answer.slice(start + 1))
+}
+
+try {
+  check.run(
+    '插件: 有 lw_script, op 只有 create / list / run / delete',
+    scriptTool !== undefined
+      && JSON.stringify(scriptTool.parameters?.properties?.op?.enum)
+        === JSON.stringify(['create', 'list', 'run', 'delete']),
+    `got ${JSON.stringify(scriptTool?.parameters?.properties?.op?.enum)}`,
+  )
+  check.run(
+    '插件: lw_script 的说明写明"是确定性步骤清单, 不是脚本语言", 并念到 32 步 / stoppedAt / dryrun',
+    typeof scriptTool?.description === 'string'
+      && /deterministic step list, not a scripting language/u.test(scriptTool.description)
+      && /at most 32 steps/u.test(scriptTool.description)
+      && /stoppedAt=/u.test(scriptTool.description)
+      && /dryrun/u.test(scriptTool.description)
+      && /never another one/u.test(scriptTool.description),
+    '说明里不写, 模型会以为它能跑任意脚本, 也会以为 run 会顺手把别的也跑了',
+  )
+  check.run(
+    '插件: lw_script 的 steps 是对象数组, dryrun 是开关',
+    scriptTool?.parameters?.properties?.steps?.type === 'array'
+      && scriptTool?.parameters?.properties?.steps?.items?.type === 'object'
+      && scriptTool?.parameters?.properties?.dryrun?.type === 'boolean',
+    `got ${JSON.stringify({
+      steps: scriptTool?.parameters?.properties?.steps,
+      dryrun: scriptTool?.parameters?.properties?.dryrun,
+    })}`,
+  )
+
+  // ① 建两份各自独立
+  const CHECKS = [
+    { op: 'tap', args: { displayId: 0, x: 540, y: 1200 } },
+    { op: 'swipe', args: { displayId: 0, fromX: 540, fromY: 1800, toX: 540, toY: 600, durationMs: 200 } },
+    { op: 'key', args: { displayId: 0, key: 'BACK' } },
+  ]
+  const OTHER = [
+    { op: 'type', args: { displayId: 0, text: 'hello' } },
+    { op: 'wait_text', args: { displayId: 0, text: '已完成', timeoutMs: 2000 } },
+  ]
+  const madeA = await script({ op: 'create', name: '早上打卡', steps: CHECKS })
+  const madeB = await script({ op: 'create', name: '读一下设置', steps: OTHER })
+  const scriptsDir = join(scriptHome, 'lw', 'scripts')
+  check.run(
+    'lw_script create: 两份脚本各落一个文件 (名字就是文件名), 回执说清几步',
+    /saved script "早上打卡": 3 step\(s\)/u.test(madeA.answer)
+      && /saved script "读一下设置": 2 step\(s\)/u.test(madeB.answer)
+      && existsSync(join(scriptsDir, '早上打卡.json'))
+      && existsSync(join(scriptsDir, '读一下设置.json'))
+      && scriptReply(madeA.answer).steps === 3
+      && scriptReply(madeB.answer).steps === 2,
+    `got ${JSON.stringify([madeA.answer.split('\n')[0], madeB.answer.split('\n')[0]])}`,
+  )
+
+  // ⑦ list 列全
+  const listed = await script({ op: 'list' })
+  const listedJson = scriptReply(listed.answer)
+  // 排法按 `localeCompare` 走 (中文的先后各平台不一样), 所以这里只比"列全了没有", 不比先后
+  const listedKeys = listedJson.scripts.map((one) => `${one.name}=${one.steps}`).sort()
+  check.run(
+    'lw_script list: 两份都列出来, 步骤数各是各的',
+    listedJson.count === 2
+      && JSON.stringify(listedKeys) === JSON.stringify(['早上打卡=3', '读一下设置=2'].sort())
+      && /- 早上打卡: 3 step\(s\)/u.test(listed.answer)
+      && /- 读一下设置: 2 step\(s\)/u.test(listed.answer),
+    `got ${JSON.stringify(listedJson.scripts)}`,
+  )
+
+  // ② 跑一份 3 步: 顺序全绿 + 三条逐步回执
+  scriptCalls = []
+  scriptRows = []
+  scriptQuiet = false
+  const ran = await script({ op: 'run', name: '早上打卡' }, { session: 'script-run' })
+  const ranJson = scriptReply(ran.answer)
+  const touched = scriptCalls.filter((method) => method === 'tap' || method === 'swipe' || method === 'key')
+  check.run(
+    'lw_script run: 3 步顺序全绿, ok=true 且 stoppedAt 是 null',
+    ranJson.ok === true
+      && ranJson.stoppedAt === null
+      && ranJson.steps === 3
+      && ranJson.receipts.length === 3
+      && ranJson.receipts.every((one, index) => one.index === index + 1 && one.ok === true)
+      && /ran all 3 step\(s\)/u.test(ran.answer),
+    `got ${JSON.stringify(ranJson.receipts ?? ran.answer.split('\n').slice(0, 3))}`,
+  )
+  check.run(
+    'lw_script run: 每步一条回执, 带 index / op / ok / summary (真机 logcat 那三行)',
+    ranJson.receipts.map((one) => one.op).join(',') === 'tap,swipe,key'
+      && ranJson.receipts.every((one) => typeof one.summary === 'string' && one.summary !== '')
+      && / {2}1\. tap ok: /u.test(ran.answer)
+      && / {2}2\. swipe ok: /u.test(ran.answer)
+      && / {2}3\. key ok: /u.test(ran.answer)
+      && [1, 2, 3].every((index) => ran.logged.some((line) => line.includes(`step ${index}/3`) && line.endsWith('ok'))),
+    `got ${JSON.stringify(ran.logged.filter((line) => line.startsWith('lw_script: run')))}`,
+  )
+  check.run(
+    'lw_script run: 设备按 tap / swipe / key 的顺序收到, 一次 run 只碰被点名的那一份',
+    touched.join(',') === 'tap,swipe,key' && !scriptCalls.includes('ocr'),
+    `got ${JSON.stringify(scriptCalls)}`,
+  )
+
+  // ⑤ dryrun: 一步都不调
+  scriptCalls = []
+  const dry = await script({ op: 'run', name: '早上打卡', dryrun: true }, { session: 'script-dry' })
+  const dryJson = scriptReply(dry.answer)
+  check.run(
+    'lw_script dryrun: 3 步各一条回执, 而设备一次都没被碰 (零次桥请求)',
+    scriptCalls.length === 0
+      && dryJson.dryrun === true
+      && dryJson.ok === true
+      && dryJson.receipts.length === 3
+      && dryJson.receipts.every((one) => one.ok === true && /dryrun/u.test(one.summary))
+      && /nothing was sent to the device/u.test(dry.answer),
+    `got ${scriptCalls.length} call(s) ${JSON.stringify(dryJson.receipts?.[0])}`,
+  )
+
+  // ⑥ 超 32 步被拒, 正好 32 步可以
+  let refusedLong = ''
+  try {
+    await script({
+      op: 'create',
+      name: '超长',
+      steps: Array.from({ length: 33 }, () => ({ op: 'key', args: { displayId: 0, key: 'BACK' } })),
+    })
+  } catch (error) {
+    refusedLong = String(error?.message ?? error)
+  }
+  check.run(
+    'lw_script create: 33 步被拒, 一个文件都不落',
+    /at most 32 steps \(this one has 33\)/u.test(refusedLong) && !existsSync(join(scriptsDir, '超长.json')),
+    `got ${JSON.stringify(refusedLong)}`,
+  )
+  const made32 = await script({
+    op: 'create',
+    name: '刚好三十二',
+    steps: Array.from({ length: 32 }, () => ({ op: 'key', args: { displayId: 0, key: 'BACK' } })),
+  })
+  check.run(
+    'lw_script create: 正好 32 步收下 (边界是"超过 32"才拒)',
+    scriptReply(made32.answer).steps === 32 && existsSync(join(scriptsDir, '刚好三十二.json')),
+    `got ${made32.answer.split('\n')[0]}`,
+  )
+  const dropped = await script({ op: 'delete', name: '刚好三十二' })
+  check.run(
+    'lw_script delete: 删掉那份 32 步的, 回执说别的都没动',
+    scriptReply(dropped.answer).deleted === true && /every other script is untouched/u.test(dropped.answer),
+    `got ${dropped.answer.split('\n')[0]}`,
+  )
+
+  // ③ 第 2 步失败: stoppedAt=2, 第 3 步没跑
+  await script({
+    op: 'create',
+    name: '中途断掉',
+    steps: [
+      { op: 'tap', args: { displayId: 0, x: 540, y: 1200 } },
+      { op: 'swipe', args: { displayId: 0, fromX: 540, fromY: 1800, toX: 540, toY: 600 } },
+      { op: 'key', args: { displayId: 0, key: 'HOME' } },
+    ],
+  })
+  scriptCalls = []
+  scriptRows = []
+  scriptRefuse = 'swipe'
+  const broke = await script({ op: 'run', name: '中途断掉' }, { session: 'script-broke' })
+  scriptRefuse = ''
+  const brokeJson = scriptReply(broke.answer)
+  check.run(
+    'lw_script run: 第 2 步失败 → stoppedAt=2, 回执两条, 第 2 条是 FAILED',
+    brokeJson.ok === false
+      && brokeJson.stoppedAt === 2
+      && brokeJson.receipts.length === 2
+      && brokeJson.receipts[0].ok === true
+      && brokeJson.receipts[1].ok === false
+      && /stoppedAt=2/u.test(broke.answer)
+      && /step\(s\) after it were not run/u.test(broke.answer),
+    `got ${JSON.stringify(brokeJson.receipts ?? broke.answer.split('\n')[0])}`,
+  )
+  check.run(
+    'lw_script run: 第 3 步一次都没发 (设备只收到 tap 与那一记被拒的 swipe)',
+    !scriptCalls.includes('key')
+      && scriptCalls.filter((method) => method === 'swipe').length === 1
+      && broke.logged.some((line) => line.includes('stopped at step 2/3')),
+    `got ${JSON.stringify(scriptCalls)}`,
+  )
+
+  // ④ 错误坐标那一档: 按下去界面没变 → 停在那一步
+  await script({
+    op: 'create',
+    name: '按空',
+    steps: [
+      { op: 'tap', args: { displayId: 0, x: 540, y: 1800 } },
+      { op: 'key', args: { displayId: 0, key: 'HOME' } },
+    ],
+  })
+  scriptCalls = []
+  scriptRows = []
+  scriptQuiet = true
+  const empty = await script({ op: 'run', name: '按空' }, { session: 'script-empty' })
+  scriptQuiet = false
+  const emptyJson = scriptReply(empty.answer)
+  check.run(
+    'lw_script run: 按了个没反应的地方 → stoppedAt=1, 原因是 effect=unchanged, 第 2 步没跑',
+    emptyJson.ok === false
+      && emptyJson.stoppedAt === 1
+      && emptyJson.receipts.length === 1
+      && /effect=unchanged/u.test(String(emptyJson.error ?? ''))
+      && !scriptCalls.includes('key'),
+    `got ${JSON.stringify(emptyJson.error)} / ${JSON.stringify(scriptCalls)}`,
+  )
+
+  // ⑦ 再走一遍: delete 只删一份, 另一份还能跑
+  const removed = await script({ op: 'delete', name: '早上打卡' })
+  check.run(
+    'lw_script delete: 只删点名的那一份 (另一个文件还在)',
+    scriptReply(removed.answer).deleted === true
+      && !existsSync(join(scriptsDir, '早上打卡.json'))
+      && existsSync(join(scriptsDir, '读一下设置.json')),
+    `got ${removed.answer.split('\n')[0]}`,
+  )
+  scriptCalls = []
+  scriptRows = []
+  const survivor = await script({ op: 'run', name: '读一下设置' }, { session: 'script-survivor' })
+  const survivorJson = scriptReply(survivor.answer)
+  check.run(
+    'lw_script run: 剩下的那一份照旧跑得完 (两份互不干扰)',
+    survivorJson.ok === true
+      && survivorJson.steps === 2
+      && survivorJson.receipts.map((one) => one.op).join(',') === 'type,wait_text'
+      && scriptCalls.includes('type')
+      && scriptCalls.includes('ocr'),
+    `got ${JSON.stringify(survivorJson.receipts ?? survivor.answer.split('\n')[0])}`,
+  )
+
+  // 名字 / op 那几条拒绝路径
+  let unknownName = ''
+  try {
+    await script({ op: 'run', name: '没有这份' })
+  } catch (error) {
+    unknownName = String(error?.message ?? error)
+  }
+  let unknownOp = ''
+  try {
+    await script({ op: 'create', name: '带别的 op', steps: [{ op: 'curl', args: {} }] })
+  } catch (error) {
+    unknownOp = String(error?.message ?? error)
+  }
+  check.run(
+    'lw_script: 点名一份没有的脚本 / 步骤里写了没有的 op, 都拒得明明白白',
+    /there is no script named "没有这份"/u.test(unknownName)
+      && /step 1 has op "curl"; the ops are tap \/ swipe \/ gesture \/ type \/ key \/ key_combo \/ wait_text \/ screenshot/u.test(unknownOp),
+    `got ${JSON.stringify([unknownName, unknownOp])}`,
+  )
+  check.run(
+    'lw_script: 那一份没有的脚本没有被顺手建出来 (拒绝就是拒绝)',
+    !existsSync(join(scriptsDir, '没有这份.json')) && !existsSync(join(scriptsDir, '带别的 op.json')),
+    '拒绝之后落一份空脚本, 下一次 run 就会当成"跑完了"',
+  )
+} finally {
+  scriptServer.close()
+  delete process.env.DSH_HOME
+  delete process.env.LW_CHANNEL_ENDPOINT
+  delete process.env.LW_CHANNEL_TOKEN
+  rmSync(scriptHome, { recursive: true, force: true })
+}
 
 if (!check.done()) process.exit(1)

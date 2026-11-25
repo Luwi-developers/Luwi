@@ -951,9 +951,9 @@ const VIDEO_MODE_DENIED = new Set([
   'lw_screenshot', 'lw_screen', 'lw_screen_create', 'lw_screen_resize', 'lw_screen_rotate',
   'lw_screen_release', 'lw_ui', 'lw_ui_dump', 'lw_ocr', 'lw_wait_text',
   'lw_events_subscribe', 'lw_events_wait', 'lw_wait_for',
-  // 在屏上动手
+  // 在屏上动手 (`lw_script` 2.8.1 #54: 它跑的步骤就是这一排工具, 整条算在屏上动手这一档)
   'lw_tap', 'lw_swipe', 'lw_type', 'lw_key', 'lw_key_combo', 'lw_gesture', 'lw_pinch',
-  'lw_scroll', 'lw_launch',
+  'lw_scroll', 'lw_launch', 'lw_script',
   // 起系统相机: 它不是屏幕类, 但相机是**一台**, 它一起来本模式的取景就断了
   'lw_take_photo',
 ])
@@ -6660,7 +6660,457 @@ const TOOLS = [
       },
     },
   ),
+
+  // ---- 触摸脚本 (2.8.1 落实表 #54): 一份脚本 = 一串有序的既有单步动作 ----
+  //
+  // 定位写死在说明里: 用户自建的是**确定性步骤清单**, 不是脚本语言源码 —— 没有变量 / 分支 /
+  // 循环, 也没有"从别处载入代码"这一档. run 一次只跑被点名的那一份, 每一步都交给那个已经实现
+  // 的单步工具 (`lw_tap` / `lw_swipe` / ...) 自己去执行, 脚本这一层不另写一条触屏路径
+  defineTool({
+    name: 'lw_script',
+    description:
+      'Save and run the touch scripts the owner puts together: a named, ordered list of steps - '
+      + 'tap, swipe, gesture, type, key, key_combo, wait_text, screenshot - where every step is an '
+      + 'already implemented single-step tool with its own arguments. **This is a deterministic '
+      + 'step list, not a scripting language**: no variables, no conditions, no loops, and nothing '
+      + 'is ever loaded from another file. op=create saves one script under a name (at most 32 '
+      + 'steps; the same name replaces that script and leaves the others alone), op=list answers '
+      + 'with every script and how many steps it has, op=run runs **the one script it is asked '
+      + 'about and never another one**, step by step, and op=delete removes one script. Each step '
+      + 'of a run leaves its own receipt {index, op, ok, summary}. A step that fails - it throws, '
+      + 'or its answer says the action did not happen (effect=unchanged, skip=, a refused key, a '
+      + 'text that did not appear, a picture that was not taken) - stops the run there: the answer '
+      + 'carries stoppedAt=<index> with that step\'s reason, and no step after it is sent. The '
+      + 'whole run also has a time budget (600000ms by default, checked before each step). Pass '
+      + 'dryrun: true with op=run to check every step of a script without touching anything at '
+      + 'all: the steps are validated and answered one by one, and nothing goes to the device. A '
+      + 'step behaves exactly like the tool its op names, the #32 read-back included - put '
+      + 'verify: "off" in that step\'s args for a screen that answers in a picture or a sound.',
+    parameters: {
+      op: {
+        type: 'string',
+        required: true,
+        description: 'create a script, list the saved ones, run one by name, or delete one',
+        enum: ['create', 'list', 'run', 'delete'],
+      },
+      name: {
+        type: 'string',
+        description: 'The script\'s name: that is how one script is told from another. Required '
+          + 'for create / run / delete. Letters, digits, spaces, dots, underscores and dashes, at '
+          + 'most 40 characters',
+      },
+      steps: {
+        type: 'array',
+        description: 'For op=create: the ordered steps, at most 32, each one {"op": "tap", '
+          + '"args": {...}} where args are exactly the arguments of the tool that op names',
+        items: { type: 'object', additionalProperties: true },
+      },
+      dryrun: {
+        type: 'boolean',
+        description: 'For op=run: validate every step and answer one receipt per step without '
+          + 'doing any of them. Nothing is sent to the device',
+      },
+      timeoutMs: {
+        type: 'integer',
+        description: 'For op=run: the whole run\'s budget in milliseconds. Default 600000 (ten '
+          + 'minutes), at most 3600000',
+      },
+      note: NOTE,
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args, exec) {
+      const op = String(args?.op ?? '').trim().toLowerCase()
+      if (op === 'list') return listScripts()
+      if (op === 'create') return await createScript(args?.name, args?.steps)
+      if (op === 'run') return await runScript(args, exec)
+      if (op === 'delete') return await deleteScript(args?.name)
+      throw new Error(`op has to be create, list, run or delete, not ${JSON.stringify(args?.op)}`)
+    },
+  }),
 ]
+
+/* ── 触摸脚本 (2.8.1 落实表 #54) ────────────────────────────────────────────
+ *
+ * 一份脚本 = 一个名字 + 一串有序步骤, 落在 `$DSH_HOME/lw/scripts/<名字>.json`, 一份一个文件,
+ * 多份之间只靠名字与文件分开. 步骤只有 `{op, args}` 两个键, op 指向一个**已经实现**的单步工具
+ * (见 [SCRIPT_STEP_TOOLS]), args 原样交给它 —— 脚本这一层不解释触屏, 只负责"按顺序跑, 停在
+ * 该停的地方, 每步留一条回执"
+ */
+
+/** 一份脚本最多几步: 再多就不是"一次能看完的清单", 而是把一整场对话塞进一次调用 */
+const SCRIPT_MAX_STEPS = 32
+
+/** 名字最长几个字 (名字就是文件名, 太长了回执里也念不完) */
+const SCRIPT_NAME_MAX = 40
+
+/** 一次 run 的总预算: 缺省十分钟, 上限一小时, 每一步开跑之前核一次 */
+const SCRIPT_RUN_BUDGET_MS = 10 * 60 * 1000
+const SCRIPT_RUN_BUDGET_MAX_MS = 60 * 60 * 1000
+
+/**
+ * 步骤的 op -> 工具名: 每一个都指向已经实现的单步工具, 脚本不另写触屏逻辑
+ *
+ * 顺序就是说明里念的那一串, 报错也按这个顺序念
+ */
+const SCRIPT_STEP_TOOLS = new Map([
+  ['tap', 'lw_tap'],
+  ['swipe', 'lw_swipe'],
+  ['gesture', 'lw_gesture'],
+  ['type', 'lw_type'],
+  ['key', 'lw_key'],
+  ['key_combo', 'lw_key_combo'],
+  ['wait_text', 'lw_wait_text'],
+  ['screenshot', 'lw_screenshot'],
+])
+
+/** op 表念成一行 (说明与报错用) */
+const SCRIPT_OPS_TEXT = [...SCRIPT_STEP_TOOLS.keys()].join(' / ')
+
+/**
+ * 一步的答案里出现这些就是"这件事没成"
+ *
+ * 步骤之间只有两档: 成了, 或者没成. 没成就停 —— 原因那句话由单步工具自己写好了 (按不动 /
+ * 名字对不上 / 屏没变 / 键被拒 / 没等到 / 没拍成), 这里只负责认出来
+ */
+const SCRIPT_FAILURE_MARKS = [
+  /the device did not report the gesture as delivered/u,
+  /effect=unchanged/u,
+  /reason=anchor-mismatch/u,
+  /reason=effect-missing/u,
+  /recover=giveup/u,
+  /skip=/u,
+  /nothing was pressed/u,
+  /did not appear/u,
+  /no picture was written/u,
+  /was refused/u,
+  /^refused:/mu,
+]
+
+/** 脚本目录: `$DSH_HOME/lw/scripts`, 没设 DSH_HOME 回 null */
+function scriptRoot() {
+  return homePath('lw', 'scripts')
+}
+
+/**
+ * 名字过一遍 (纯函数): 归一后的名字, 不合法就抛
+ *
+ * 名字就是文件名, 所以只放行文件名安全的那几类字符; 中文照收 (`\p{L}` 认它)
+ */
+function scriptNameOf(raw) {
+  const name = String(raw ?? '').trim()
+  if (name === '') {
+    throw new Error('lw_script needs a name: that is how one script is told from another')
+  }
+  if (name.length > SCRIPT_NAME_MAX) {
+    throw new Error(`a script name holds at most ${SCRIPT_NAME_MAX} characters (this one has ${name.length})`)
+  }
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(name)) {
+    throw new Error('a script name starts with a letter or a digit and then holds letters,'
+      + ` digits, spaces, dots, underscores and dashes: ${JSON.stringify(name)} is not one`)
+  }
+  return name
+}
+
+/** 一份脚本落在哪: `$DSH_HOME/lw/scripts/<名字>.json` */
+function scriptPathOf(name) {
+  const root = scriptRoot()
+  if (root === null) {
+    throw new Error('this profile has no DSH_HOME, so a script has nowhere to live')
+  }
+  return join(root, `${name}.json`)
+}
+
+/** 一步缺哪些参数 (纯函数, 空串 = 齐了): 与那个单步工具自己的必填项同一套 */
+function scriptMissingArgs(op, args) {
+  const given = (key) => args[key] !== undefined && args[key] !== null
+  if (op === 'tap') {
+    if (given('text') && (given('x') || given('y'))) return 'takes either a text or x and y, not both'
+    if (!given('text') && !(given('x') && given('y'))) return 'needs a text to press, or both x and y'
+  }
+  if (op === 'swipe') {
+    for (const key of ['fromX', 'fromY', 'toX', 'toY']) {
+      if (!given(key)) return `needs ${key}`
+    }
+  }
+  if (op === 'gesture') {
+    const paths = Array.isArray(args.paths) ? args.paths : []
+    if (paths.length === 0) return 'needs paths: one object per finger'
+    for (const path of paths) {
+      const points = Array.isArray(path?.points) ? path.points : []
+      if (points.length < 2) return 'needs at least two points per path (one point is not a gesture)'
+    }
+  }
+  if (op === 'type' && !(typeof args.text === 'string' && args.text !== '')) {
+    return 'needs the text to type'
+  }
+  if (op === 'key') {
+    if (given('key') && given('code')) return 'takes either key or code, not both'
+    if (!given('key') && !given('code')) return 'needs the key to press, by name or by number'
+  }
+  if (op === 'key_combo') {
+    const keys = Array.isArray(args.keys) ? args.keys : []
+    if (keys.length < 2) return 'needs at least two keys to hold together'
+  }
+  if (op === 'wait_text' && !(typeof args.text === 'string' && args.text.trim() !== '')) {
+    return 'needs the text to wait for'
+  }
+  return ''
+}
+
+/** 一步过一遍 (纯函数): 齐了回 `{op, args}`, 不齐回 `{problem}` */
+function scriptStepOf(step, index) {
+  const at = `step ${index}`
+  if (step === null || typeof step !== 'object' || Array.isArray(step)) {
+    return { problem: `${at} is not an object: every step is {"op": ..., "args": {...}}` }
+  }
+  const op = String(step.op ?? '').trim().toLowerCase()
+  if (!SCRIPT_STEP_TOOLS.has(op)) {
+    return { problem: `${at} has op ${JSON.stringify(step.op)}; the ops are ${SCRIPT_OPS_TEXT}` }
+  }
+  const args = step.args ?? {}
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) {
+    return { problem: `${at} (${op}) has args that are not an object` }
+  }
+  const missing = scriptMissingArgs(op, args)
+  if (missing !== '') return { problem: `${at} (${op}) ${missing}` }
+  return { op, args }
+}
+
+/** 一整份脚本过一遍 (纯函数): 齐了回 `{steps}`, 不齐回 `{problem, index}` */
+function scriptStepsOf(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) {
+    return { problem: 'a script needs steps: a non-empty array of {"op": ..., "args": {...}}' }
+  }
+  if (steps.length > SCRIPT_MAX_STEPS) {
+    return { problem: `a script holds at most ${SCRIPT_MAX_STEPS} steps (this one has ${steps.length})` }
+  }
+  const parsed = []
+  for (let index = 0; index < steps.length; index += 1) {
+    const one = scriptStepOf(steps[index], index + 1)
+    if (one.problem !== undefined) return { problem: one.problem, index: index + 1 }
+    parsed.push(one)
+  }
+  return { steps: parsed }
+}
+
+/** 一份存着的脚本: `{name, steps, createdAt, updatedAt}`, 读不动 / 没有就回 null */
+function readScriptFile(file) {
+  try {
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    return saved !== null && typeof saved === 'object' ? saved : null
+  } catch {
+    return null
+  }
+}
+
+/** op 对应的那个工具: 脚本只调已经注册的单步工具, 不另写一条路 */
+function scriptToolFor(op) {
+  const wanted = SCRIPT_STEP_TOOLS.get(op)
+  const tool = TOOLS.find((one) => one.name === wanted)
+  if (tool === undefined || typeof tool.execute !== 'function') {
+    throw new Error(`a ${op} step needs ${wanted}, and it is not registered on this host`)
+  }
+  return tool
+}
+
+/** 步骤自己那句话: 没写就补一句"哪份脚本的第几步", 每步的回执因此认得出是谁的 */
+function scriptStepNote(given, name, index) {
+  const text = typeof given === 'string' ? given.trim() : ''
+  if (text !== '') return text
+  return `script "${name}" step ${index}`
+}
+
+/** 这一步的答案说的是"没成"吗 (纯函数): 空串 = 成了 */
+function scriptFailureOf(answer) {
+  const text = String(answer ?? '')
+  // 慢一拍的成功 (#32 那一档): 恢复走到 reread 就说明界面真的变了 —— 回执里仍留着 effect=unchanged
+  // 那一句, 但这一下是成的
+  if (/recover=reread/u.test(text)) return ''
+  for (const mark of SCRIPT_FAILURE_MARKS) {
+    const hit = mark.exec(text)
+    if (hit !== null) return `the step answered ${JSON.stringify(hit[0])}`
+  }
+  return ''
+}
+
+/** op=list: 目录里那几份, 按名字排; 读不动的那一份也照实列出来 */
+function listScripts() {
+  const root = scriptRoot()
+  if (root === null) {
+    return withJson(['no scripts on this profile: DSH_HOME is not set'], { op: 'list', count: 0, scripts: [] })
+  }
+  let files = []
+  try {
+    files = readdirSync(root).filter((file) => file.endsWith('.json')).sort()
+  } catch {
+    files = []
+  }
+  const scripts = files.map((file) => {
+    const saved = readScriptFile(join(root, file))
+    const name = String(saved?.name ?? file.slice(0, -'.json'.length))
+    return {
+      name,
+      steps: Array.isArray(saved?.steps) ? saved.steps.length : 0,
+      updatedAt: Number(saved?.updatedAt ?? 0) || 0,
+    }
+  }).sort((left, right) => left.name.localeCompare(right.name))
+  const lines = scripts.length === 0
+    ? ['there are no scripts yet: op=create saves the first one']
+    : [`${scripts.length} script(s) in DSH_HOME/lw/scripts:`]
+  for (const one of scripts) {
+    const when = one.updatedAt > 0 ? `, updated ${new Date(one.updatedAt).toISOString()}` : ''
+    lines.push(`- ${one.name}: ${one.steps} step(s)${when}`)
+  }
+  return withJson(lines, { op: 'list', count: scripts.length, scripts })
+}
+
+/** op=create: 整份过一遍再落盘 (同名的旧文件就地换掉, 别的文件一个字节都不动) */
+async function createScript(rawName, steps) {
+  const name = scriptNameOf(rawName)
+  const parsed = scriptStepsOf(steps)
+  if (parsed.problem !== undefined) throw new Error(parsed.problem)
+  const file = scriptPathOf(name)
+  const previous = readScriptFile(file)
+  const now = Date.now()
+  const record = {
+    name,
+    steps: parsed.steps,
+    createdAt: Number(previous?.createdAt ?? now) || now,
+    updatedAt: now,
+  }
+  await mkdir(dirname(file), { recursive: true })
+  const tmp = temporaryName(file)
+  await writeFile(tmp, `${JSON.stringify(record, null, 2)}\n`, 'utf8')
+  await rename(tmp, file)
+  const back = readScriptFile(file)
+  if (back === null || !Array.isArray(back.steps) || back.steps.length !== parsed.steps.length) {
+    throw new Error('the script was written but read back differently: check that DSH_HOME is writable')
+  }
+  const ops = parsed.steps.map((step) => step.op).join(' -> ')
+  console.log(`lw_script: saved "${name}" with ${parsed.steps.length} step(s)`)
+  return withJson([
+    `${previous === null ? 'saved' : 'replaced'} script "${name}": ${parsed.steps.length} step(s), ${ops}`,
+    `run it with lw_script {op:"run", name:${JSON.stringify(name)}}`,
+  ], { op: 'create', name, steps: parsed.steps.length, replaced: previous !== null, path: file })
+}
+
+/** op=delete: 只删点名的那一份 */
+async function deleteScript(rawName) {
+  const name = scriptNameOf(rawName)
+  const file = scriptPathOf(name)
+  if (!existsSync(file)) {
+    return withJson([
+      `there is no script named ${JSON.stringify(name)}: nothing was deleted`,
+      'op=list shows the ones there are',
+    ], { op: 'delete', name, deleted: false })
+  }
+  await rm(file, { force: true })
+  console.log(`lw_script: deleted "${name}"`)
+  return withJson([
+    `deleted script ${JSON.stringify(name)}; every other script is untouched`,
+  ], { op: 'delete', name, deleted: true })
+}
+
+/**
+ * op=run: 按顺序跑, 每步一条回执, 失败即停
+ *
+ * 三件事分开: ① 整份先过一遍 (dryrun 就停在这里, 一次桥调用都不发) ② 每步开跑之前核总预算
+ * ③ 一步交给那个单步工具, 它抛了或者答"没成"就记 stoppedAt 并收手 —— 后面的步骤一个都不发
+ */
+async function runScript(args, exec) {
+  const name = scriptNameOf(args?.name)
+  const file = scriptPathOf(name)
+  const saved = readScriptFile(file)
+  if (saved === null) {
+    throw new Error(`there is no script named ${JSON.stringify(name)} (op=list shows the ones there are)`)
+  }
+  const parsed = scriptStepsOf(saved.steps ?? [])
+  const dryrun = args?.dryrun === true
+  if (parsed.problem !== undefined) {
+    const stoppedAt = parsed.index ?? null
+    console.log(`lw_script: run "${name}" refused before any step: ${parsed.problem}`)
+    return withJson([
+      `script "${name}" was not run: ${parsed.problem}`,
+      ...(stoppedAt === null ? [] : [`stoppedAt=${stoppedAt}`]),
+      'nothing was sent to the device',
+    ], {
+      op: 'run', name, dryrun, steps: 0, ok: false, stoppedAt, error: parsed.problem, receipts: [],
+    })
+  }
+  const budget = Math.min(
+    Math.max(Number(args?.timeoutMs ?? SCRIPT_RUN_BUDGET_MS) || SCRIPT_RUN_BUDGET_MS, 1_000),
+    SCRIPT_RUN_BUDGET_MAX_MS,
+  )
+  const started = Date.now()
+  const receipts = []
+  let stoppedAt = null
+  let stopReason = ''
+  for (let index = 0; index < parsed.steps.length; index += 1) {
+    const step = parsed.steps[index]
+    const at = index + 1
+    if (dryrun) {
+      receipts.push({ index: at, op: step.op, ok: true, summary: 'checked only (dryrun): nothing was sent' })
+      continue
+    }
+    if (Date.now() - started > budget) {
+      stoppedAt = at
+      stopReason = `the whole run used its ${formatMs(budget)} budget before this step`
+      receipts.push({ index: at, op: step.op, ok: false, summary: stopReason })
+      console.log(`lw_script: run "${name}" stopped at step ${at}/${parsed.steps.length}: ${stopReason}`)
+      break
+    }
+    const stepArgs = { ...step.args, note: scriptStepNote(step.args?.note, name, at) }
+    console.log(`lw_script: run "${name}" step ${at}/${parsed.steps.length} op=${step.op}`)
+    let answer = ''
+    try {
+      answer = String(await scriptToolFor(step.op).execute(stepArgs, exec) ?? '')
+    } catch (error) {
+      stoppedAt = at
+      stopReason = String(error?.message ?? error)
+      receipts.push({ index: at, op: step.op, ok: false, summary: stopReason })
+      console.log(`lw_script: run "${name}" stopped at step ${at}/${parsed.steps.length}: ${stopReason}`)
+      break
+    }
+    const failed = scriptFailureOf(answer)
+    receipts.push({ index: at, op: step.op, ok: failed === '', summary: answer.split('\n')[0] ?? '' })
+    if (failed !== '') {
+      stoppedAt = at
+      stopReason = failed
+      console.log(`lw_script: run "${name}" stopped at step ${at}/${parsed.steps.length}: ${failed}`)
+      break
+    }
+    console.log(`lw_script: run "${name}" step ${at}/${parsed.steps.length} ok`)
+  }
+  const lines = []
+  if (dryrun) {
+    lines.push(`script "${name}" checked: ${parsed.steps.length} step(s) are valid, nothing was sent to the device`)
+  } else if (stoppedAt === null) {
+    lines.push(`script "${name}" ran all ${parsed.steps.length} step(s)`)
+  } else {
+    lines.push(`script "${name}" stopped at step ${stoppedAt} of ${parsed.steps.length}: ${stopReason}`)
+  }
+  for (const receipt of receipts) {
+    lines.push(`  ${receipt.index}. ${receipt.op} ${receipt.ok ? 'ok' : 'FAILED'}: ${receipt.summary}`)
+  }
+  if (stoppedAt !== null) lines.push(`stoppedAt=${stoppedAt}; step(s) after it were not run`)
+  console.log(`lw_script: run "${name}" ${dryrun ? 'dryrun' : 'done'} receipts=${receipts.length}`
+    + `${stoppedAt === null ? '' : ` stoppedAt=${stoppedAt}`}`)
+  return said(withJson(lines, {
+    op: 'run',
+    name,
+    dryrun,
+    steps: parsed.steps.length,
+    ok: stoppedAt === null,
+    stoppedAt,
+    error: stopReason,
+    receipts,
+    budgetMs: budget,
+    elapsedMs: Date.now() - started,
+  }), args?.note)
+}
 
 /** One request, one response: the app answers a single line and closes the connection */
 async function call(method, params = {}) {
@@ -15549,8 +15999,9 @@ const PROACTIVE_SCREEN_DENIED = new Set([
   // 读屏
   'lw_screenshot', 'lw_ui', 'lw_ui_dump', 'lw_ocr', 'lw_wait_text',
   'lw_events_subscribe', 'lw_events_wait', 'lw_wait_for',
-  // 在屏上动手
+  // 在屏上动手 (`lw_script` 2.8.1 #54: 它把这一排工具串起来跑, 串起来也还是屏上动手)
   'lw_tap', 'lw_swipe', 'lw_type', 'lw_key', 'lw_key_combo', 'lw_gesture', 'lw_pinch', 'lw_scroll',
+  'lw_script',
 ])
 
 /**

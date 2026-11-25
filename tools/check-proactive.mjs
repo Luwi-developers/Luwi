@@ -383,13 +383,14 @@ check('旧名字 (proactiveScreenGate) 还留着, 不引新代码去挂它', [
   /ctx\.tools\.guard\(proactiveScreenGate\)/u.test(host),
 ], [true, false])
 check('三张表都在 (A 屏 / B 写动 / C 命令)', [
+  // 21 + lw_script (2.8.1 #54: 它跑的步骤就是那一排屏上动手的工具) = 22
   api.PROACTIVE_SCREEN_DENIED.size,
   // 23 + lw_persona (2026-11-10) + lw_forge (2.8.1 工坊) + lw_memory (2026-11-20 方案 §6.2) = 26
   api.PROACTIVE_ACT_TABLE.size,
   api.PROACTIVE_COMMAND_DENIED.has('lw_linux'),
   api.PROACTIVE_COMMAND_DENIED.has('bash'),
   api.PROACTIVE_COMMAND_DENIED.has('pwsh'),
-], [21, 26, true, true, true])
+], [22, 26, true, true, true])
 check('lw_memory 只放读那一面 (缺省那一档只能想, 不能记)', [
   api.PROACTIVE_ACT_TABLE.has('lw_memory'),
   [...(api.PROACTIVE_ACT_TABLE.get('lw_memory') ?? [])].sort(),
