@@ -110,6 +110,14 @@ object PrivilegedChannel {
         null
     }
 
+    /**
+     * The service this process already holds, or null — **never connects one**
+     *
+     * 与 [ensure] 分开是为了那些"顺手问一句"的地方 (`VirtualScreen.reconcile` 的对账): 列个清单不该因为
+     * 通道断了就等一次 spawn, 而 `ensure` 恰恰会起一个 —— 那一下动辄几秒, 还可能在会话页面上卡住一拍
+     */
+    fun current(): LwServiceProxy? = live()
+
     /** Read the current state without connecting anything */
     fun state(): ChannelState {
         val current = live()
