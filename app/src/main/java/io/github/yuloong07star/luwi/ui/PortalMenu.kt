@@ -63,6 +63,9 @@ internal object PortalMenu {
     }
 
     private fun items(context: Context): List<Item> {
+        // 2026-11-26 审查 blocker: 面板自己也要对一次账 —— 以前只有桥的 `screen`（lw_screen）会
+        // reconcile, 于是特权进程重启之后, 抽屉里那几行还是死的 (点「释放」什么都不发生)
+        VirtualScreen.reconcile()
         val selected = VirtualScreen.selected
         val screens = VirtualScreen.screens
         val sync = SyncSetting.snapshot(context)
