@@ -115,6 +115,54 @@ function between(text, from, to) {
   return text.slice(start, end < 0 ? text.length : end)
 }
 
+/* ── 判据自己的 `$DSH_HOME`: 插件一 `apply` 就会写的那几份 ────────────────
+ *
+ * 2026-11-26 编排侧 accept 的判据红 (`verify-red`): 那个会话里 `DSH_HOME` 指着只读的 `~/.dsh`,
+ * 插件起来时写的 ball-phase / 探索账 / 模型目录那九份全 EPERM, 落在判据输出尾巴上, accept 判成
+ * "判据跑不动" (checks 0/1), 于是工位里的 100/100 不被采信
+ *
+ * 所以判据**自己带一个能写的家**: import 插件之前就把 `DSH_HOME` 设过去, 整份跑完由 exit 钩子
+ * 整棵删掉 —— 这些写从此既不碰 `~/.dsh`, 也不进仓库
+ */
+
+/** 本目录的上一级 (仓库根): 临时目录链里最后几档候选 */
+const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+
+/**
+ * 一个能写的临时目录: 候选挨个试, 第一个写不了就换下一个
+ *
+ * 本机 `%TEMP%` 不可写时整份判据不许跟着崩 (同一条审查), 仓库那头 `.lwtmp` 是最后一档
+ */
+function mkdtempPreferring(bases, prefix) {
+  for (const base of bases) {
+    if (typeof base !== 'string' || base.trim() === '') continue
+    try {
+      mkdirSync(base, { recursive: true })
+      return mkdtempSync(join(base, prefix))
+    } catch {
+      // 这一档写不了就换下一档
+    }
+  }
+  return null
+}
+
+const checkHome = mkdtempPreferring([
+  tmpdir(), process.env.TMPDIR, process.env.TEMP, process.env.TMP,
+  join(repoRoot, '.lwtmp'), join(repoRoot, '.tmp'), repoRoot,
+], 'lw-check-')
+if (checkHome === null) {
+  throw new Error('this check needs one writable directory for DSH_HOME: TMPDIR, TEMP, TMP,'
+    + ' .lwtmp and the repo root all refused')
+}
+process.env.DSH_HOME = checkHome
+process.on('exit', () => {
+  try {
+    rmSync(checkHome, { recursive: true, force: true })
+  } catch {
+    // 进程正在退, 删不掉就算了
+  }
+})
+
 /* ── 一、快应用自己那一条路: 拼链接、认链接、不建屏 ─────────────────────── */
 
 const quick = source('../app/src/main/java/io/github/yuloong07star/luwi/channel/QuickAppCapability.kt')
@@ -1200,42 +1248,20 @@ delete process.env.LW_CHANNEL_TOKEN
  *   ⑮ 屏上写的字 / 输入框里回显的字正好带着 effect=unchanged / skip= 不算失败
  *   ⑯ 本机 %TEMP% 不可写时整份判据不许跟着崩: 临时目录按候选链找
  *
- * 脚本目录落在临时 `DSH_HOME` 里, 跑完连目录一起删 —— 这一节不留产物
+ * 脚本目录落在 [`checkHome`] 里 (整个进程共用一份 DSH_HOME), 由 exit 钩子整棵删掉 —— 这一节不留产物
  */
 
 const scriptTool = registered.find((tool) => tool.name === 'lw_script')
-
-/** 本目录的上一级 (仓库根): 临时目录链里最后一档候选, 与 TMPDIR 是否可写无关 */
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
-
-/**
- * 一个能写的临时目录: 候选挨个试, 第一个写不了就换下一个
- *
- * 2026-11-25 审查 blocker ③: 原来直接 `mkdtempSync(tmpdir())`, 本机 %TEMP% 不可写时整份判据
- * EPERM 崩、0 条输出, 回执里的读数根本复现不出来
- */
-function mkdtempPreferring(bases, prefix) {
-  for (const base of bases) {
-    if (typeof base !== 'string' || base.trim() === '') continue
-    try {
-      mkdirSync(base, { recursive: true })
-      return mkdtempSync(join(base, prefix))
-    } catch {
-      // 这一档写不了就换下一档
-    }
-  }
-  return null
-}
 
 // ⑯ 候选链本身也量一遍: 第一档是一个"建不了"的路径 (父级是文件), 第二档才写得进去
 const lwtmpBase = join(repoRoot, '.lwtmp')
 const lwtmpExisted = existsSync(lwtmpBase)
 const probeHome = mkdtempPreferring(
-  [join(repoRoot, 'README.md', 'never-a-directory'), lwtmpBase],
+  [join(repoRoot, 'README.md', 'never-a-directory'), tmpdir(), lwtmpBase],
   'lw-script-probe-',
 )
 check.run(
-  'lw_script: 临时目录按候选链找 —— 第一档写不了就换下一档 (TMPDIR 不可写时不许整份判据 EPERM 崩)',
+  'lw_script: 临时目录按候选链找 —— 第一档写不了就换下一档 (TMPDIR 不可写时整份判据也不许崩)',
   probeHome !== null && existsSync(probeHome),
   `got ${JSON.stringify(probeHome)}`,
 )
@@ -1324,15 +1350,8 @@ const scriptServer = createServer((socket) => {
 })
 await new Promise((listening) => scriptServer.listen(0, '127.0.0.1', listening))
 
-/** 这一节的 `DSH_HOME`: 脚本目录与账都落在这里, 收尾整棵删掉 */
-const scriptHome = mkdtempPreferring([
-  tmpdir(), process.env.TMPDIR, process.env.TEMP, process.env.TMP,
-  lwtmpBase, join(repoRoot, '.tmp'), repoRoot,
-], 'lw-script-')
-if (scriptHome === null) {
-  throw new Error('this check needs one writable directory: TMPDIR, TEMP, TMP, .lwtmp and the repo'
-    + ' root all refused')
-}
+/** 这一节的 home 就是 [`checkHome`] (整个进程共用一份): 脚本 / 账 / `sim.json` 都落在它下面 */
+const scriptHome = checkHome
 process.env.DSH_HOME = scriptHome
 process.env.LW_CHANNEL_ENDPOINT = `127.0.0.1:${scriptServer.address().port}`
 process.env.LW_CHANNEL_TOKEN = 'check-phone-actions'
@@ -1840,10 +1859,10 @@ try {
   )
 } finally {
   scriptServer.close()
-  delete process.env.DSH_HOME
+  // `DSH_HOME` 不撤: 插件还有几份后台写 (ball-phase / 模型目录), 撤了它们就回落到会话里那个
+  // 只读的家 —— 那九行 EPERM 正是 accept 判红的原因. 整棵目录由 `checkHome` 的 exit 钩子删
   delete process.env.LW_CHANNEL_ENDPOINT
   delete process.env.LW_CHANNEL_TOKEN
-  rmSync(scriptHome, { recursive: true, force: true })
 }
 
 if (!check.done()) process.exit(1)

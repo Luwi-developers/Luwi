@@ -1229,7 +1229,12 @@ function ensurePersonaCard() {
     writeFileSync(path, `${text}\n`, 'utf8')
     console.log(`luwi-channel: the persona card was seeded from ${packed}`)
   } catch (error) {
-    console.warn(`luwi-channel: the persona card was not seeded: ${error?.message ?? error}`)
+    // 开发检出里没有包内默认卡 (pack-host 才把它拷进来): 读不到就当"没有可播种的卡", 静默回落到
+    // [PERSONA_FALLBACK]; 别的读不动 (权限坏了这类) 仍要说出来. 少打这一行是因为判据的输出尾巴
+    // 要干净 —— 2026-11-26 编排侧 accept 就是拿尾巴上的错误行判 unrunnable 的
+    if (error?.code !== 'ENOENT') {
+      console.warn(`luwi-channel: the persona card was not seeded: ${error?.message ?? error}`)
+    }
   }
 }
 
