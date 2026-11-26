@@ -1281,6 +1281,11 @@
     <string name="settings_dev_open_summary">Watch the build progress while the agent works</string>
     <string name="dev_console_title">Luwi dev console</string>
     <string name="dev_console_empty">No project yet. Create one under Settings → Development.</string>
+    <string name="dev_console_pick_root">Change storage location</string>
+    <string name="dev_console_no_removable">No removable storage (reopen this page after inserting a card)</string>
+    <string name="dev_console_pick_title">Pick a project</string>
+    <string name="dev_console_root_none">No project under this root</string>
+    <string name="dev_console_pick_failed">Could not write the marker</string>
     <string name="dev_console_no_access">Grant file access so it can read the project folder.</string>
     <string name="dev_console_refresh">Refresh</string>
     <string name="dev_console_log">Build log</string>

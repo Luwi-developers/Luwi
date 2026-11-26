@@ -57,8 +57,8 @@ check(
 )
 check(
   '主动场动作表把 lw_forge 的读面登记了',
-  /\[ 'lw_forge', new Set\(\[ 'status', 'logs' \]\) \]/.test(host)
-    || /\['lw_forge', new Set\(\['status', 'logs'\]\)\]/.test(host),
+  /\[\['lw_forge', new Set\(\['status', 'logs', 'roots'\]\)\]/.test(host)
+    || /\['lw_forge', new Set\(\['status', 'logs', 'roots'\]\)\]/.test(host),
   true,
 )
 
@@ -81,7 +81,47 @@ check('LwForgeExec 的清单形状有白名单', /shapeProblem/.test(exec), true
 check('装不上时把包交给系统安装器', /CompanionApk\.install\(context, apk/.test(forgeDispatch), true)
 check('项目根这一层叫 app-projects', /const val PARENT = "app-projects"/.test(path), true)
 
-/* ── 三、文档与目录约定 ─────────────────────────────────────────────── */
+/* ── 三、外置存储里的工坊项目 (2.8.1 #56) ───────────────────────────── */
+
+const consoleUi = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/DevConsoleActivity.kt')
+const stringsEn = await read('app/src/main/res/values/strings.xml')
+const stringsZh = await read('app/src/main/res/values-zh/strings.xml')
+
+check('host 的 op 枚举收下 roots 与 current', /enum: \[[^\]]*'roots'[^\]]*'current'/.test(host), true)
+check(
+  'LwForge.dispatch 认 roots 与 current',
+  ['roots', 'current'].filter((op) => forgeDispatch.includes(`"${op}" ->`)).length,
+  2,
+)
+check(
+  'op=current 写 app-projects/.current',
+  /File\(File\(workspace, ProjectPath\.PARENT\), "\.current"\)/.test(forgeDispatch),
+  true,
+)
+check('allowedRoots 读得到可移除卷', /storageVolumes/.test(path) && /isRemovable/.test(path), true)
+check(
+  'workspaceProblem 带默认根清单与可注入的目录探测',
+  /roots: List<String> = FIXED_ROOTS/.test(path) && /exists: \(String\) -> Boolean/.test(path),
+  true,
+)
+check(
+  'workspaceProblem 拒 .. 与 app-projects 那一层',
+  /it == "\.\."/.test(path) && /it == PARENT/.test(path),
+  true,
+)
+check(
+  '开发台那颗钮的字符串键在中英两份里都有',
+  ['dev_console_pick_root', 'dev_console_no_removable']
+    .filter((key) => stringsEn.includes(`name="${key}"`) && stringsZh.includes(`name="${key}"`)).length,
+  2,
+)
+check(
+  '开发台走 Workspace.roots 与 ProjectPath.PARENT',
+  /Workspace\.roots\(/.test(consoleUi) && /ProjectPath\.PARENT/.test(consoleUi),
+  true,
+)
+
+/* ── 四、文档与目录约定 ─────────────────────────────────────────────── */
 
 check(
   'docs 23 的 op 表逐行在',

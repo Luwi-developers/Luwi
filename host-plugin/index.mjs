@@ -3313,14 +3313,19 @@ const TOOLS = [
       + ' verifies the APK and keeps the previous one when it fails; op=install installs the built'
       + ' APK; op=logs prints the tail of the build log; op=screen opens the dev console on a virtual'
       + ' screen so the progress can be watched on this phone (op=preview puts the built app on that'
-      + ' same screen, op=back closes it). Nothing here takes a command line: the build steps are'
-      + ' fixed and only the project name and options are yours.',
+      + ' same screen, op=back closes it). op=roots lists every storage root this device has - shared,'
+      + ' the app media directory, and each removable volume (SD card / USB drive) with the projects'
+      + ' already sitting under it - and op=current selects one of those projects; a project can live'
+      + ' on a card, not only in the session workspace. Nothing here takes a command line: the build'
+      + ' steps are fixed and only the project name and options are yours.',
     parameters: {
       op: {
         type: 'string',
         required: true,
-        description: 'init | meta | icon | status | toolchain | create | build | install | logs | screen | preview | back',
-        enum: ['init', 'meta', 'icon', 'status', 'toolchain', 'create', 'build', 'install', 'logs', 'screen', 'preview', 'back'],
+        description:
+          'init | meta | icon | status | toolchain | create | roots | current | build | install | logs'
+          + ' | screen | preview | back',
+        enum: ['init', 'meta', 'icon', 'status', 'toolchain', 'create', 'roots', 'current', 'build', 'install', 'logs', 'screen', 'preview', 'back'],
       },
       project: {
         type: 'string',
@@ -3350,6 +3355,12 @@ const TOOLS = [
         type: 'boolean',
         description: 'For init: overwrite an existing project (its files are kept; the json is rewritten)',
       },
+      workspace: {
+        type: 'string',
+        description:
+          'For current: the workspace path to switch to, as op=roots printed it plus DSH'
+          + ' (for example /storage/1234-ABCD/DSH). Leave it out for the session workspace',
+      },
       note: NOTE,
     },
     output: {
@@ -3358,6 +3369,9 @@ const TOOLS = [
     },
     async execute(args, exec) {
       const workspace = sessionCwdOf(exec)
+      // Only op=current may name another workspace: roots lists them, everything else stays in the
+      // session workspace and the app side re-checks the root list either way
+      const asked = args?.op === 'current' ? args?.workspace : ''
       const answer = await call('forge', {
         op: args?.op,
         project: args?.project,
@@ -3367,7 +3381,7 @@ const TOOLS = [
         versionName: args?.versionName,
         lines: args?.lines,
         force: args?.force === true,
-        workspace: workspace || '',
+        workspace: asked || workspace || '',
       })
       return String(answer?.text ?? '').trim() || '(no answer)'
     },
@@ -15585,7 +15599,7 @@ const PROACTIVE_ACT_TABLE = new Map([
   // 而 `tag` 写的是 `lw/stickers/tags.json` —— 那两面算写动 (2026-11-15 加的 pick / tag)
   ['lw_sticker', new Set(['list', 'say', 'pick'])],
   // 工坊 (2.8.1): 读项目状态与构建日志不动设备; 建 / 改 / 图标 / 构建 / 装机 / 建屏全归写动
-  ['lw_forge', new Set(['status', 'logs'])],
+  ['lw_forge', new Set(['status', 'logs', 'roots'])],
   // 她自己的记忆 (2026-11-20, 方案 §6.2): 读那一面三档都放; `add` / `profile` / `forget` / `boundary`
   // 写的是 `lw/memory/`, 归写动 (act 以上) —— 缺省那一档只能想, 不能记
   ['lw_memory', new Set(['list', 'status'])],
