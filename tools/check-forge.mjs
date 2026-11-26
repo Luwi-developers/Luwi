@@ -86,6 +86,8 @@ check('项目根这一层叫 app-projects', /const val PARENT = "app-projects"/.
 const consoleUi = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/DevConsoleActivity.kt')
 const stringsEn = await read('app/src/main/res/values/strings.xml')
 const stringsZh = await read('app/src/main/res/values-zh/strings.xml')
+const rootsLogic = await read('app/src/main/java/io/github/yuloong07star/luwi/forge/ForgeRoots.kt')
+const rootsTest = await read('app/src/test/java/io/github/yuloong07star/luwi/forge/ForgeRootsTest.kt')
 
 check('host 的 op 枚举收下 roots 与 current', /enum: \[[^\]]*'roots'[^\]]*'current'/.test(host), true)
 check(
@@ -95,7 +97,8 @@ check(
 )
 check(
   'op=current 写 app-projects/.current',
-  /File\(File\(workspace, ProjectPath\.PARENT\), "\.current"\)/.test(forgeDispatch),
+  /File\(ForgeRoots\.markerPath\(workspace\)\)/.test(forgeDispatch)
+    && /marker\.writeText\(project\.absolutePath\)/.test(forgeDispatch),
   true,
 )
 check('allowedRoots 读得到可移除卷', /storageVolumes/.test(path) && /isRemovable/.test(path), true)
@@ -119,6 +122,23 @@ check(
   '开发台走 Workspace.roots 与 ProjectPath.PARENT',
   /Workspace\.roots\(/.test(consoleUi) && /ProjectPath\.PARENT/.test(consoleUi),
   true,
+)
+check(
+  'op=roots 的正文由 ForgeRoots 出 (纯函数, JVM 可验)',
+  /ForgeRoots\.overview\(/.test(forgeDispatch) && /ForgeRoots\.Entry\(/.test(forgeDispatch),
+  true,
+)
+check(
+  'op=current 的记号路径走 ForgeRoots.markerPath',
+  /ForgeRoots\.markerPath\(/.test(forgeDispatch) && /fun markerPath\(/.test(rootsLogic),
+  true,
+)
+check('ForgeRoots 不引 Android', /^import android/m.test(rootsLogic), false)
+check(
+  'ForgeRootsTest 钉着外置根可写与记号落点',
+  ['writable=true', 'ForgeRoots.selection(', 'ForgeRoots.markerPath(']
+    .filter((needle) => rootsTest.includes(needle)).length,
+  3,
 )
 
 /* ── 四、文档与目录约定 ─────────────────────────────────────────────── */

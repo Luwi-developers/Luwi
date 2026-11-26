@@ -7,6 +7,7 @@ import io.github.yuloong07star.luwi.channel.VirtualScreen
 import io.github.yuloong07star.luwi.forge.ForgeIcon
 import io.github.yuloong07star.luwi.forge.ForgePlan
 import io.github.yuloong07star.luwi.forge.ForgeProject
+import io.github.yuloong07star.luwi.forge.ForgeRoots
 import io.github.yuloong07star.luwi.forge.ProjectPath
 import io.github.yuloong07star.luwi.host.DshHost
 import io.github.yuloong07star.luwi.plugin.CompanionApk
@@ -146,25 +147,30 @@ internal object LwForge {
     private fun roots(context: Context, request: JsonObject): JsonObject {
         val asked = request.string("project", "")
         if (asked.isNotBlank()) ProjectPath.slugProblem(asked)?.let { throw IllegalArgumentException(it) }
-        val all = Workspace.roots(context)
-        val lines = mutableListOf<String>()
-        all.forEach { root ->
-            val found = File(root.directory, ProjectPath.PARENT)
-                .listFiles()?.toList().orEmpty()
-                .filter { it.isDirectory && File(it, "project.json").isFile }
-                .sortedBy { it.name }
-            val names = found.joinToString(", ") { dir ->
-                val (meta, _) = ForgeProject.read(dir)
-                if (meta == null) dir.name else "${dir.name} (${meta.name} · ${meta.packageName})"
-            }
-            // 带 project 时把命中那一条点出来, 省得调用方自己拼 `<root>/app-projects/<slug>`
-            val hit = found.firstOrNull { it.name == asked }?.let { " · 选中: ${it.absolutePath}" }.orEmpty()
-            lines += "根: ${root.directory.absolutePath} · ${root.kind} · writable=${root.writable} · " +
-                "项目: ${names.ifBlank { "没有" }}$hit"
+        // 正文的算术全在 ForgeRoots (纯函数): 这里只把"这台机器上有哪几个根、各自底下有什么"数出来
+        val entries = Workspace.roots(context).map { root ->
+            ForgeRoots.Entry(
+                root = ForgeRoots.Root(root.directory.absolutePath, root.kind.name, root.writable),
+                projects = projectsIn(root.directory),
+            )
         }
-        lines += "可写的根: ${all.count { it.writable }} / ${all.size}"
-        return text(lines.joinToString("\n"))
+        return text(ForgeRoots.overview(entries, asked).joinToString("\n"))
     }
+
+    /** 一个根下 `app-projects` 里那几项, 按 slug 排 */
+    private fun projectsIn(root: File): List<ForgeRoots.Project> =
+        File(root, ProjectPath.PARENT).listFiles()?.toList().orEmpty()
+            .filter { it.isDirectory && File(it, "project.json").isFile }
+            .sortedBy { it.name }
+            .map { dir ->
+                val (meta, _) = ForgeProject.read(dir)
+                ForgeRoots.Project(
+                    path = dir.absolutePath,
+                    slug = dir.name,
+                    name = meta?.name.orEmpty(),
+                    packageName = meta?.packageName.orEmpty(),
+                )
+            }
 
     /**
      * 选中某一根下的项目: 写 `<workspace>/app-projects/.current`, 开发台读的就是那一行
@@ -178,10 +184,10 @@ internal object LwForge {
         }
         val slug = request.string("project")
         ProjectPath.slugProblem(slug)?.let { throw IllegalArgumentException(it) }
-        val project = ProjectPath.projectDir(workspace, slug)
+        val project = File(ForgeRoots.projectPath(workspace, slug))
         val (meta, problem) = ForgeProject.read(project)
         if (meta == null) return text("$workspace/${ProjectPath.PARENT} 底下没有项目 $slug ($problem)")
-        val marker = File(File(workspace, ProjectPath.PARENT), ".current")
+        val marker = File(ForgeRoots.markerPath(workspace))
         val written = runCatching {
             marker.parentFile?.mkdirs()
             marker.writeText(project.absolutePath)

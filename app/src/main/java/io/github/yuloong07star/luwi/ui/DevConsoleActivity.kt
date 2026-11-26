@@ -17,6 +17,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.github.yuloong07star.luwi.R
+import io.github.yuloong07star.luwi.forge.ForgeRoots
 import io.github.yuloong07star.luwi.forge.ProjectPath
 import io.github.yuloong07star.luwi.tool.ForgeConsole
 import io.github.yuloong07star.luwi.workspace.Workspace
@@ -175,7 +176,7 @@ class DevConsoleActivity : Activity() {
      */
     private fun current(): ForgeConsole.Project? {
         val marked = roots.mapNotNull { root ->
-            val marker = File(File(root.directory, ProjectPath.PARENT), ".current")
+            val marker = File(ForgeRoots.markerPath(root.directory.absolutePath))
             if (!marker.isFile) return@mapNotNull null
             val path = runCatching { marker.readText().trim() }.getOrNull().orEmpty()
             val dir = File(path)
@@ -223,7 +224,7 @@ class DevConsoleActivity : Activity() {
 
     /** 选中 = 写那一行记号 (与 `lw_forge op=current` 同一个文件), 开发屏下一轮就读它 */
     private fun select(root: Workspace.Root, project: File) {
-        val marker = File(File(root.directory, ProjectPath.PARENT), ".current")
+        val marker = File(ForgeRoots.markerPath(root.directory.absolutePath))
         val written = runCatching {
             marker.parentFile?.mkdirs()
             marker.writeText(project.absolutePath)
