@@ -187,6 +187,9 @@ try {
   const plugin = await import(pathToFileURL(resolve('host-plugin/index.mjs')).href)
   plugin.apply(ctx)
 } catch (error) {
+  // 只放过"这里解析不到宿主依赖树"这一种; 插件自己写坏了 (语法错 / 求值抛) 必须照旧把判据打成红 ——
+  // 一句裸 catch 会把它们一起说成"跳过", 那就是假绿 (2026-11-26 审查 blocker)
+  if (error?.code !== 'ERR_MODULE_NOT_FOUND') throw error
   pluginLoaded = false
   console.log(`skip 插件那几条 (要看 register 结果的): ${error.code ?? error.message}`)
 }

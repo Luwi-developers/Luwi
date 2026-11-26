@@ -4513,7 +4513,34 @@ if (virtualKt.includes('screens = listOf(screen)')) {
   notes.push('ok   应用侧建屏不再落成单元素名单')
 }
 expect('应用侧建屏先问上限', virtualKt, 'ScreenRoster.capacityProblem(screens, building)')
-expect('ScreenRoster 按 id 只去一块', rosterKt, 'current.filterNot { it.displayId == displayId }')
+// 审查 blocker: 这两条以前只量到"名册工具里那一行" —— 把 `closeLocal` 换成别的写法仍然绿。
+// 现在钉**那两条路**: 释放确实走 closeLocal, 而 closeLocal 确实按 displayId 从名册里去掉一块
+const closeLocalAt = virtualKt.indexOf('private fun closeLocal(')
+const closeLocalBody = closeLocalAt < 0
+  ? ''
+  : virtualKt.slice(closeLocalAt, virtualKt.indexOf('fun missingScreenReason(', closeLocalAt))
+const releaseAt = virtualKt.indexOf('fun release(screen: ScreenState, byUser: Boolean = false)')
+const releaseBody = releaseAt < 0 || closeLocalAt < releaseAt
+  ? ''
+  : virtualKt.slice(releaseAt, closeLocalAt)
+if (closeLocalBody.includes('ScreenRoster.without(screens, screen.displayId)')) {
+  notes.push('ok   closeLocal 按 displayId 从名册里去掉那一块')
+} else {
+  failures.push('closeLocal 里没有 ScreenRoster.without(screens, screen.displayId) (释放不再只掉一块)')
+}
+if (releaseBody.includes('closeLocal(screen, if (byUser) ClosedBy.USER else ClosedBy.AGENT)')) {
+  notes.push('ok   释放那条路确实走 closeLocal (谁关的也带上了)')
+} else {
+  failures.push('release() 没有走 closeLocal: 本地名册与特权侧会各说各话')
+}
+// "建两块 screens 长度为 2" 这条验收由单测真跑 —— 这里钉住那一条用例, 删了它就红
+const rosterTest = read('app/src/test/java/io/github/yuloong07star/luwi/channel/ScreenRosterTest.kt')
+const lengthCase = /fun `建第二块不会挤掉第一块`\(\)[\s\S]{0,400}?assertEquals\(2, after\.size\)/u.test(rosterTest)
+if (lengthCase) {
+  notes.push('ok   单测里"建第二块不会挤掉第一块"断言长度为 2 (由 testDebugUnitTest 真跑)')
+} else {
+  failures.push('ScreenRosterTest 里没有"建第二块 … assertEquals(2, after.size)"那条用例 (验收那条就没有人量了)')
+}
 // 审查 blocker ②: "把 withAdded 改坏仍全绿" —— 名字在这儿不算数, **那一行算式**才算
 expect(
   'ScreenRoster: 追加就是 current + added (改坏就红)',

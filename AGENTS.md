@@ -549,6 +549,10 @@
 - 回传走自己的 ContentProvider + `getContentProviderExternal`, 校验 uid + 一次性 token
 - `channel/LwPrivilegedService.kt` **手写 Binder**: 出现 `.aidl` 会生成 Java, 把 AGP 9.4 坏资源管线拉回构建
 - 桥是 loopback TCP (临时端口 + 随机 token, `LW_CHANNEL_ENDPOINT` / `LW_CHANNEL_TOKEN`), **一连接一请求一行 JSON**
+- **`transact` 要判 `remote.transact(...)` 的返回值** (2026-11-26 审查 blocker): `onTransact` 回 false 时那口
+  reply 是空的 —— `readException()` 从空包裹读出的 0 等于"没有异常", 后面 `read()` 再把空气读成一串 0;
+  `displays()` 就这么被读成"一块都没有", 对账于是把名册**整份**判成 LOST。典型来源是**旧特权进程**
+  (不认 `DISPLAY_LIST`, 走默认分支回 false), 现在那一下直接抛
 - **「有没有 root」查不到也弹不出**, 只能试; 授权在 root 管理器给一次
 
 ## 虚拟屏
@@ -565,6 +569,8 @@
   `building` 计数算进上限; 名单与特权进程之间要 **对账** —— `DISPLAY_LIST` (`+27`, `LwServiceProxy.displays()`)
   报它 host 着哪几块, `VirtualScreen.reconcile()` 把认不出来的记 `ClosedBy.LOST` 收掉 (通道没连着时一块都不动,
   也不负责 spawn: 只拿 `PrivilegedChannel.current()`, 建屏那条路 `reconcileWith` 直接用手上那条通道)。
+  **面板 (`PortalMenu.items()`) 与桥的 `screen` 都先 reconcile 再取清单** (2026-11-26 审查 blocker: 只让
+  `lw_screen` 对账的话, 抽屉里那几行还是死的 —— 点「释放」什么都不发生)
   **对账先拍 id 快照、再问、后判** (2026-11-25 审查 blocker): 反过来先问再拍的话, 问的过程中刚建好的那块
   不在回答里就被判死 —— 帧源关掉、面板上没有、特权侧却还占着 1/4 名额; 缺省名取**第一个没人用的号**
   (`ScreenRoster.defaultLabel`), 不按"第几块"算, 否则关掉 2 号再建一块又是「虚拟屏 2」; 建屏与 resize 同一道

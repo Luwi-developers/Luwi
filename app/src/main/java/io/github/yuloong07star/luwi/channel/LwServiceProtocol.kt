@@ -659,6 +659,11 @@ class LwServiceProxy(private val remote: IBinder) {
      *
      * A dead process makes transact throw, and a service that failed writes its exception into the
      * reply, which readException rethrows on this side - so both are the caller's to catch
+     *
+     * **返回值也要判** (2026-11-26 审查 blocker): `onTransact` 回了 false 时那口 reply 是空的 ——
+     * `readException()` 从空包裹里读出来的 0 等于"没有异常", 后面 `read()` 再把空气读成一串 0。
+     * `displays()` 就这么被读成"一块都没有", 于是对账把名册**整份**判成 LOST (屏还在那边占着名额)。
+     * 典型来源是**旧特权进程**: 它不认 DISPLAY_LIST (`+27`), 走默认分支回 false
      */
     private fun <T> transact(code: Int, write: Parcel.() -> Unit = { }, read: Parcel.() -> T): T {
         val data = Parcel.obtain()
@@ -666,7 +671,12 @@ class LwServiceProxy(private val remote: IBinder) {
         try {
             data.writeInterfaceToken(LwServiceProtocol.DESCRIPTOR)
             data.write()
-            remote.transact(code, data, reply, 0)
+            if (!remote.transact(code, data, reply, 0)) {
+                throw IllegalStateException(
+                    "the privileged process did not answer transaction $code (an older version of it" +
+                        " may not know this one)",
+                )
+            }
             reply.readException()
             return reply.read()
         } finally {
