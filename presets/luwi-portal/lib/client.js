@@ -1486,9 +1486,11 @@ window.__ModuleLoader__.load({
       var screenItems = []
       // 这一层上一拍长什么样 (签名): 建屏那几秒里每拍只问一次, 变了才重画 (2.8.1 #F6)
       var screenShown = ''
-      // 缩略补拍已经补了几次: 一块屏一直拿不到缩略时不许无限补 (每次补都整层重画 + 打一次桥)
+      // 缩略补拍已经补了几次: 一块屏一直拿不到缩略时不许无限补 (每次补都打一次桥)
       var thumbTries = 0
       var THUMB_TRIES = 3
+      // 建屏之后那一串"问几拍"只有一条 (两条会互相把对方的 renderDrawer 顶掉)
+      var polling = false
       /**
        * 原生清单里 `sync` 那一项的两句 (2026-11-22)
        *
@@ -6057,18 +6059,24 @@ window.__ModuleLoader__.load({
        *
        * 三样都由原生给: 缩略是那块屏最近一帧的 data URL, 徽标是「使用中」/「空闲」那一句
        * (`strings.xml`), `state` 只是那一档 (页面照它上色). 页面不自己拼措辞, 也不碰设备
+       *
+       * `thumbSlot` / `badgeSlot` 把"这一行有没有那一格"单独交出来: 缩略只给**选中**那一行 (释放行与
+       * 建屏行留空会让整行文字右移), 徽标只给带字的行 —— 这两个门都是取值, 判据拿它们钉
        * @param item 原生清单里的一行
-       * @returns `{panel, select, title, badge, state, thumb}`; panel = 这一行属于虚拟屏这一层
+       * @returns `{panel, select, thumbSlot, badgeSlot, title, badge, state, thumb}`
        */
       function screenRowLook(item) {
         var one = item !== null && typeof item === 'object' ? item : {}
         var id = typeof one.id === 'string' ? one.id : ''
         var select = SCREEN_ROW.test(id)
+        var badge = typeof one.badge === 'string' ? one.badge : ''
         return {
           panel: select || SCREEN_RELEASE_ROW.test(id) || id === SCREEN_CREATE_ID,
           select: select,
+          thumbSlot: select,
+          badgeSlot: badge !== '',
           title: typeof one.title === 'string' ? one.title : '',
-          badge: typeof one.badge === 'string' ? one.badge : '',
+          badge: badge,
           state: typeof one.state === 'string' ? one.state : '',
           thumb: typeof one.thumb === 'string' ? one.thumb : '',
         }
@@ -6078,16 +6086,23 @@ window.__ModuleLoader__.load({
        * 这一层现在长什么样的一句话 (纯函数, 判据真跑)
        *
        * 建屏那几秒里页面要一拍一拍问原生"建好了没有", 而整层重建会把按下中的行换掉 (Chromium 就不发
-       * click 了), 焦点也每次回 body. 所以每拍只比这一句: 变了才重画
+       * click 了), 焦点也每次回 body. 所以每拍只比这一句: 变了才重画.
+       *
+       * **`title` 与 `enabled` 必须拼进去**: 建屏那一行从「建一块虚拟屏」(可点) 变成「正在建…」(不可点),
+       * 行 id 与徽标一个都不变 —— 少了这两样, 建中那一拍与失败复位那一拍都会被判成"没变", 于是那一行
+       * 永久停在不可点的「正在建…」上
        * @param panel [screenPanelModel] 的结果
-       * @returns `title|id:on:badge|…` 的签名
+       * @returns `title|id:on:badge:title:enabled|…` 的签名
        */
       function screenPanelSignature(panel) {
         var rows = panel && Array.isArray(panel.rows) ? panel.rows : []
         var parts = [panel && typeof panel.title === 'string' ? panel.title : '']
         for (var i = 0; i < rows.length; i += 1) {
           var one = rows[i] || {}
-          parts.push(String(one.id) + ':' + (one.on === true ? '1' : '0') + ':' + String(one.badge || ''))
+          parts.push(
+            String(one.id) + ':' + (one.on === true ? '1' : '0') + ':' + String(one.badge || '')
+              + ':' + String(one.title || '') + ':' + (one.enabled === false ? '0' : '1'),
+          )
         }
         return parts.join('|')
       }
@@ -6118,9 +6133,9 @@ window.__ModuleLoader__.load({
         if (!row) return null
         // 2.8.1 #F6: 前导 32 dp 缩略 + 尾部带字的徽标 (只有虚拟屏这一层带这两样)
         if (look.panel) row.classList.add('lwp-menu-screen')
-        // 缩略缺了画一个空框: 那一格先占住, 字就不会在缩略到的那一拍整行往左跳; 释放行与空态行
-        // 本来就没有图, 不给它们留空框
-        if (look.select) {
+        // 缩略只挂在选中那一行: 释放行与建屏行本来就没有图, 给它们留空框会把整行文字右移.
+        // 图还没合成好时先画一个空框 —— 那一格先占住, 字就不会在缩略到的那一拍往左跳
+        if (look.thumbSlot) {
           var thumb = h('img', 'lwp-menu-thumb')
           thumb.alt = ''
           if (look.thumb !== '') thumb.src = look.thumb
@@ -6129,6 +6144,7 @@ window.__ModuleLoader__.load({
         }
         if (look.badge !== '') {
           var badge = h('b', 'lwp-menu-badge', look.badge)
+          // CSS 靠 `[data-state="busy"]` 给正在看那一块上色: 这一句掉了徽标就退回中性色
           if (look.state !== '') badge.setAttribute('data-state', look.state)
           // 尾部: 有 `›` 就在它前面, 没有就贴最右
           if (mark) row.insertBefore(badge, row.lastChild)
@@ -6140,23 +6156,70 @@ window.__ModuleLoader__.load({
       /**
        * 建屏那几秒里问几拍 (2.8.1 #F6)
        *
-       * 一次最多问 12 下 (300 ms 一拍): 清单签名变了才重画, 于是手指正按着的行不会被换掉; 抽屉收起来
-       * 就停, 画出来了也停 —— 没成就一直问是白耗电
+       * 一次最多问 12 下 (300 ms 一拍): 「屏那一行出现了」就停 (这一条必须在比签名**之前**: 160 ms 内就
+       * 建好的情形走不到"签名变了"那一支, 否则 12 拍全跑完, 每拍一次同步桥调用), 清单签名变了才重画.
+       * 同一刻只跑一条链 (`polling`)
        */
       function pollScreens() {
+        if (polling) return
+        polling = true
         var tries = 0
+        var stop = function () { polling = false }
         var tick = function () {
-          if (drawer !== 'screen') return
+          if (drawer !== 'screen') { stop(); return }
           var panel = screenPanelModel(screensItemOf(call('portalMenu')))
           tries += 1
-          // 只比签名: 没变就不重画 (整层重建会把手指按着的行换掉, Chromium 于是不发 click)
-          if (screenPanelSignature(panel) !== screenShown) {
-            renderDrawer()
-            if (SCREEN_ROW.test(String((panel.rows[0] || {}).id || ''))) return
+          if (screenRowPresent(panel)) {
+            if (screenPanelSignature(panel) !== screenShown) renderDrawer()
+            stop()
+            return
           }
+          if (screenPanelSignature(panel) !== screenShown) renderDrawer()
           if (tries < 12) setTimeout(tick, 300)
+          else stop()
         }
         setTimeout(tick, 300)
+      }
+
+      /** 这一层里有没有"屏那一行" (建屏成没成只看这一件事) */
+      function screenRowPresent(panel) {
+        var rows = panel && Array.isArray(panel.rows) ? panel.rows : []
+        for (var i = 0; i < rows.length; i += 1) {
+          if (rows[i] && SCREEN_ROW.test(String(rows[i].id || ''))) return true
+        }
+        return false
+      }
+
+      /**
+       * 缩略补一拍: 只换那几张图, **不重建这一层**
+       *
+       * 原生那侧刚在后台合成好, 这一拍按 displayId 把图填回去. 整层重建会把手指按着的行换掉
+       * (Chromium 不补 click)、把滚动打回顶上, 而这一拍要改的只是 `<img>` 的 src
+       */
+      function refreshThumbs() {
+        if (drawer !== 'screen') return
+        var panel = screenPanelModel(screensItemOf(call('portalMenu')))
+        var imgs = els.drawer ? els.drawer.querySelectorAll('.lwp-menu-thumb') : []
+        var at = 0
+        var missing = false
+        for (var i = 0; i < panel.rows.length; i += 1) {
+          var look = screenRowLook(panel.rows[i])
+          if (!look.thumbSlot) continue
+          var node = imgs[at]
+          at += 1
+          if (!node) continue
+          if (look.thumb !== '') {
+            node.src = look.thumb
+            node.removeAttribute('data-empty')
+          } else {
+            node.setAttribute('data-empty', 'on')
+            missing = true
+          }
+        }
+        if (missing && thumbTries < THUMB_TRIES) {
+          thumbTries += 1
+          setTimeout(refreshThumbs, 500)
+        }
       }
 
       /**
@@ -6299,9 +6362,9 @@ window.__ModuleLoader__.load({
        * 只释放那一块), 再跟触摸控制与小窗。页面只画收到的东西, 但有两件事要在这里算:
        *
        * 1. **块数**: 数那些 `screen-<数字>` 行 —— 面板顶上那句「虚拟屏 N 块」就是它; 页面不自己猜
-       * 2. **空态那一行** (`screen-create`, 老宿主是 `none`) 只许在没有屏时出现: 两块屏的时候还挂着
-       *    「建一块虚拟屏 / 还没有已创建的虚拟屏」就是自相矛盾 (点一行回来重画、清单还是上一拍那份时
-       *    真会出现)
+       * 2. **老宿主那条空态占位** (`none`) 只许在没有屏时出现: 两块屏的时候还挂着「还没有已创建的虚拟屏」
+       *    就是自相矛盾. 建屏那一行 (`screen-create`) 反过来 —— **由原生决定发不发** (还有额度就发),
+       *    所以照收, 页面不替它猜上限
        *
        * @param item 原生清单里 `screens` 那一项 (`{title, children}`), 没有就传 null
        * @returns `{title, count, rows}`: 标题照抄原生那一份 (中文只在 Kotlin 那一处), 行照原生的顺序
@@ -6314,7 +6377,7 @@ window.__ModuleLoader__.load({
         for (var i = 0; i < children.length; i += 1) {
           var one = children[i]
           if (!one || typeof one.id !== 'string') continue
-          if (one.id === 'none' || one.id === SCREEN_CREATE_ID) {
+          if (one.id === 'none') {
             if (placeholder === null) placeholder = one
             continue
           }
@@ -6350,13 +6413,13 @@ window.__ModuleLoader__.load({
           var row = portalRow(panel.rows[i])
           // 这一层的每一行都按 48 dp 起排 (屏那几行还有缩略与徽标, 动作那两行只有字)
           if (row) row.classList.add('lwp-menu-screen')
-          if (look.select && look.thumb === '') missingThumb = true
+          if (look.thumbSlot && look.thumb === '') missingThumb = true
         }
+        // 缩略是原生后台合成的: 这一拍先画空框, 500 ms 后只换那张图 (不重建这一层 —— 重建会把手指
+        // 按着的行换掉、把滚动打回顶上), 最多补三次
         if (missingThumb && thumbTries < THUMB_TRIES) {
           thumbTries += 1
-          setTimeout(function () {
-            if (drawer === 'screen') renderDrawer()
-          }, 500)
+          setTimeout(refreshThumbs, 500)
         }
       }
 

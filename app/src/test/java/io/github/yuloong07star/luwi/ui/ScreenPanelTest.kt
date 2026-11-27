@@ -83,14 +83,24 @@ class ScreenPanelTest {
     fun `缩略按尺寸认格, 改过尺寸的那一格不许再用`() {
         val tall = screen(2, "开发台")
         val wide = tall.copy(width = 2400, height = 1080)
-        assertTrue(ScreenThumb.thumbFresh(1080, 2400, 1_000L, tall, 1_100L, 1_500L))
-        assertFalse(ScreenThumb.thumbFresh(1080, 2400, 1_000L, wide, 1_100L, 1_500L))
+        assertTrue(ScreenThumb.thumbSized(1080, 2400, tall))
+        assertFalse(ScreenThumb.thumbSized(1080, 2400, wide))
+        // 交出去只看尺寸、过期照画; 重拍才看 TTL —— 一分钟前拍的那张仍然能画, 但该重拍了
+        assertTrue(ScreenThumb.thumbSized(1080, 2400, tall))
+        assertFalse(ScreenThumb.thumbFresh(1080, 2400, 1_000L, tall, 61_000L, ScreenThumb.THUMB_TTL_MS))
     }
 
     @Test
     fun `缩略一拍攒久了要重拍`() {
         val one = screen(2, "开发台")
-        assertTrue(ScreenThumb.thumbFresh(1080, 2400, 1_000L, one, 2_400L, 1_500L))
-        assertFalse(ScreenThumb.thumbFresh(1080, 2400, 1_000L, one, 2_600L, 1_500L))
+        val ttl = ScreenThumb.THUMB_TTL_MS
+        // 从常量取值而不是自己写一个字面量: 常量被改成分钟级时这条跟着红
+        assertTrue(ScreenThumb.thumbFresh(1080, 2400, 1_000L, one, 1_000L + ttl - 1, ttl))
+        assertFalse(ScreenThumb.thumbFresh(1080, 2400, 1_000L, one, 1_000L + ttl, ttl))
+    }
+
+    @Test
+    fun `缩略按 3 倍屏画 (32 dp 那一档)`() {
+        assertEquals(96, ScreenThumb.THUMB_TARGET_PX)
     }
 }

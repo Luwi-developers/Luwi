@@ -3,9 +3,11 @@ package io.github.yuloong07star.luwi.ui
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import io.github.yuloong07star.luwi.R
 import io.github.yuloong07star.luwi.channel.PreviewControl
+import io.github.yuloong07star.luwi.channel.ScreenRoster
 import io.github.yuloong07star.luwi.channel.ScreenState
 import io.github.yuloong07star.luwi.channel.VirtualScreen
 import io.github.yuloong07star.luwi.sync.SyncSetting
@@ -91,17 +93,18 @@ internal object PortalMenu {
             ),
             // 2026-11-17 主人: 触摸控制收进这一层; 2026-11-24 每块屏各两行 (选中 / 释放)
             children = buildList {
-                // 2.8.1 #F6: 空态那一行可点 —— 建一块 (与开发者面板同一条 VirtualScreen.create 的路),
-                // 在途时不可点且写「正在建」; 有屏时这一行不出现
-                if (screens.isEmpty()) {
+                // 2.8.1 #F6: 建屏那一行 —— 空态就是它一行; 还有额度时也留着 (4 块上限之内可以再加一块,
+                // 满了就不画). 在途时不可点且写「正在建」, 失败/卡死之后又变回可点
+                if (screens.size < ScreenRoster.MAX_SCREENS) {
                     val create = ScreenMenu.createRow(
-                        creating.get(),
+                        createPending(),
                         context.getString(R.string.screens_create_hint),
                         context.getString(R.string.screens_creating),
                     )
                     add(Item(id = ScreenMenu.CREATE, title = create.title, enabled = create.enabled))
                 }
-                // 2.8.1 #F6: 缩略只在选中那一行给 (它画的是"这一块现在什么样"), 释放行不带
+                // 2.8.1 #F6: 缩略只在选中那一行给 (它画的是"这一块现在什么样"), 释放行不带.
+                // 按 displayId 取那一格 —— 不按顺序取: 几块屏默认尺寸相同, 缩略是唯一能分辨的东西
                 val thumbs = ScreenThumb.peek(screens)
                 ScreenThumb.warm(screens)
                 ScreenMenu.rows(screens, selected?.displayId ?: -1).forEach { row ->
@@ -192,7 +195,7 @@ internal object PortalMenu {
         when (id) {
             "screens", "none" -> Unit
             // 2.8.1 #F6: 空态那一行 —— 建一块 (在途时第二轮直接不排)
-            ScreenMenu.CREATE -> createScreen(context)
+            ScreenMenu.CREATE -> create(context)
             "screen-window" -> ScreenWindow.hidden = !ScreenWindow.hidden
             "touch" -> PreviewControl.set(context, !PreviewControl.allowed)
             // 页面那一行「开发」(排在探索下面) 走这里: 落一个掷标, 由 HostScreen 弹原生面板
@@ -236,16 +239,19 @@ internal object PortalMenu {
     }
 
     /**
-     * 空态那一行点下去: 建一块屏 (2.8.1 #F6)
+     * 空态 / 还有额度时那一行点下去: 建一块屏 (2.8.1 #F6)
      *
-     * 两件事: ① **在途闸** —— 建屏要等特权通道一秒上下, 这期间那一行还画在屏上, 再点一下就会排第二个
+     * 三件事: ① **在途闸** —— 建屏要等特权通道一秒上下, 这期间那一行还画在屏上, 再点一下就会排第二个
      * create (第二块是"又建了一块", 用户看到屏闪一下换 displayId, 工具手里的号也失效); 于是这道
      * compareAndSet 落在**排进队列之前**, 只有第一下进得去, 那一行同时改画「正在建…」且不可点
-     * ② **不占 JavaBridge 线程** —— 调用方是 WebView 的桥线程, 在那里等就是整页卡住 (与开发者面板
-     * 「重活不占 JS 线程」同一条分寸); 失败时弹一句原因, 那一行原样留着
+     * ② **不占 JavaBridge 线程** —— 调用方是 WebView 的桥线程, 在那里等就是整页卡住
+     * ③ **失败有恢复路径** —— 失败弹一句原因, 在途标记在 finally 里放掉, 那一行于是变回可点;
+     * 万一那一趟彻底卡住 (通道挂死), [createPending] 过 [CREATE_STUCK_MS] 自己松手, 面板不会永久停在
+     * 「正在建…」那张死牌上
      */
-    private fun createScreen(context: Context) {
+    fun create(context: Context) {
         if (!creating.compareAndSet(false, true)) return
+        createStartedAt = SystemClock.uptimeMillis()
         val app = context.applicationContext
         worker.execute {
             try {
@@ -254,9 +260,27 @@ internal object PortalMenu {
                     main.post { Toast.makeText(app, reason, Toast.LENGTH_LONG).show() }
                 }
             } finally {
+                createStartedAt = 0L
                 creating.set(false)
             }
         }
+    }
+
+    /**
+     * 现在是不是有一趟建屏还没收尾 (那一行据此画「正在建」并不可点)
+     *
+     * 卡死那一档在这里松手: 建屏自己最多等 `CREATE_TIMEOUT_MS` (30 s), 过了 [CREATE_STUCK_MS] 还没回来
+     * 就是那一趟出了问题 —— 放掉标记, 让那一行重新可点, 而不是等关抽屉
+     */
+    fun createPending(): Boolean {
+        if (!creating.get()) return false
+        val at = createStartedAt
+        if (at != 0L && SystemClock.uptimeMillis() - at > CREATE_STUCK_MS) {
+            createStartedAt = 0L
+            creating.set(false)
+            return false
+        }
+        return true
     }
 
     private fun encode(items: List<Item>): String {
@@ -290,8 +314,20 @@ internal object PortalMenu {
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
-    /** 建屏在途 (那一行据此画「正在建」并不可点, 第二轮点不进来) */
+    /** 建屏在途 (那一行据此画「正在建」并不可点, 第二轮点不进来); 初值必须是 false —— 判据钉着 */
     private val creating = AtomicBoolean(false)
+
+    /** 这一趟建屏什么时候开始的; 0 = 没有在途的那一趟 */
+    @Volatile
+    private var createStartedAt = 0L
+
+    /**
+     * 在途多久还不算"卡死"
+     *
+     * 建屏自己最多等 `VirtualScreen.CREATE_TIMEOUT_MS` (30 s, 含起特权进程), 过了这个数就是那一趟出了
+     * 问题: 标记放掉, 那一行变回可点, 不然面板永久停在「正在建…」那张死牌上
+     */
+    private const val CREATE_STUCK_MS = 60_000L
 
     /** 桥回调在 WebView 的 JavaBridge 线程上: 写状态与弹 Toast 都要回主线程 */
     private fun onMain(block: () -> Unit) {

@@ -114,6 +114,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import io.github.yuloong07star.luwi.R
 import io.github.yuloong07star.luwi.constants.UiSpacing
 import io.github.yuloong07star.luwi.channel.PreviewControl
+import io.github.yuloong07star.luwi.channel.ScreenRoster
 import io.github.yuloong07star.luwi.channel.ScreenState
 import io.github.yuloong07star.luwi.channel.VirtualScreen
 import io.github.yuloong07star.luwi.host.BallReturn
@@ -961,8 +962,21 @@ private fun mainMenu(
                     // 2026-11-17 主人: 触摸控制收进这一层; 屏名那几行 2026-11-24 起回来了 (屏可以有多块),
                     // 但「接受控制」那行刹车仍然不在
                     children = buildList {
-                        if (screens.isEmpty()) {
-                            add(DropdownItem(text = "还没有已创建的虚拟屏", enabled = false))
+                        // 2.8.1 #F6: 建屏那一行两处菜单同义 —— 空态就是它一行, 还有额度时也留着
+                        // (门户抽屉与这里读同一份 `ScreenMenu.createRow` 和同一个在途闸)
+                        if (screens.size < ScreenRoster.MAX_SCREENS) {
+                            val create = ScreenMenu.createRow(
+                                PortalMenu.createPending(),
+                                stringResource(R.string.screens_create_hint),
+                                stringResource(R.string.screens_creating),
+                            )
+                            add(
+                                DropdownItem(
+                                    text = create.title,
+                                    enabled = create.enabled,
+                                    onClick = { PortalMenu.create(context) },
+                                ),
+                            )
                         }
                         // 每块屏两行: 一行选中 (预览画那一块), 一行只释放它
                         ScreenMenu.rows(screens, selected?.displayId ?: -1).forEach { row ->
@@ -985,7 +999,7 @@ private fun mainMenu(
                                 onClick = { PreviewControl.set(context, !PreviewControl.allowed) },
                             ),
                         )
-                        // 建屏不在这里: 一块屏叫什么、多大, 是工具在造它的时候决定的, 界面只负责看和关
+                        // 建屏那一行在上面 (2026-11-27, 2.8.1 #F6): 与门户抽屉同一个入口与同一个在途闸
                         // 减号收起来的窗从这里叫回来: 它收得干净, 界面上不留把手
                         add(
                             DropdownItem(

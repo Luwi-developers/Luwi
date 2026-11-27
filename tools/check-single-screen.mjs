@@ -264,18 +264,29 @@ const stringOf = (xml, key) =>
   new RegExp(`<string name="${key}"[^>]*>([\\s\\S]*?)<\\/string>`, 'u').exec(xml)?.[1] ?? ''
 
 check.run(
-  '面板 0 块 · ① 空态只剩一行可点的「建一块虚拟屏」',
-  /screens\.isEmpty\(\)\) \{[\s\S]{0,400}?ScreenMenu\.createRow\(/u.test(menu)
+  '面板 0 块 · ① 空态只剩一行可点的「建一块虚拟屏」(还有额度时也留着)',
+  /screens\.size < ScreenRoster\.MAX_SCREENS\) \{[\s\S]{0,400}?ScreenMenu\.createRow\(/u.test(menu)
     && menu.includes('add(Item(id = ScreenMenu.CREATE, title = create.title, enabled = create.enabled))')
     && !menu.includes('id = "none"'),
-  '空态那一行要是 `Item(id = ScreenMenu.CREATE, …)` (可点、字与可点性都来自 createRow), 老的禁用行要撤掉',
+  '那一行由 `screens.size < ScreenRoster.MAX_SCREENS` 决定发不发 (4 块上限之内还能再加一块), 字与可点性都来自 createRow',
 )
 check.run(
-  '面板 0 块 · ② 建屏有在途闸 (第二轮不排第二个 create)',
-  menu.includes('if (!creating.compareAndSet(false, true)) return')
-    && /finally \{\s*creating\.set\(false\)/u.test(menu)
+  '面板 0 块 · ② 在途闸的初值必须是 false, 且卡得住的在途要自己松手',
+  menu.includes('private val creating = AtomicBoolean(false)')
+    && menu.includes('if (!creating.compareAndSet(false, true)) return')
+    && /finally \{\s*createStartedAt = 0L\s*creating\.set\(false\)/u.test(menu)
     && /worker\.execute \{[\s\S]{0,400}?VirtualScreen\.create\(\)/u.test(menu),
-  'compareAndSet 要落在排队之前, 收尾在 finally —— 否则连点两下会排第二个 create, 第一块被当成替换关掉',
+  '初值写 true 会让 0 块时那一行从第一帧就「正在建…」且点不动 (compareAndSet 恒失败), 所以初值也钉住',
+)
+check.run(
+  '面板 0 块 · ③ 在途卡住有恢复路径 (面板不会永久停在正在建)',
+  menu.includes('private const val CREATE_STUCK_MS = 60_000L')
+    && menu.includes('fun createPending(): Boolean')
+    && /SystemClock\.uptimeMillis\(\) - at > CREATE_STUCK_MS/u.test(menu)
+    && menu.includes('createPending(),')
+    && source('../app/src/main/java/io/github/yuloong07star/luwi/ui/HostScreen.kt')
+      .includes('PortalMenu.createPending()'),
+  'createPending() 过了 CREATE_STUCK_MS 放掉标记 (建屏自己 30 s 就超时), 两处菜单都读它',
 )
 check.run(
   '面板 2 块 · ① 块数仍由 screen_menu_count 现算 (没有第二份块数文案)',
@@ -289,14 +300,17 @@ check.run(
   '块数只有一份 (#52 的 screen_menu_count): F6 不许再加一套块数文案',
 )
 check.run(
-  '面板 2 块 · ② 每块两行, 选中那一行带缩略与徽标, 释放行不带',
+  '面板 2 块 · ② 每块两行, 缩略按 displayId 取 (不按顺序取), 释放行不带',
   /ScreenMenu\.rows\(screens, selected\?\.displayId \?: -1\)\.forEach \{ row ->/u.test(menu)
     && menu.includes('badge = badge?.text.orEmpty()')
     && menu.includes('state = badge?.state.orEmpty()')
+    && menu.includes('thumbs[row.displayId].orEmpty()')
     && menu.includes('thumb = if (row.act == ScreenMenu.Act.SELECT)')
+    && !menu.includes('thumbs.values')
+    && !/thumbs[^\n]*firstOrNull/u.test(menu)
     && screenMenu.includes('fun badgeOf(row: Row, busy: String, idle: String): Badge?')
     && /row\.act != Act\.SELECT -> null/u.test(screenMenu),
-  '行仍照 #52 的 ScreenMenu.rows 排, 徽标与缩略只挂在 Act.SELECT 那一行',
+  '缩略必须按 displayId 取: 几块屏默认尺寸相同, 按顺序取会画出别的屏的那一张 (点错/关错屏)',
 )
 check.run(
   '面板 2 块 · ③ 徽标只挂在选中行, 三句文案在两份 strings 里逐字对',
@@ -308,19 +322,30 @@ check.run(
     && stringOf(stringsEn, 'screen_state_idle') === 'Idle'
     && stringOf(stringsZh, 'screens_create_hint') === '建一块虚拟屏'
     && stringOf(stringsZh, 'screens_creating') === '正在建…',
-  '徽标文字与空态那两句都从资源来, 两份同序 (check-strings-keys 兜底)',
+  '徽标文字与建屏那两句都从资源来, 两份同序 (check-strings-keys 兜底)',
 )
 check.run(
-  '面板 2 块 · ④ 缩略按尺寸认格、按 TTL 重拍, 拿不到的那一趟也照 TTL 退避',
+  '面板 2 块 · ④ 缩略: 交出去只看尺寸, 重拍才看 TTL (两个常量都钉住)',
   thumb.includes('internal object ScreenThumb')
     && thumb.includes('VirtualScreen.frameOf(screen)')
+    && thumb.includes('internal const val THUMB_TTL_MS = 1_500L')
+    && thumb.includes('internal const val THUMB_TARGET_PX = 96')
+    && thumb.includes('internal fun thumbSized(')
     && thumb.includes('internal fun thumbFresh(')
-    && /cellWidth == screen\.width && cellHeight == screen\.height && now - at < ttl/u.test(thumb)
-    && thumb.includes('if (!thumbFresh(cell.width, cell.height, cell.at, screen, now, TTL_MS)) return@forEach')
-    && thumb.includes('cell != null && thumbFresh(cell.width, cell.height, cell.at, screen, now, TTL_MS)')
-    && /cells\[screen\.displayId\] = Cell\(screen\.width, screen\.height, url, SystemClock\.uptimeMillis\(\)\)/u.test(thumb)
-    && /TARGET_PX = 96/u.test(thumb),
-  'peek / warm 都要过 thumbFresh (尺寸 + TTL): 改过尺寸的屏不许拿旧图, 拿不到的那一趟也要记格子',
+    && thumb.includes('if (!thumbSized(cell.width, cell.height, screen)) return@forEach')
+    && thumb.includes('thumbFresh(cell.width, cell.height, cell.at, screen, now, THUMB_TTL_MS)')
+    && /cells\[screen\.displayId\] = Cell\(screen\.width, screen\.height, url, SystemClock\.uptimeMillis\(\)\)/u.test(thumb),
+  'peek 只按尺寸认格 (静止屏的旧帧照画), warm 才按 TTL 重拍; 两个常量与"拿不到也记格子"都要在',
+)
+check.run(
+  '面板: 球菜单那一份与抽屉同义 (同一行建屏、同一道在途闸)',
+  source('../app/src/main/java/io/github/yuloong07star/luwi/ui/HostScreen.kt')
+    .includes('ScreenMenu.createRow(')
+    && source('../app/src/main/java/io/github/yuloong07star/luwi/ui/HostScreen.kt')
+      .includes('PortalMenu.create(context)')
+    && !source('../app/src/main/java/io/github/yuloong07star/luwi/ui/HostScreen.kt')
+      .includes('还没有已创建的虚拟屏'),
+   '两处菜单前台不同义时, 后台那颗球就没有建屏入口 (而且那句在 strings 里没有键)',
 )
 
 if (!check.done()) process.exit(1)
