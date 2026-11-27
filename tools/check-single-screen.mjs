@@ -348,4 +348,114 @@ check.run(
    '两处菜单前台不同义时, 后台那颗球就没有建屏入口 (而且那句在 strings 里没有键)',
 )
 
+/* ── 反跑断言 (#F6 判据单, 2026-11-27) ─────────────────────────────────────── */
+//
+// 上面几节量的是**接线** (谁调谁、哪句文案在哪份 strings), 一节里往往把好几件事 `&&` 在一起 ——
+// 那种断言被改宽一点 (把两件事 || 起来、把门换成恒真) 也可能照绿. 这一节反过来: **一条只钉一句**,
+// 每一句都按"改成具体哪一种坏法必须变红"挑过, 改坏还能绿 = 假绿, 所以每句都单独列出、单独报红
+//
+// 清单 (括号里是要反跑的那一处改动):
+//   ① `creating` 的初值 (false → true)
+//   ② 缩略按 displayId 取 (→ `thumbs.values.firstOrNull()`)
+//   ③ 缩略 TTL 1.5 s + 测试引用常量 (→ 60 s / 测试写死 `1_500L`)
+//   ④ 徽标把 state 写进 `data-state` (删掉那一句)
+//   ⑤ 缩略门是选中行 (→ `if (look.panel)`), 释放行与建屏行取不到缩略格
+//   ⑥ 徽标门是"带字" (→ 恒真 `if (look.badge !== '' || true)`)
+//   ⑦ `frameOf` 里主屏那一道早退 (删掉)
+
+const clientJs = source('../presets/luwi-portal/lib/client.js')
+const panelTest = source('../app/src/test/java/io/github/yuloong07star/luwi/ui/ScreenPanelTest.kt')
+
+/** 从 `function name(` 到配对的 `}` (页面那几支纯函数就在这一段里) */
+const sliceFn = (text, name) => {
+  const start = text.indexOf(`function ${name}(`)
+  if (start < 0) return ''
+  let depth = 0
+  for (let index = text.indexOf('{', start); index < text.length; index += 1) {
+    if (text[index] === '{') depth += 1
+    else if (text[index] === '}') {
+      depth -= 1
+      if (depth === 0) return text.slice(start, index + 1)
+    }
+  }
+  return ''
+}
+
+const lookFn = sliceFn(clientJs, 'screenRowLook')
+const rowFn = sliceFn(clientJs, 'portalRow')
+const selectPattern = /var SCREEN_ROW = \/\^([^/\n]+)\$\/u/u.exec(clientJs)?.[1] ?? ''
+const releasePattern = /var SCREEN_RELEASE_ROW = \/\^([^/\n]+)\$\/u/u.exec(clientJs)?.[1] ?? ''
+const createRowId = /var SCREEN_CREATE_ID = '([^']*)'/u.exec(clientJs)?.[1] ?? ''
+// 页面那一支真跑: 拿真实的 `screenRowLook` 与真实的三个常量算, 不是读字符串
+const screenRowLook = lookFn === '' || selectPattern === '' || createRowId === ''
+  ? null
+  : new Function('SCREEN_ROW', 'SCREEN_RELEASE_ROW', 'SCREEN_CREATE_ID',
+    `${lookFn}\nreturn screenRowLook`)(
+    new RegExp(`^${selectPattern}$`, 'u'),
+    new RegExp(`^${releasePattern}$`, 'u'),
+    createRowId,
+  )
+const lookOf = (item) => (screenRowLook === null ? null : screenRowLook(item))
+const chosenLook = lookOf({ id: 'screen-2', title: '开发台', on: true, thumb: 'data:image/png;base64,AA', badge: '使用中', state: 'busy' })
+const releaseLook = lookOf({ id: 'screen-release-2', title: '释放 开发台' })
+const createLook = lookOf({ id: 'screen-create', title: '建一块虚拟屏', enabled: true })
+
+check.run(
+  '反跑 ① 在途闸的初值是 false (改成 AtomicBoolean(true) 必须红)',
+  /private val creating = AtomicBoolean\(false\)/u.test(menu) && !/AtomicBoolean\(true\)/u.test(menu),
+  '初值写 true: 0 块时那一行从第一帧就是不可点的「正在建…」(compareAndSet(false, true) 恒失败), 面板再没有建屏入口',
+)
+check.run(
+  '反跑 ② 缩略按 displayId 取 (改成 thumbs.values.firstOrNull() 必须红)',
+  /thumbs\[row\.displayId\]/u.test(menu)
+    && !/thumbs\.values/u.test(menu)
+    && !/thumbs[\s\S]{0,60}?firstOrNull/u.test(menu),
+  '几块屏默认尺寸相同: 按顺序取会画出别的屏那一张, 点错 / 关错那一块',
+)
+check.run(
+  '反跑 ③ 缩略 TTL 钉在 1_500L, 且测试引用常量 (改成 60_000L / 测试写死 1_500L 都必须红)',
+  /internal const val THUMB_TTL_MS = 1_500L/u.test(thumb)
+    && /\bScreenThumb\.THUMB_TTL_MS\b/u.test(panelTest)
+    && !/\b1_500L\b/u.test(panelTest),
+  'TTL 改成分钟级: 缩略一拍就冻在半分钟前; 测试写死字面量: 常量被改时那条测试照样绿, 反跑就断在这里',
+)
+check.run(
+  '反跑 ④ 徽标把 state 写进 data-state (删掉那一句必须红)',
+  clientJs.includes("if (look.state !== '') badge.setAttribute('data-state', look.state)")
+    && clientJs.includes("'#lwp-drawer .lwp-menu-badge[data-state=\"busy\"]{")
+    && screenMenu.includes('const val BUSY = "busy"')
+    && screenMenu.includes('const val IDLE = "idle"')
+    && menu.includes('state = badge?.state.orEmpty()'),
+  '这一句掉了徽标就退回中性色 (CSS 靠 [data-state] 上色): 三档 state 都得从这一个写口出去',
+)
+check.run(
+  '反跑 ⑤ 缩略只挂选中行 (门改成 look.panel 必须红), 释放行 / 建屏行取不到缩略格',
+  rowFn.includes('if (look.thumbSlot) {')
+    && !/if \(look\.panel\) \{/u.test(rowFn)
+    && lookFn.includes('thumbSlot: select,')
+    && clientJs.indexOf('if (look.thumbSlot) {') < clientJs.indexOf("var thumb = h('img', 'lwp-menu-thumb')")
+    && clientJs.indexOf("var thumb = h('img', 'lwp-menu-thumb')") < clientJs.indexOf("var badge = h('b', 'lwp-menu-badge'")
+    && chosenLook !== null && chosenLook.thumbSlot === true
+    && releaseLook !== null && releaseLook.select === false && releaseLook.thumbSlot === false
+    && createLook !== null && createLook.thumbSlot === false,
+  '门换成 look.panel: 释放行与建屏行也插一个空框, 整行文字右移; 释放行还带上了"这块屏"的图, 看着像能点',
+)
+check.run(
+  '反跑 ⑥ 徽标门是"带字" (改成恒真 / 只看 badge 必须红)',
+  rowFn.includes("if (look.badge !== '') {")
+    && lookFn.includes("badgeSlot: badge !== '',")
+    && !/if \(look\.badge !== '' \|\|/u.test(rowFn)
+    && !/if \(true\)/u.test(rowFn),
+  '门恒真: 释放行与建屏行尾部也多一枚空胶囊 (一个空格子), 选中那一行的徽标再也认不出是哪一块',
+)
+const frameOfAt = virtual.indexOf('fun frameOf(')
+const frameOfEnd = virtual.indexOf('\n    fun ', frameOfAt)
+const frameOfBody = frameOfAt < 0 ? '' : virtual.slice(frameOfAt, frameOfEnd < 0 ? virtual.length : frameOfEnd)
+check.run(
+  '反跑 ⑦ frameOf 里主屏那道早退还在 (删掉必须红)',
+  /if \(screen\.displayId == MAIN_DISPLAY\) return null/u.test(frameOfBody)
+    && frameOfBody.indexOf('MAIN_DISPLAY') < frameOfBody.indexOf('frames[screen.displayId]'),
+  '主屏没有 FrameCache 那一格: 早退挡在取帧之前, 去掉它会去读 displayId 0 的缓存 (今天恰好是 null, 明天不是就是别人的帧)',
+)
+
 if (!check.done()) process.exit(1)
