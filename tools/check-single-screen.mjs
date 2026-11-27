@@ -250,4 +250,77 @@ check.run(
   'VIDEO_MODE_DENIED 要加 lw_wait_text (它是读屏类)',
 )
 
+/* ── 虚拟屏面板的清单与状态 (2.8.1 #F6) ─────────────────────────────────────── */
+
+// 卡片要的两件事: 0 块时空态就是一行**可点**的建屏行 (在途时不可点), 有屏时每块屏选中那一行带
+// 32 dp 缩略与「使用中 / 空闲」徽标. 算术在 `ScreenMenu` 的两支纯函数 (`ScreenPanelTest` 真跑),
+// 这里钉接线: 谁用它们、两处文案在哪两份 strings、缩略走哪条取帧且受尺寸与 TTL 两道闸管
+const screenMenu = source('../app/src/main/java/io/github/yuloong07star/luwi/ui/ScreenMenu.kt')
+const menu = source('../app/src/main/java/io/github/yuloong07star/luwi/ui/PortalMenu.kt')
+const thumb = source('../app/src/main/java/io/github/yuloong07star/luwi/ui/VirtualScreenPreview.kt')
+const stringsEn = source('../app/src/main/res/values/strings.xml')
+const stringsZh = source('../app/src/main/res/values-zh/strings.xml')
+const stringOf = (xml, key) =>
+  new RegExp(`<string name="${key}"[^>]*>([\\s\\S]*?)<\\/string>`, 'u').exec(xml)?.[1] ?? ''
+
+check.run(
+  '面板 0 块 · ① 空态只剩一行可点的「建一块虚拟屏」',
+  /screens\.isEmpty\(\)\) \{[\s\S]{0,400}?ScreenMenu\.createRow\(/u.test(menu)
+    && menu.includes('add(Item(id = ScreenMenu.CREATE, title = create.title, enabled = create.enabled))')
+    && !menu.includes('id = "none"'),
+  '空态那一行要是 `Item(id = ScreenMenu.CREATE, …)` (可点、字与可点性都来自 createRow), 老的禁用行要撤掉',
+)
+check.run(
+  '面板 0 块 · ② 建屏有在途闸 (第二轮不排第二个 create)',
+  menu.includes('if (!creating.compareAndSet(false, true)) return')
+    && /finally \{\s*creating\.set\(false\)/u.test(menu)
+    && /worker\.execute \{[\s\S]{0,400}?VirtualScreen\.create\(\)/u.test(menu),
+  'compareAndSet 要落在排队之前, 收尾在 finally —— 否则连点两下会排第二个 create, 第一块被当成替换关掉',
+)
+check.run(
+  '面板 2 块 · ① 块数仍由 screen_menu_count 现算 (没有第二份块数文案)',
+  menu.includes('ScreenMenu.headline(')
+    && menu.includes('R.string.screen_menu_count')
+    && stringOf(stringsZh, 'screen_menu_count').replace('%1$d', '2') === '虚拟屏 2 块'
+    && stringOf(stringsEn, 'screen_menu_count').replace('%1$d', '2') === '2 virtual screens'
+    && !menu.includes('screens_count_fmt')
+    && !stringsZh.includes('screens_count_fmt')
+    && !stringsEn.includes('screens_count_fmt'),
+  '块数只有一份 (#52 的 screen_menu_count): F6 不许再加一套块数文案',
+)
+check.run(
+  '面板 2 块 · ② 每块两行, 选中那一行带缩略与徽标, 释放行不带',
+  /ScreenMenu\.rows\(screens, selected\?\.displayId \?: -1\)\.forEach \{ row ->/u.test(menu)
+    && menu.includes('badge = badge?.text.orEmpty()')
+    && menu.includes('state = badge?.state.orEmpty()')
+    && menu.includes('thumb = if (row.act == ScreenMenu.Act.SELECT)')
+    && screenMenu.includes('fun badgeOf(row: Row, busy: String, idle: String): Badge?')
+    && /row\.act != Act\.SELECT -> null/u.test(screenMenu),
+  '行仍照 #52 的 ScreenMenu.rows 排, 徽标与缩略只挂在 Act.SELECT 那一行',
+)
+check.run(
+  '面板 2 块 · ③ 徽标只挂在选中行, 三句文案在两份 strings 里逐字对',
+  screenMenu.includes('row.on -> Badge(busy, BUSY)')
+    && screenMenu.includes('else -> Badge(idle, IDLE)')
+    && stringOf(stringsZh, 'screen_state_busy') === '使用中'
+    && stringOf(stringsZh, 'screen_state_idle') === '空闲'
+    && stringOf(stringsEn, 'screen_state_busy') === 'In use'
+    && stringOf(stringsEn, 'screen_state_idle') === 'Idle'
+    && stringOf(stringsZh, 'screens_create_hint') === '建一块虚拟屏'
+    && stringOf(stringsZh, 'screens_creating') === '正在建…',
+  '徽标文字与空态那两句都从资源来, 两份同序 (check-strings-keys 兜底)',
+)
+check.run(
+  '面板 2 块 · ④ 缩略按尺寸认格、按 TTL 重拍, 拿不到的那一趟也照 TTL 退避',
+  thumb.includes('internal object ScreenThumb')
+    && thumb.includes('VirtualScreen.frameOf(screen)')
+    && thumb.includes('internal fun thumbFresh(')
+    && /cellWidth == screen\.width && cellHeight == screen\.height && now - at < ttl/u.test(thumb)
+    && thumb.includes('if (!thumbFresh(cell.width, cell.height, cell.at, screen, now, TTL_MS)) return@forEach')
+    && thumb.includes('cell != null && thumbFresh(cell.width, cell.height, cell.at, screen, now, TTL_MS)')
+    && /cells\[screen\.displayId\] = Cell\(screen\.width, screen\.height, url, SystemClock\.uptimeMillis\(\)\)/u.test(thumb)
+    && /TARGET_PX = 96/u.test(thumb),
+  'peek / warm 都要过 thumbFresh (尺寸 + TTL): 改过尺寸的屏不许拿旧图, 拿不到的那一趟也要记格子',
+)
+
 if (!check.done()) process.exit(1)

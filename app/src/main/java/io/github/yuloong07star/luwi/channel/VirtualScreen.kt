@@ -1008,6 +1008,23 @@ object VirtualScreen {
     }
 
     /**
+     * 最近一帧的一份拷贝, 与"取图成没成"无关 (2.8.1 #F6)
+     *
+     * [capture] 会把"屏上还没有东西"记成 [lastError], 那是给工具看的 —— 一次取图失败要说出来.
+     * 而缩略这类调用方只是想在清单上画一格, 屏刚建出来还没画东西是正常状态, 不该因此在界面上
+     * 弹一句错. 所以这一条只读缓存: 没有帧就是 null, [lastError] 一个字节不动
+     *
+     * `frames` 那一格在 [lock] 里取, 取到之后 `.latest()` 留在锁外 (它会等帧源回调里的锁)
+     * @param screen 要读哪一块
+     * @returns 最近一帧的拷贝, 还没有帧时 null
+     */
+    fun frameOf(screen: ScreenState): Bitmap? {
+        if (screen.displayId == MAIN_DISPLAY) return null
+        val frame = synchronized(lock) { frames[screen.displayId] } ?: return null
+        return frame.latest()
+    }
+
+    /**
      * Queue one moment of a finger
      *
      * Asynchronous, because its caller is the preview following a finger of its own: a frame that

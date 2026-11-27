@@ -1217,6 +1217,10 @@
     <string name="screen_window_show">Show the screen window</string>
     <string name="screen_menu_title">Virtual screens</string>
     <string name="screen_menu_count">%1$d virtual screens</string>
+    <string name="screen_state_busy">In use</string>
+    <string name="screen_state_idle">Idle</string>
+    <string name="screens_create_hint">Create a virtual screen</string>
+    <string name="screens_creating">Creating…</string>
 
     <string name="exit_hint_again">Press back again to exit</string>
 

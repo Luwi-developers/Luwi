@@ -979,6 +979,18 @@ window.__ModuleLoader__.load({
       // 原生那一份菜单 (2026-11-14): 开关行按 data-on 加粗, 禁用行变灰, 两组之间一条细线
       '#lwp-drawer .lwp-menu-row[data-on="on"]{font-weight:600}',
       '#lwp-drawer .lwp-menu-row[disabled]{opacity:.45}',
+      // 虚拟屏那几行 (2.8.1 #F6): M3 的 list item + badge —— 行高 48 dp 起, 前导 32 dp 缩略,
+      // 尾部一枚带字的徽标 (状态不只靠颜色: 字在徽标里, 色只是它那一档)
+      '#lwp-drawer .lwp-menu-screen{min-height:48px;padding:8px 12px}',
+      '#lwp-drawer .lwp-menu-thumb{flex:none;width:32px;height:32px;border-radius:8px;',
+      'object-fit:cover;display:block;background:rgba(15,23,42,.10)}',
+      '#lwp-drawer .lwp-menu-thumb[data-empty="on"]{background:rgba(15,23,42,.16)}',
+      '#lwp-drawer .lwp-menu-badge{flex:none;font-weight:500;font-size:11px;line-height:16px;',
+      'padding:1px 8px;border-radius:999px;white-space:nowrap;',
+      'border:1px solid var(--dsw-alias-border-l1,rgba(15,23,42,.12));',
+      'color:var(--dsw-alias-label-secondary,#6b7280)}',
+      '#lwp-drawer .lwp-menu-badge[data-state="busy"]{color:var(--dsw-alias-button-info-fill,#3b82f6);',
+      'border-color:var(--dsw-alias-button-info-fill,#3b82f6)}',
       '#lwp-drawer .lwp-menu-sep{height:1px;margin:10px 0 2px;',
       'background:var(--dsw-alias-border-l1,rgba(15,23,42,.12))}',
 
@@ -1472,6 +1484,11 @@ window.__ModuleLoader__.load({
       var tickNote = ''
       // 「虚拟屏」那一项的二级项: 原生清单里的一项带 children 时暂存在这里, 抽屉切进 `screen` 态再画
       var screenItems = []
+      // 这一层上一拍长什么样 (签名): 建屏那几秒里每拍只问一次, 变了才重画 (2.8.1 #F6)
+      var screenShown = ''
+      // 缩略补拍已经补了几次: 一块屏一直拿不到缩略时不许无限补 (每次补都整层重画 + 打一次桥)
+      var thumbTries = 0
+      var THUMB_TRIES = 3
       /**
        * 原生清单里 `sync` 那一项的两句 (2026-11-22)
        *
@@ -5960,6 +5977,8 @@ window.__ModuleLoader__.load({
 
       function openDrawer(which) {
         drawer = drawer === which ? '' : which
+        // 每一次开「虚拟屏」都重新给缩略补拍三次的机会 (上一次开时用完了不该一直算着)
+        if (drawer === 'screen') thumbTries = 0
         // 开一层时先取一份最新的读数 (2.8.1 #12): 面板上那几行不该停在上一次打开时的那一份
         if (drawer !== '') status = call('portalStatus')
         renderDrawer()
@@ -6024,12 +6043,63 @@ window.__ModuleLoader__.load({
         return row
       }
 
+      /** 屏那一行的 id 前缀, 后面跟 displayId (与 `ScreenMenu.SELECT` 同一个串) */
+      var SCREEN_ROW = /^screen-\d+$/u
+
+      /** 只释放那一块那一行 (与 `ScreenMenu.RELEASE` 同一个串) */
+      var SCREEN_RELEASE_ROW = /^screen-release-\d+$/u
+
+      /** 空态那一行 (与 `ScreenMenu.CREATE` 同一个串) */
+      var SCREEN_CREATE_ID = 'screen-create'
+
+      /**
+       * 一行「虚拟屏」要画什么 (2.8.1 #F6, 纯函数, 判据工具直接抽出来真跑)
+       *
+       * 三样都由原生给: 缩略是那块屏最近一帧的 data URL, 徽标是「使用中」/「空闲」那一句
+       * (`strings.xml`), `state` 只是那一档 (页面照它上色). 页面不自己拼措辞, 也不碰设备
+       * @param item 原生清单里的一行
+       * @returns `{panel, select, title, badge, state, thumb}`; panel = 这一行属于虚拟屏这一层
+       */
+      function screenRowLook(item) {
+        var one = item !== null && typeof item === 'object' ? item : {}
+        var id = typeof one.id === 'string' ? one.id : ''
+        var select = SCREEN_ROW.test(id)
+        return {
+          panel: select || SCREEN_RELEASE_ROW.test(id) || id === SCREEN_CREATE_ID,
+          select: select,
+          title: typeof one.title === 'string' ? one.title : '',
+          badge: typeof one.badge === 'string' ? one.badge : '',
+          state: typeof one.state === 'string' ? one.state : '',
+          thumb: typeof one.thumb === 'string' ? one.thumb : '',
+        }
+      }
+
+      /**
+       * 这一层现在长什么样的一句话 (纯函数, 判据真跑)
+       *
+       * 建屏那几秒里页面要一拍一拍问原生"建好了没有", 而整层重建会把按下中的行换掉 (Chromium 就不发
+       * click 了), 焦点也每次回 body. 所以每拍只比这一句: 变了才重画
+       * @param panel [screenPanelModel] 的结果
+       * @returns `title|id:on:badge|…` 的签名
+       */
+      function screenPanelSignature(panel) {
+        var rows = panel && Array.isArray(panel.rows) ? panel.rows : []
+        var parts = [panel && typeof panel.title === 'string' ? panel.title : '']
+        for (var i = 0; i < rows.length; i += 1) {
+          var one = rows[i] || {}
+          parts.push(String(one.id) + ':' + (one.on === true ? '1' : '0') + ':' + String(one.badge || ''))
+        }
+        return parts.join('|')
+      }
+
       /** 原生那一份菜单里的一行 (虚拟屏 / 触摸控制 / 同步 / 酒馆 / 回到后台 / 反馈 / 设置) */
       function portalRow(item) {
-        if (!item || typeof item.id !== 'string') return
+        if (!item || typeof item.id !== 'string') return null
         var kids = Array.isArray(item.children) ? item.children : []
-        var mark = kids.length > 0 ? '›' : (item.on === true ? '✓' : '')
-        drawerRow(item.title || '', item.summary || '', mark, item.on === true, item.enabled !== false, function () {
+        var look = screenRowLook(item)
+        // 屏那一行的尾部留给状态徽标 (「使用中」/「空闲」已经把这件事说清楚, 再画一个 ✓ 是重复)
+        var mark = kids.length > 0 ? '›' : (item.on === true && !look.select ? '✓' : '')
+        var row = drawerRow(item.title || '', item.summary || '', mark, item.on === true, item.enabled !== false, function () {
           if (kids.length > 0) {
             screenItems = kids
             openDrawer('screen')
@@ -6042,7 +6112,51 @@ window.__ModuleLoader__.load({
           renderDrawer()
           // 开关那一拍要等主线程执行完: 隔一会儿再画一次, 状态就对上了
           setTimeout(function () { if (drawer !== '') renderDrawer() }, 160)
+          // 建屏在原生那一侧的后台线程上 (要等特权通道): 只问不重画, 清单变了才换
+          if (item.id === SCREEN_CREATE_ID) pollScreens()
         })
+        if (!row) return null
+        // 2.8.1 #F6: 前导 32 dp 缩略 + 尾部带字的徽标 (只有虚拟屏这一层带这两样)
+        if (look.panel) row.classList.add('lwp-menu-screen')
+        // 缩略缺了画一个空框: 那一格先占住, 字就不会在缩略到的那一拍整行往左跳; 释放行与空态行
+        // 本来就没有图, 不给它们留空框
+        if (look.select) {
+          var thumb = h('img', 'lwp-menu-thumb')
+          thumb.alt = ''
+          if (look.thumb !== '') thumb.src = look.thumb
+          else thumb.setAttribute('data-empty', 'on')
+          row.insertBefore(thumb, row.firstChild)
+        }
+        if (look.badge !== '') {
+          var badge = h('b', 'lwp-menu-badge', look.badge)
+          if (look.state !== '') badge.setAttribute('data-state', look.state)
+          // 尾部: 有 `›` 就在它前面, 没有就贴最右
+          if (mark) row.insertBefore(badge, row.lastChild)
+          else row.appendChild(badge)
+        }
+        return row
+      }
+
+      /**
+       * 建屏那几秒里问几拍 (2.8.1 #F6)
+       *
+       * 一次最多问 12 下 (300 ms 一拍): 清单签名变了才重画, 于是手指正按着的行不会被换掉; 抽屉收起来
+       * 就停, 画出来了也停 —— 没成就一直问是白耗电
+       */
+      function pollScreens() {
+        var tries = 0
+        var tick = function () {
+          if (drawer !== 'screen') return
+          var panel = screenPanelModel(screensItemOf(call('portalMenu')))
+          tries += 1
+          // 只比签名: 没变就不重画 (整层重建会把手指按着的行换掉, Chromium 于是不发 click)
+          if (screenPanelSignature(panel) !== screenShown) {
+            renderDrawer()
+            if (SCREEN_ROW.test(String((panel.rows[0] || {}).id || ''))) return
+          }
+          if (tries < 12) setTimeout(tick, 300)
+        }
+        setTimeout(tick, 300)
       }
 
       /**
@@ -6165,14 +6279,29 @@ window.__ModuleLoader__.load({
         drawerRow('镜像', 'ghproxy / gh-proxy / ghfast 三个代理', '', false, true, function () { pickOne('download:mirror') })
       }
       /**
+       * 原生清单里「虚拟屏」那一项 (`screens`), 没有就 null
+       *
+       * 这一项是唯一带 children 的那一行; 抽屉切进 `screen` 态与建屏后的补拍都从这儿取
+       * @param menu `portalMenu()` 交代回来的那一份
+       */
+      function screensItemOf(menu) {
+        if (!Array.isArray(menu)) return null
+        for (var i = 0; i < menu.length; i += 1) {
+          if (menu[i] && Array.isArray(menu[i].children) && menu[i].children.length > 0) return menu[i]
+        }
+        return null
+      }
+
+      /**
        * 「虚拟屏」那一层的几行 (纯函数, 2026-11-24 / 2.8.1 #52)
        *
        * 原生清单里 `screens` 那一项现在每块屏两行 (`screen-<displayId>` 选中 / `screen-release-<id>`
        * 只释放那一块), 再跟触摸控制与小窗。页面只画收到的东西, 但有两件事要在这里算:
        *
        * 1. **块数**: 数那些 `screen-<数字>` 行 —— 面板顶上那句「虚拟屏 N 块」就是它; 页面不自己猜
-       * 2. **空态那条占位** (`none`) 只许在没有屏时出现: 两块屏的时候还挂着「还没有已创建的虚拟屏」
-       *    就是自相矛盾 (点一行回来重画、清单还是上一拍那份时真会出现)
+       * 2. **空态那一行** (`screen-create`, 老宿主是 `none`) 只许在没有屏时出现: 两块屏的时候还挂着
+       *    「建一块虚拟屏 / 还没有已创建的虚拟屏」就是自相矛盾 (点一行回来重画、清单还是上一拍那份时
+       *    真会出现)
        *
        * @param item 原生清单里 `screens` 那一项 (`{title, children}`), 没有就传 null
        * @returns `{title, count, rows}`: 标题照抄原生那一份 (中文只在 Kotlin 那一处), 行照原生的顺序
@@ -6185,11 +6314,11 @@ window.__ModuleLoader__.load({
         for (var i = 0; i < children.length; i += 1) {
           var one = children[i]
           if (!one || typeof one.id !== 'string') continue
-          if (one.id === 'none') {
+          if (one.id === 'none' || one.id === SCREEN_CREATE_ID) {
             if (placeholder === null) placeholder = one
             continue
           }
-          if (/^screen-\d+$/u.test(one.id)) count += 1
+          if (SCREEN_ROW.test(one.id)) count += 1
           rows.push(one)
         }
         if (count === 0 && placeholder !== null) rows.unshift(placeholder)
@@ -6197,27 +6326,38 @@ window.__ModuleLoader__.load({
         return { title: title, count: count, rows: rows }
       }
 
+      /**
+       * 「虚拟屏」那一层 (2026-11-24 / 2.8.1 #52; 2.8.1 #F6 加了缩略与徽标)
+       *
+       * 每块屏两行由原生按 `VirtualScreen.screens` 生成, 这一层只画: 选中那一行前面是 32 dp 缩略,
+       * 尾部是「使用中 / 空闲」; 释放行与空态行只有字。缩略是原生后台合成的, 这一拍还没有就先画
+       * 空框, 最多再补三拍 (拿不到就不要再补 —— 一直补等于每 500 ms 整层重建一次)
+       */
       function renderScreenDrawer() {
         // 每画一次都拿最新的那一份: 点「选中」或「释放」之后列表里那几行就该变了
-        var menu = call('portalMenu')
-        var item = null
-        if (Array.isArray(menu)) {
-          for (var j = 0; j < menu.length; j += 1) {
-            if (menu[j] && Array.isArray(menu[j].children) && menu[j].children.length > 0) {
-              item = menu[j]
-              break
-            }
-          }
-        }
-        var panel = screenPanelModel(item)
+        var panel = screenPanelModel(screensItemOf(call('portalMenu')))
         screenItems = panel.rows
+        screenShown = screenPanelSignature(panel)
         // 顶上那一句由原生给 (「虚拟屏 N 块」): 块数与名字只在那儿算一次
         els.drawer.appendChild(h('h3', null, panel.title))
         if (panel.rows.length === 0) {
           drawerRow('还没有已创建的虚拟屏', '', '', false, false, function () {})
           return
         }
-        for (var i = 0; i < panel.rows.length; i += 1) portalRow(panel.rows[i])
+        var missingThumb = false
+        for (var i = 0; i < panel.rows.length; i += 1) {
+          var look = screenRowLook(panel.rows[i])
+          var row = portalRow(panel.rows[i])
+          // 这一层的每一行都按 48 dp 起排 (屏那几行还有缩略与徽标, 动作那两行只有字)
+          if (row) row.classList.add('lwp-menu-screen')
+          if (look.select && look.thumb === '') missingThumb = true
+        }
+        if (missingThumb && thumbTries < THUMB_TRIES) {
+          thumbTries += 1
+          setTimeout(function () {
+            if (drawer === 'screen') renderDrawer()
+          }, 500)
+        }
       }
 
       function renderDrawer() {

@@ -4176,13 +4176,26 @@ if (read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridg
 // ③ client.js: 面板那几行由纯函数算 (真跑: 块数 / 空态占位 / 行顺序)
 expect('client.js 有 screenPanelModel', client, 'function screenPanelModel(item)')
 expect('面板标题照抄原生那一份', client, "els.drawer.appendChild(h('h3', null, panel.title))")
-expect('面板照 model 那几行画', client, 'for (var i = 0; i < panel.rows.length; i += 1) portalRow(panel.rows[i])')
+// 2.8.1 #F6: 那一圈多了"行高那一类挂上去 + 缩略缺了要补一拍", 但画的仍是 model 交回来的每一行
+expect('面板照 model 那几行画', client,
+  'for (var i = 0; i < panel.rows.length; i += 1) {\n          var look = screenRowLook(panel.rows[i])\n          var row = portalRow(panel.rows[i])')
 
 const panelSource = sliceFunction('screenPanelModel')
+/** 抽出来那份 `screenPanelModel` (第三十二节也要用); 抽不出来时为 null */
+let screenPanelModel = null
 if (panelSource === '') {
   failures.push('client.js: 抽不出 screenPanelModel (虚拟屏面板那几行)')
 } else {
-  const screenPanelModel = new Function(`${panelSource}\nreturn screenPanelModel`)()
+  // 那两个正则与空态行的 id 是这一段的入参了 (2.8.1 #F6 把空态换成可点的建屏行): 从源码里抓出来传进去
+  const selectPattern = grab(client, /var SCREEN_ROW = \/\^([^/\n]+)\$\/u/u) ?? ''
+  const releasePattern = grab(client, /var SCREEN_RELEASE_ROW = \/\^([^/\n]+)\$\/u/u) ?? ''
+  const createId = grab(client, /var SCREEN_CREATE_ID = '([^']*)'/u) ?? ''
+  screenPanelModel = new Function('SCREEN_ROW', 'SCREEN_RELEASE_ROW', 'SCREEN_CREATE_ID',
+    `${panelSource}\nreturn screenPanelModel`)(
+    new RegExp(`^${selectPattern}$`, 'u'),
+    new RegExp(`^${releasePattern}$`, 'u'),
+    createId,
+  )
   const two = {
     title: '虚拟屏 2 块',
     children: [
@@ -4222,6 +4235,130 @@ if (panelSource === '') {
   } else {
     failures.push(`虚拟屏面板那几行算错了: ${broken.join(' / ')}`)
   }
+}
+
+// ── 第三十二节: 虚拟屏面板的缩略与状态 (2.8.1 #F6) ────────────────────────────
+//
+// 卡片要的两件事: 0 块时那一行是**可点**的「建一块虚拟屏」, 有屏时每块屏**选中那一行**带 32 dp 缩略
+// 与「使用中 / 空闲」徽标. 页面这一侧的三处算术都真跑 (空态行的取舍 / 一行的投影 / 建屏后比签名),
+// 量不到的那两支原生纯函数交给 `ScreenPanelTest` 与 check-single-screen, 读数仍是 0 块 2 条 / 2 块 4 条
+
+const rowLookSource = sliceFunction('screenRowLook')
+const selectRegex = grab(client, /var SCREEN_ROW = \/\^([^/\n]+)\$\/u/u) ?? ''
+const releaseRegex = grab(client, /var SCREEN_RELEASE_ROW = \/\^([^/\n]+)\$\/u/u) ?? ''
+const createRowId = grab(client, /var SCREEN_CREATE_ID = '([^']*)'/u) ?? ''
+const screenRowLook = rowLookSource === '' || selectRegex === '' || createRowId === ''
+  ? null
+  : new Function('SCREEN_ROW', 'SCREEN_RELEASE_ROW', 'SCREEN_CREATE_ID',
+    `${rowLookSource}\nreturn screenRowLook`)(
+    new RegExp(`^${selectRegex}$`, 'u'),
+    new RegExp(`^${releaseRegex}$`, 'u'),
+    createRowId,
+  )
+const panelSignatureSource = sliceFunction('screenPanelSignature')
+const screenPanelSignature = panelSignatureSource === ''
+  ? null
+  : new Function(`${panelSignatureSource}\nreturn screenPanelSignature`)()
+
+// 0 块 ①: 空态那一行是建屏行, 块数仍算 0 (顶上那句不写数字), 动作那几行照旧
+const emptyPanel = screenPanelModel === null
+  ? null
+  : screenPanelModel({
+    title: '虚拟屏',
+    children: [
+      { id: createRowId, title: '建一块虚拟屏', enabled: true },
+      { id: 'touch', title: '虚拟屏触摸控制' },
+      { id: 'screen-window', title: '显示虚拟屏小窗' },
+    ],
+  })
+if (emptyPanel !== null && emptyPanel.count === 0 && emptyPanel.rows.length === 3
+  && emptyPanel.rows[0].id === createRowId) {
+  notes.push('ok   [0 块 ①] 空态那一行留着且认得出是建屏行 (块数 0, 顶上不写数字)')
+} else {
+  failures.push('screenPanelModel: 空态那一行被吃掉或块数算错了')
+}
+// 0 块 ②: 建好之后清单会变 -> 签名变 -> 才重画 (不整层重建, 手指按着的行不会被换掉)
+const afterCreate = screenPanelModel === null
+  ? null
+  : screenPanelModel({
+    title: '虚拟屏 1 块',
+    children: [
+      { id: 'screen-5', title: '虚拟屏', on: true, badge: '使用中', state: 'busy', thumb: 'data:image/png;base64,AA' },
+      { id: 'screen-release-5', title: '释放 虚拟屏' },
+      { id: 'touch', title: '虚拟屏触摸控制' },
+    ],
+  })
+const pollSource = sliceFunction('pollScreens')
+const signatureMoves = screenPanelSignature !== null && emptyPanel !== null && afterCreate !== null
+  && screenPanelSignature(emptyPanel) !== screenPanelSignature(afterCreate)
+  && screenPanelSignature(emptyPanel) === screenPanelSignature(emptyPanel)
+const pollOnlyOnChange = /if \(screenPanelSignature\(panel\) !== screenShown\) \{\s*renderDrawer\(\)/u.test(pollSource)
+  && pollSource.includes('tries < 12')
+if (signatureMoves && pollOnlyOnChange) {
+  notes.push('ok   [0 块 ②] 建屏后比签名: 清单变了才重画, 12 拍封顶 (不每拍整层重建)')
+} else {
+  failures.push('client.js: 建屏补拍没有比签名 (或没有封顶) —— 每拍重画会丢点击')
+}
+
+// 2 块 ①: 有屏时把那行建屏占位摘掉, 块数由 select 行数出来, 顶上那句由原生给
+const twoPanel = screenPanelModel === null
+  ? null
+  : screenPanelModel({
+    title: '虚拟屏 2 块',
+    children: [
+      { id: createRowId, title: '建一块虚拟屏' },
+      { id: 'screen-2', title: '开发台', on: true, badge: '使用中', state: 'busy', thumb: 'data:image/png;base64,AA' },
+      { id: 'screen-release-2', title: '释放 开发台' },
+      { id: 'screen-3', title: '看片', on: false, badge: '空闲', state: 'idle', thumb: 'data:image/png;base64,BB' },
+      { id: 'screen-release-3', title: '释放 看片' },
+      { id: 'touch', title: '虚拟屏触摸控制' },
+    ],
+  })
+const twoRowsOkay = twoPanel !== null && twoPanel.count === 2
+  && twoPanel.title === '虚拟屏 2 块'
+  && !twoPanel.rows.some((one) => one.id === createRowId)
+if (twoRowsOkay) {
+  notes.push('ok   [2 块 ①] 两块屏 -> 数出 2、顶上「虚拟屏 2 块」、重复的建屏行不画')
+} else {
+  failures.push('screenPanelModel: 两块屏的块数 / 标题 / 占位取舍不对')
+}
+// 2 块 ②: 一行的投影: 选中行带缩略与徽标 (三样都照原生给的), 释放行与空态行不带
+const looked = screenRowLook === null || twoPanel === null
+  ? []
+  : twoPanel.rows.map((one) => screenRowLook(one))
+const lookOkay = looked.length === 5
+  && looked[0].select === true && looked[0].badge === '使用中' && looked[0].state === 'busy'
+  && looked[0].thumb === 'data:image/png;base64,AA'
+  && looked[1].select === false && looked[1].panel === true && looked[1].badge === ''
+  && looked[2].badge === '空闲' && looked[2].state === 'idle' && looked[2].thumb === 'data:image/png;base64,BB'
+  && looked[4].panel === false
+if (lookOkay) {
+  notes.push('ok   [2 块 ②] 选中行带缩略与徽标、释放行不带、动作行不算这一层')
+} else {
+  failures.push(`screenRowLook: 一行的投影不对 (${JSON.stringify(looked.map((one) => [one.select, one.badge]))})`)
+}
+// 2 块 ③: 徽标是**带字的** `<b>`, 插在 `›` 前面; 选中行不再另画一个 ✓ (那枚徽标已经说了同一件事)
+const badgeInsert = /var badge = h\('b', 'lwp-menu-badge', look\.badge\)/u.test(client)
+  && /if \(mark\) row\.insertBefore\(badge, row\.lastChild\)\s+else row\.appendChild\(badge\)/u.test(client)
+const noDoubleTick = client.includes("item.on === true && !look.select ? '✓' : ''")
+if (badgeInsert && noDoubleTick) {
+  notes.push('ok   [2 块 ③] 状态徽标带字并插在「›」前面, 选中行不另画 ✓')
+} else {
+  failures.push('client.js: 状态徽标没带字 / 没插在 `›` 前面, 或选中行又画了一个 ✓')
+}
+// 2 块 ④: 行高按 ≥48 px 判 (不是钉 48 那一个字面量), 缩略 32 px 见方, class 真挂在屏行上,
+//        缩略补拍最多三次
+const minHeight = Number(grab(client, /\.lwp-menu-screen\{min-height:(\d+)px/u) ?? '0')
+const thumbCss = /\.lwp-menu-thumb\{[^']*width:32px;height:32px/u.test(client)
+const classOnRows = client.includes("if (look.panel) row.classList.add('lwp-menu-screen')")
+  && client.includes("if (row) row.classList.add('lwp-menu-screen')")
+const retryCapped = client.includes('var THUMB_TRIES = 3')
+  && client.includes('if (missingThumb && thumbTries < THUMB_TRIES)')
+  && client.includes("if (drawer === 'screen') thumbTries = 0")
+if (minHeight >= 48 && thumbCss && classOnRows && retryCapped) {
+  notes.push(`ok   [2 块 ④] 行高 ${String(minHeight)} px (≥48) / 缩略 32 px / class 挂在屏行 / 补拍封顶 3 次`)
+} else {
+  failures.push(`client.js: 行高 ${String(minHeight)} / 缩略 32 / class / 补拍封顶 有一处没接上`)
 }
 
 // ── 读数 ──────────────────────────────────────────────────────────────────────

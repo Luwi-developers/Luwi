@@ -3,6 +3,7 @@ package io.github.yuloong07star.luwi.ui
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
 import io.github.yuloong07star.luwi.R
 import io.github.yuloong07star.luwi.channel.PreviewControl
 import io.github.yuloong07star.luwi.channel.ScreenState
@@ -10,6 +11,8 @@ import io.github.yuloong07star.luwi.channel.VirtualScreen
 import io.github.yuloong07star.luwi.sync.SyncSetting
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 前台那一层要的那一份菜单 (2026-11-14 主人: "把 luwi 设置浮标菜单内容都塞到 ··· 即可")
@@ -38,6 +41,9 @@ internal object PortalMenu {
      * @param id `pick` 回来的那个词; 只有容器的那个 id 点了也不执行
      * @param on 开关态 / 选中态, 页面照它画 `data-on`
      * @param children 二级项 (只有「虚拟屏」有)
+     * @param badge 尾部徽标 (2.8.1 #F6): 屏那一行写「使用中 / 空闲」, 空串 = 这一行不画徽标
+     * @param state 徽标那一档 (`busy` / `idle`), 页面照它上色; 与 [badge] 同进退
+     * @param thumb 前导 32 dp 缩略: 选中那一行才有, 是 `data:image/png;base64,…`, 空串 = 先画个空框
      */
     data class Item(
         val id: String,
@@ -46,6 +52,9 @@ internal object PortalMenu {
         val on: Boolean = false,
         val enabled: Boolean = true,
         val children: List<Item> = emptyList(),
+        val badge: String = "",
+        val state: String = "",
+        val thumb: String = "",
     )
 
     /** 抽屉里那一份现算的清单; 顺带写进回执 */
@@ -82,10 +91,25 @@ internal object PortalMenu {
             ),
             // 2026-11-17 主人: 触摸控制收进这一层; 2026-11-24 每块屏各两行 (选中 / 释放)
             children = buildList {
+                // 2.8.1 #F6: 空态那一行可点 —— 建一块 (与开发者面板同一条 VirtualScreen.create 的路),
+                // 在途时不可点且写「正在建」; 有屏时这一行不出现
                 if (screens.isEmpty()) {
-                    add(Item(id = "none", title = "还没有已创建的虚拟屏", enabled = false))
+                    val create = ScreenMenu.createRow(
+                        creating.get(),
+                        context.getString(R.string.screens_create_hint),
+                        context.getString(R.string.screens_creating),
+                    )
+                    add(Item(id = ScreenMenu.CREATE, title = create.title, enabled = create.enabled))
                 }
+                // 2.8.1 #F6: 缩略只在选中那一行给 (它画的是"这一块现在什么样"), 释放行不带
+                val thumbs = ScreenThumb.peek(screens)
+                ScreenThumb.warm(screens)
                 ScreenMenu.rows(screens, selected?.displayId ?: -1).forEach { row ->
+                    val badge = ScreenMenu.badgeOf(
+                        row,
+                        context.getString(R.string.screen_state_busy),
+                        context.getString(R.string.screen_state_idle),
+                    )
                     add(
                         Item(
                             id = row.id,
@@ -93,6 +117,13 @@ internal object PortalMenu {
                             summary = row.summary,
                             on = row.on,
                             enabled = row.enabled,
+                            badge = badge?.text.orEmpty(),
+                            state = badge?.state.orEmpty(),
+                            thumb = if (row.act == ScreenMenu.Act.SELECT) {
+                                thumbs[row.displayId].orEmpty()
+                            } else {
+                                ""
+                            },
                         ),
                     )
                 }
@@ -160,6 +191,8 @@ internal object PortalMenu {
     private fun run(context: Context, id: String) {
         when (id) {
             "screens", "none" -> Unit
+            // 2.8.1 #F6: 空态那一行 —— 建一块 (在途时第二轮直接不排)
+            ScreenMenu.CREATE -> createScreen(context)
             "screen-window" -> ScreenWindow.hidden = !ScreenWindow.hidden
             "touch" -> PreviewControl.set(context, !PreviewControl.allowed)
             // 页面那一行「开发」(排在探索下面) 走这里: 落一个掷标, 由 HostScreen 弹原生面板
@@ -202,6 +235,30 @@ internal object PortalMenu {
         VirtualScreen.screens.firstOrNull { it.displayId == displayId }?.let(block)
     }
 
+    /**
+     * 空态那一行点下去: 建一块屏 (2.8.1 #F6)
+     *
+     * 两件事: ① **在途闸** —— 建屏要等特权通道一秒上下, 这期间那一行还画在屏上, 再点一下就会排第二个
+     * create (第二块是"又建了一块", 用户看到屏闪一下换 displayId, 工具手里的号也失效); 于是这道
+     * compareAndSet 落在**排进队列之前**, 只有第一下进得去, 那一行同时改画「正在建…」且不可点
+     * ② **不占 JavaBridge 线程** —— 调用方是 WebView 的桥线程, 在那里等就是整页卡住 (与开发者面板
+     * 「重活不占 JS 线程」同一条分寸); 失败时弹一句原因, 那一行原样留着
+     */
+    private fun createScreen(context: Context) {
+        if (!creating.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        worker.execute {
+            try {
+                if (VirtualScreen.create() == null) {
+                    val reason = VirtualScreen.lastError.orEmpty().ifEmpty { "建屏失败, 再点一次" }
+                    main.post { Toast.makeText(app, reason, Toast.LENGTH_LONG).show() }
+                }
+            } finally {
+                creating.set(false)
+            }
+        }
+    }
+
     private fun encode(items: List<Item>): String {
         val array = JSONArray()
         items.forEach { array.put(encodeItem(it)) }
@@ -214,10 +271,27 @@ internal object PortalMenu {
         put("summary", item.summary)
         put("on", item.on)
         put("enabled", item.enabled)
+        // 2.8.1 #F6: 尾部徽标 / 前导缩略. 空串照发 —— 页面认的是"有没有这一格", 少一个键它就得多猜一次
+        put("badge", item.badge)
+        put("state", item.state)
+        put("thumb", item.thumb)
         if (item.children.isNotEmpty()) put("children", JSONArray().also { kids ->
             item.children.forEach { kids.put(encodeItem(it)) }
         })
     }
+
+    // 建屏那一趟 (含等特权通道) 排在它上面, 主线程一次都不占; 两个都懒建, 于是这一层那几条纯函数
+    // (ScreenMenu / 徽标映射) 能在 JVM 单测里真跑 —— 类一初始化就摸 `Looper` 的话, 那几条跑不起来
+    private val worker by lazy {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "lw-menu-screen").apply { isDaemon = true }
+        }
+    }
+
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    /** 建屏在途 (那一行据此画「正在建」并不可点, 第二轮点不进来) */
+    private val creating = AtomicBoolean(false)
 
     /** 桥回调在 WebView 的 JavaBridge 线程上: 写状态与弹 Toast 都要回主线程 */
     private fun onMain(block: () -> Unit) {
