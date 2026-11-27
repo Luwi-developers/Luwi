@@ -98,10 +98,28 @@ const pluginGuards = []
  * 挂一道闸: 交给 dsh, 同时留在 [pluginGuards] 里给脚本的每一步重放
  *
  * **新加的闸一律走这里**: 直接 `ctx.tools.guard(...)` 的那一道, 脚本的步骤就绕过去了
+ *
+ * **同一道闸只留一份** (2026-11-27 审查 blocker ③): 插件重载 (HMR / 重新 mount) 会把 `apply`
+ * 再跑一遍, 老写法每跑一次就 push 一次 —— 于是每一步过两道闸、审计也写两行. 现在先查重再挂,
+ * 收尾的 disposer 交给 `ctx.effect` (没有 `effect` 的宿主 / 假 ctx 就到此为止, 进程退出时一起没)
  */
 function registerGuard(ctx, guard) {
+  if (pluginGuards.includes(guard)) return
   pluginGuards.push(guard)
-  ctx.tools.guard(guard)
+  const off = ctx.tools.guard(guard)
+  const dispose = () => {
+    const at = pluginGuards.indexOf(guard)
+    if (at >= 0) pluginGuards.splice(at, 1)
+    if (typeof off === 'function') off()
+  }
+  try {
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(() => dispose, `luwi-channel: guard ${guard.name || 'anonymous'}`)
+    }
+  } catch (error) {
+    // 收尾挂不上不影响这一道闸本身
+    warn(ctx, `the guard disposer was not registered: ${error?.message ?? error}`)
+  }
 }
 
 export function apply(ctx) {
@@ -6712,9 +6730,13 @@ const TOOLS = [
       + 'nothing goes to the device. **A step is a real tool call in every other way too**: it '
       + 'passes the same host gates, it counts as a step of the exploration it runs inside (so a '
       + 'script cannot use up one step of a sixty-step budget while pressing sixty times), and a '
-      + 'step a gate refuses stops the run. A press answered with the screen asleep (any screen '
-      + 'state other than on) fails that step rather than reporting success, and **one script runs '
-      + 'at a time** - a second run is refused while the first is still going. Scripts are plain '
+      + 'step a gate refuses stops the run. A tap, swipe, gesture or type answered with the screen '
+      + 'asleep (any screen state other than on) fails that step rather than reporting success - a '
+      + 'key press does not, because a key is exactly what wakes a sleeping screen. **One script '
+      + 'runs at a time** - a second run is refused while the first is still going - and a cancelled '
+      + 'call stops the run at the next step boundary, with the step already in flight waited out to '
+      + 'the end before the answer, so nothing of the script is still on its way to the screen. '
+      + 'Scripts are plain '
       + 'JSON files on the phone, so a type step whose text looks like a credential (six or more '
       + 'digits, a password, a key) is refused when the script is created: type that with lw_type '
       + 'directly instead. A '
@@ -7017,6 +7039,9 @@ const scriptRun = { name: '', startedAt: 0 }
 /** 预算到点的那一记标记 (答案永远不是 symbol, 所以拿它认) */
 const SCRIPT_BUDGET_OUT = Symbol('script-budget-out')
 
+/** 调用方取消 (dsh 的 `exec.signal`) 的那一记标记 */
+const SCRIPT_ABORTED = Symbol('script-aborted')
+
 /**
  * 答尾那段机器可读的 JSON (没按格式交就回 null)
  *
@@ -7024,7 +7049,17 @@ const SCRIPT_BUDGET_OUT = Symbol('script-budget-out')
  * 输入的文字不会被当成判据 (2026-11-25 审查 minor: 拿整段答案做子串会被回显文字误伤)
  */
 function scriptAnswerJson(answer) {
-  const text = String(answer ?? '')
+  const text = String(answer ?? '').trim()
+  if (text === '') return null
+  // 有的工具把整份 JSON 原样交回来 (`simpleTool` 那一档, 比如 `lw_gesture`): 整段就是那份 JSON
+  if (text.startsWith('{') && text.endsWith('}')) {
+    try {
+      const whole = JSON.parse(text)
+      if (whole !== null && typeof whole === 'object' && !Array.isArray(whole)) return whole
+    } catch {
+      // 不是一份 JSON: 往下按尾巴找
+    }
+  }
   const start = text.lastIndexOf('\n{\n')
   if (start < 0) return null
   try {
@@ -7059,18 +7094,28 @@ const SCRIPT_FAILURE_LINES = Object.freeze([
 ])
 
 /**
+ * 这几档的动作要屏**醒着**才落得下去: 睡着的屏照样收下事件却什么也不做
+ *
+ * `key` / `key_combo` 不在这一档, 而且是故意的 —— 睡屏上按 WAKEUP 正是把屏叫醒的那条正路,
+ * 拿屏态把它们判成失败会把唯一的出路堵掉. 它们的回执里仍然带 `screen`, 调用方看得见.
+ */
+const SCRIPT_SCREEN_BOUND_OPS = new Set(['tap', 'swipe', 'gesture', 'type'])
+
+/**
  * 这一步的答案说的是"没成"吗 (纯函数): 空串 = 成了
  *
  * 两档证据, 都不用"整段答案里有没有某个词"这种判法 (审查 blocker ② / minor ⑥):
- *   ① **设备自己报的那一份** (答尾 JSON: `screen` / `tapped` / `swiped` / `skip` / `written`) ——
- *      睡着的屏照样收下事件却什么也不做, 它回来的仍是 `swiped:true`, 只有 `screen` 说得清
+ *   ① **设备自己报的那一份** (答尾 JSON, 或整份 JSON 答案: `screen` / `tapped` / `swiped` /
+ *      `skip` / `written`) —— 睡着的屏照样收下事件却什么也不做, 它回来的仍是 `swiped:true`,
+ *      只有 `screen` 说得清. **屏态那一格只有真正落了的那几档 (tap / swipe / gesture / type)
+ *      才判**, 见 [SCRIPT_SCREEN_BOUND_OPS]
  *   ② 工具自己写的**整行**协议标记 (见 [SCRIPT_FAILURE_LINES])
  */
 function scriptStepFailureOf(op, answer) {
   const text = String(answer ?? '')
   const tail = scriptAnswerJson(text)
   const screen = typeof tail?.screen === 'string' ? tail.screen : ''
-  if (screen !== '' && screen !== 'on') {
+  if (screen !== '' && screen !== 'on' && SCRIPT_SCREEN_BOUND_OPS.has(op)) {
     return `the screen was ${screen}, and a sleeping screen does not take injected presses`
   }
   if (tail?.tapped === false || tail?.swiped === false) {
@@ -7184,11 +7229,12 @@ async function deleteScript(rawName) {
 /**
  * op=run: 按顺序跑, 每步一条回执, 失败即停
  *
- * 六件事分开: ① 整份先过一遍 (不齐就一步都不发) ② 同一刻只许一份脚本在跑 ③ dryrun 只校验:
+ * 七件事分开: ① 整份先过一遍 (不齐就一步都不发) ② 同一刻只许一份脚本在跑 ③ dryrun 只校验:
  * 每一步还要核"它那个工具在这台机器上装没装", 一次桥调用都不发、也不数步不写审计 ④ 每步开跑
- * 之前先看探索那一场收没收摊, 再核总预算 (硬闸: 到点就不等这一步) ⑤ 这一步按一次真的工具调用
- * 过派发层那几道闸 ⑥ 交给那个单步工具, 它抛了或者答"没成"就记 stoppedAt 并收手 —— 后面的步骤
- * 一个都不发
+ * 之前先看探索那一场收没收摊、这一轮有没有被取消 (`exec.signal`), 再核总预算 ⑤ 这一步按一次真的
+ * 工具调用过派发层那几道闸 ⑥ 交给那个单步工具, 它抛了或者答"没成"就记 stoppedAt 并收手 ——
+ * 后面的步骤一个都不发 ⑦ 预算到点 / 被取消时, 那一步**等它落地再收手**: 契约要求 quiescence,
+ * 锁也要等它落地才放
  */
 async function runScript(args, exec) {
   const name = scriptNameOf(args?.name)
@@ -7240,6 +7286,21 @@ async function scriptRunSteps({ args, exec, name, parsed, dryrun }) {
   const receipts = []
   let stoppedAt = null
   let stopReason = ''
+  // 被预算 / 调用方叫停的那一步: 答案里要说清"那一步还在路上, 等它落地才收手"
+  let cancelledOut = false
+  /**
+   * 调用方叫停的那条信号 (dsh 的 `exec.signal`): 工具契约要求 observe 或 forward 它
+   *
+   * 老写法一路不看它 —— 一轮被取消之后脚本还在按 (2026-11-27 审查 blocker ④)
+   */
+  const signal = exec !== null && exec !== undefined && typeof exec.signal?.aborted === 'boolean'
+    ? exec.signal
+    : null
+  const cancelledBy = () => {
+    if (signal === null || signal.aborted !== true) return ''
+    const why = signal.reason?.message ?? signal.reason
+    return `the call was cancelled${why === undefined ? '' : ` (${String(why)})`}`
+  }
   /** 停在第 at 步: 记一条 ok=false 的回执 + 账 + 一行读数 */
   const halt = (at, op, why, summary) => {
     stoppedAt = at
@@ -7267,6 +7328,12 @@ async function scriptRunSteps({ args, exec, name, parsed, dryrun }) {
       halt(at, step.op, closed)
       break
     }
+    // ④之二 这一轮本身被取消了 (dsh 的 exec.signal)
+    const stoppedByCaller = cancelledBy()
+    if (stoppedByCaller !== '') {
+      halt(at, step.op, stoppedByCaller)
+      break
+    }
     const remaining = budget - (Date.now() - started)
     if (remaining <= 0) {
       halt(at, step.op, `the whole run used its ${formatMs(budget)} budget before this step`)
@@ -7285,25 +7352,41 @@ async function scriptRunSteps({ args, exec, name, parsed, dryrun }) {
       break
     }
     console.log(`lw_script: run "${name}" step ${at}/${parsed.steps.length} op=${step.op}`)
-    // ⑥ 交给那个单步工具; 预算到点就不再等这一步 (硬闸: 后面的步骤一个都不会发)
+    // ⑥ 交给那个单步工具; 预算到点或调用方取消就不再等这一步 —— 但**等它落地才收手**
     let answer
     let timer = null
+    let onAbort = null
     const stepCall = (async () => scriptToolFor(step.op).execute(stepArgs, exec))()
     const late = new Promise((resolve) => {
       timer = setTimeout(() => resolve(SCRIPT_BUDGET_OUT), Math.max(1, remaining))
     })
+    const aborted = new Promise((resolve) => {
+      if (signal === null) return
+      onAbort = () => resolve(SCRIPT_ABORTED)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
     // 被丢下的那一路晚一点才抛也是要接住的: 否则就是一条 unhandled rejection
     stepCall.catch(() => {})
     try {
-      answer = await Promise.race([stepCall, late])
+      answer = await Promise.race([stepCall, late, aborted])
     } catch (error) {
-      if (timer !== null) clearTimeout(timer)
       halt(at, step.op, String(error?.message ?? error))
       break
+    } finally {
+      if (timer !== null) clearTimeout(timer)
+      if (onAbort !== null && signal !== null) signal.removeEventListener('abort', onAbort)
     }
-    if (timer !== null) clearTimeout(timer)
-    if (answer === SCRIPT_BUDGET_OUT) {
-      halt(at, step.op, `the whole run used its ${formatMs(budget)} budget while this step was running`)
+    if (answer === SCRIPT_BUDGET_OUT || answer === SCRIPT_ABORTED) {
+      const why = answer === SCRIPT_ABORTED
+        ? (cancelledBy() || 'the call was cancelled')
+        : `the whole run used its ${formatMs(budget)} budget while this step was running`
+      halt(at, step.op, why)
+      // 那一步已经发出去、收不回来: **等它落地再收手**. dsh 的工具契约要求 settle only after its
+      // owned work reaches quiescence, 而且单跑那把锁也得等它落地才放 —— 否则下一份脚本会在同一块
+      // 屏上和这一下叠着按 (2026-11-27 审查 blocker ②)
+      console.log(`lw_script: run "${name}" waiting for step ${at} to settle before letting go`)
+      await stepCall.catch(() => {})
+      cancelledOut = true
       break
     }
     const text = String(answer ?? '')
@@ -7328,8 +7411,12 @@ async function scriptRunSteps({ args, exec, name, parsed, dryrun }) {
     lines.push(`  ${receipt.index}. ${receipt.op} ${receipt.ok ? 'ok' : 'FAILED'}: ${receipt.summary}`)
   }
   if (stoppedAt !== null) lines.push(`stoppedAt=${stoppedAt}; step(s) after it were not run`)
+  if (cancelledOut) {
+    lines.push('the run was cut short (budget or a cancelled call): that step was waited out to the'
+      + ' end before this answer, so nothing of this script is still on its way to the screen')
+  }
   console.log(`lw_script: run "${name}" ${dryrun ? 'dryrun' : 'done'} receipts=${receipts.length}`
-    + `${stoppedAt === null ? '' : ` stoppedAt=${stoppedAt}`}`)
+    + `${stoppedAt === null ? '' : ` stoppedAt=${stoppedAt}`}${cancelledOut ? ' cancelled' : ''}`)
   return said(withJson(lines, {
     op: 'run',
     name,
@@ -7337,6 +7424,7 @@ async function scriptRunSteps({ args, exec, name, parsed, dryrun }) {
     steps: parsed.steps.length,
     ok: stoppedAt === null,
     stoppedAt,
+    cancelled: cancelledOut,
     error: stopReason,
     receipts,
     budgetMs: budget,

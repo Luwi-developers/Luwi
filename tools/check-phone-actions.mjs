@@ -1283,6 +1283,9 @@ let scriptQuiet = false
 let scriptScreen = 'on'
 /** 读屏那一路回哪几行 (等字 / 回显那几条自己摆) */
 let scriptOcrLines = [{ text: '已完成', box: [40, 400, 500, 480], center: [270, 440], score: 0.95 }]
+/** 某条桥方法晚多少毫秒才回 (预算到点 / 取消那一刻"还在路上"的那一步) */
+let scriptDelayMs = 0
+let scriptDelayMethod = ''
 
 const scriptAnswer = (request) => {
   scriptCalls.push(request.method)
@@ -1315,7 +1318,11 @@ const scriptAnswer = (request) => {
     return { swiped: true, displayId: 0, durationMs: request.durationMs ?? 300, screen: scriptScreen }
   }
   if (request.method === 'key') {
-    return { key: 'BACK', code: 4, displayId: 0, label: 'BACK', longPress: false, holdMs: 0 }
+    return {
+      key: 'BACK', code: 4, displayId: 0, label: 'BACK', longPress: false, holdMs: 0,
+      // 与 PrivilegedBridge.kt 那份回执同一格 (审查 blocker ①: 假设备不许自补真机没有的格)
+      screen: scriptScreen,
+    }
   }
   if (request.method === 'type') {
     return {
@@ -1331,6 +1338,10 @@ const scriptAnswer = (request) => {
   if (request.method === 'ocr') {
     return { displayId: 0, screen: scriptScreen, lines: scriptOcrLines }
   }
+  if (request.method === 'gesture') {
+    // `lw_gesture` 是 simpleTool: 整份 JSON 就是它的答案 (没有 text 那一格)
+    return { displayId: 0, fingers: 1, durationMs: request.durationMs ?? 300, screen: scriptScreen }
+  }
   return { displayId: 0, screen: scriptScreen }
 }
 
@@ -1343,9 +1354,21 @@ const scriptServer = createServer((socket) => {
     if (end < 0) return
     const request = JSON.parse(buffer.slice(0, end))
     const result = scriptAnswer(request)
-    socket.write(`${JSON.stringify(result === null
+    const payload = `${JSON.stringify(result === null
       ? { ok: false, error: 'the device refused this one' }
-      : { ok: true, result })}\n`)
+      : { ok: true, result })}\n`
+    // 那一步"已经发出去、还在路上": 预算到点 / 取消之后判据要等它落地才收手
+    if (scriptDelayMs > 0 && request.method === scriptDelayMethod) {
+      setTimeout(() => {
+        try {
+          socket.write(payload)
+        } catch {
+          // 对端已经走了
+        }
+      }, scriptDelayMs)
+      return
+    }
+    socket.write(payload)
   })
 })
 await new Promise((listening) => scriptServer.listen(0, '127.0.0.1', listening))
@@ -1652,7 +1675,9 @@ try {
   /* ── 轮内审查 (2026-11-25) 那几条的真值 ─────────────────────────────────── */
 
   // ⑨/⑩ 机制: 每一步都过派发层那几道闸 (原来整份只过 1 次 = 32 步只算 1 步、只写 1 行审计)
-  const guardCalls = [...pluginSource.matchAll(/^ {2}ctx\.tools\.guard\(/gmu)].length
+  // 注解里那句 `ctx.tools.guard(...)` 不算: 先把整行注释抹掉再数
+  const codeOnly = pluginSource.replace(/^\s*(?:\*|\/\/).*$/gmu, '')
+  const guardCalls = [...codeOnly.matchAll(/ctx\.tools\.guard\(/gu)].length
   const guarded = [...pluginSource.matchAll(/(?:^|\n)\s*registerGuard\(ctx, /gu)].length
   check.run(
     'lw_script: 派发层那几道闸都从 registerGuard 挂, 每一步都重放一遍 (blocker ①)',
@@ -1856,6 +1881,203 @@ try {
     'lw_script dryrun: 每一步还要核它那个工具在这台机器上装没装 (⑧)',
     dryBranch.includes('scriptToolFor(step.op)'),
     `got ${JSON.stringify(dryBranch.slice(0, 100))}`,
+  )
+
+  /* ── 轮内审查 (2026-11-27): 五条 blocker 的真值 ─────────────────────────── */
+
+  // ㉑ 屏态那一格由真机回执自己带: swipe / gesture / key / type 各一格 (不是假设备自补的)
+  const bridge = source('../app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt')
+  const screenCells = [
+    between(bridge, '"tap" -> {', '"swipe" -> {'),
+    between(bridge, '"swipe" -> {', '"gesture" -> {'),
+    between(bridge, '"gesture" -> {', '"pinch" -> {'),
+    between(bridge, '"key" -> {', '"type" -> {'),
+    between(bridge, 'private fun typingJson(', 'private fun fieldSentence'),
+  ]
+  check.run(
+    'lw_script: 屏态那一格是 PrivilegedBridge 自己交的 (tap / swipe / gesture / key / type)',
+    screenCells.every((part) => part.includes('put("screen"')),
+    `got ${JSON.stringify(screenCells.map((part) => part.includes('put("screen"'))) }`,
+  )
+
+  // ㉒ 睡屏判得出: type / gesture 也算没成; key 不判 (WAKEUP 正是睡屏上的正路)
+  await script({
+    op: 'create',
+    name: '睡屏打',
+    steps: [
+      { op: 'type', args: { displayId: 0, text: 'hello' } },
+      { op: 'key', args: { displayId: 0, key: 'HOME' } },
+    ],
+  })
+  scriptCalls = []
+  scriptScreen = 'off'
+  const asleepType = await script({ op: 'run', name: '睡屏打' }, { session: 'script-asleep-type' })
+  scriptScreen = 'on'
+  check.run(
+    'lw_script: 睡屏上 type 算没成 (回执自己说 screen=off, 不是假设备补的)',
+    scriptReply(asleepType.answer).stoppedAt === 1 && !scriptCalls.includes('key'),
+    `got ${JSON.stringify(scriptReply(asleepType.answer).error)} / ${JSON.stringify(scriptCalls)}`,
+  )
+
+  await script({
+    op: 'create',
+    name: '睡屏手势',
+    steps: [
+      {
+        op: 'gesture',
+        args: { displayId: 0, paths: [{ points: [{ x: 100, y: 100 }, { x: 200, y: 200 }] }] },
+      },
+      { op: 'key', args: { displayId: 0, key: 'HOME' } },
+    ],
+  })
+  scriptCalls = []
+  scriptScreen = 'off'
+  const asleepGesture = await script({ op: 'run', name: '睡屏手势' }, { session: 'script-asleep-gesture' })
+  scriptScreen = 'on'
+  check.run(
+    'lw_script: 睡屏上手势也算没成 (它整份 JSON 就是答案, 屏态照样读得到)',
+    scriptReply(asleepGesture.answer).stoppedAt === 1 && !scriptCalls.includes('key'),
+    `got ${JSON.stringify(scriptReply(asleepGesture.answer).error)}`,
+  )
+
+  await script({
+    op: 'create',
+    name: '睡屏按键',
+    steps: [
+      { op: 'key', args: { displayId: 0, key: 'WAKEUP' } },
+      { op: 'key', args: { displayId: 0, key: 'HOME' } },
+    ],
+  })
+  scriptCalls = []
+  scriptScreen = 'off'
+  const asleepKey = await script({ op: 'run', name: '睡屏按键' }, { session: 'script-asleep-key' })
+  scriptScreen = 'on'
+  check.run(
+    'lw_script: 睡屏上按 WAKEUP 不算失败 (它是叫醒那块屏的正路), 回执照样带屏态',
+    scriptReply(asleepKey.answer).ok === true && scriptCalls.filter((m) => m === 'key').length === 2,
+    `got ${JSON.stringify(scriptReply(asleepKey.answer).receipts)}`,
+  )
+
+  // ㉓ 预算到点: 等在路上的那一步落地才收手, 锁也跟着它放
+  await script({
+    op: 'create',
+    name: '慢步',
+    steps: [
+      { op: 'tap', args: { displayId: 0, x: 540, y: 1200 } },
+      { op: 'key', args: { displayId: 0, key: 'HOME' } },
+    ],
+  })
+  scriptCalls = []
+  scriptRows = []
+  scriptDelayMs = 2_500
+  scriptDelayMethod = 'tap'
+  const slowRun = script({ op: 'run', name: '慢步', timeoutMs: 1_000 }, { session: 'script-slow' })
+  await new Promise((resume) => setTimeout(resume, 1_500))
+  let settlingRefusal = ''
+  try {
+    await scriptTool.execute(
+      { op: 'run', name: '慢步', note: 'second while the first is settling' },
+      { agent: { id: 'script-slow-b' } },
+    )
+  } catch (error) {
+    settlingRefusal = String(error?.message ?? error)
+  }
+  const slowAnswer = await slowRun
+  scriptDelayMs = 0
+  scriptDelayMethod = ''
+  const slowJson = scriptReply(slowAnswer.answer)
+  check.run(
+    'lw_script: 预算到点 → 停在那一步且 cancelled=true, 那一步落地之前第二份被拒 (锁不放)',
+    slowJson.stoppedAt === 1
+      && slowJson.cancelled === true
+      && /another script is running/u.test(settlingRefusal),
+    `got ${JSON.stringify({ stoppedAt: slowJson.stoppedAt, cancelled: slowJson.cancelled })}`
+      + ` / ${JSON.stringify(settlingRefusal)}`,
+  )
+  const afterSettle = await script({ op: 'run', name: '慢步', timeoutMs: 5_000 }, { session: 'script-slow-c' })
+  check.run(
+    'lw_script: 那一步落地之后锁就放了 (同一份脚本紧接着再跑一次, 2 步全绿)',
+    scriptReply(afterSettle.answer).ok === true && scriptReply(afterSettle.answer).receipts.length === 2,
+    `got ${JSON.stringify(scriptReply(afterSettle.answer).receipts)}`,
+  )
+
+  // ㉔ 取消 (dsh 的 exec.signal): 已经取消就一步都不发; 跑着跑着取消就停在那一步并等它落地
+  scriptCalls = []
+  const preAborted = await script({ op: 'run', name: '审计' }, {
+    context: { agent: { id: 'script-abort-a' }, signal: AbortSignal.abort() },
+  })
+  const preAbortedJson = scriptReply(preAborted.answer)
+  check.run(
+    'lw_script: 调用方已经取消 → 一步都不发, stoppedAt=1 且原因写明取消 (㉔)',
+    preAbortedJson.stoppedAt === 1
+      && scriptCalls.length === 0
+      && /the call was cancelled/u.test(preAborted.answer),
+    `got ${JSON.stringify(preAborted.answer.split('\n')[0])} / ${JSON.stringify(scriptCalls)}`,
+  )
+
+  scriptCalls = []
+  scriptRows = []
+  scriptDelayMs = 1_200
+  scriptDelayMethod = 'tap'
+  const controller = new AbortController()
+  const abortRun = script({ op: 'run', name: '慢步' }, {
+    context: { agent: { id: 'script-abort-b' }, signal: controller.signal },
+  })
+  setTimeout(() => controller.abort(), 300)
+  const abortAnswer = await abortRun
+  scriptDelayMs = 0
+  scriptDelayMethod = ''
+  const abortJson = scriptReply(abortAnswer.answer)
+  check.run(
+    'lw_script: 跑着跑着被取消 → 停在那一步、cancelled=true、第 2 步没跑, 那一下等它落地',
+    abortJson.stoppedAt === 1
+      && abortJson.cancelled === true
+      && scriptCalls.includes('tap')
+      && !scriptCalls.includes('key'),
+    `got ${JSON.stringify({ stoppedAt: abortJson.stoppedAt, cancelled: abortJson.cancelled })}`
+      + ` / ${JSON.stringify(scriptCalls)}`,
+  )
+
+  // ㉕ 探索收摊那条判据有真值 (原来只 grep 源码 = 假绿)
+  // `between` 收的是"两段之间", 不含收尾那个 `}`: 拼回去才是一整支函数
+  const stoppedBody = `${between(pluginSource, 'function scriptRunStopped(exec) {', '\n}\n')}\n}`
+  // 造出来的那一支要用桩的 `sessionIdOf` / `exploreRun` 先 bind, 再拿一个空 exec 真跑一次
+  const runStopped = (explore, session = 's1') => new Function(
+    'sessionIdOf',
+    'exploreRun',
+    `${stoppedBody}\nreturn scriptRunStopped`,
+  )(() => session, explore)({})
+  const stoppedOver = runStopped({ session: 's1', over: true, steps: 0, stepLimit: 60 })
+  const stoppedBudget = runStopped({ session: 's1', over: false, steps: 60, stepLimit: 60 })
+  const stoppedOpen = runStopped({ session: 's1', over: false, steps: 5, stepLimit: 60 })
+  const stoppedOther = runStopped({ session: 's2', over: true, steps: 60, stepLimit: 60 })
+  check.run(
+    'lw_script: 探索收摊那条判据真跑一遍 (收摊 / 步数用完 / 正常 / 不是这一场)',
+    stoppedOver !== '' && stoppedBudget !== '' && stoppedOpen === '' && stoppedOther === '',
+    `got ${JSON.stringify({ stoppedOver, stoppedBudget, stoppedOpen, stoppedOther })}`,
+  )
+
+  // ㉖ 插件再 apply 一次, 闸不翻倍 (原来每跑一次 push 一次 → 每步过两道闸、审计翻倍)
+  const auditLinesNow = () => (existsSync(auditPath)
+    ? readFileSync(auditPath, 'utf8').split('\n').filter(Boolean).length
+    : 0)
+  const auditBefore = auditLinesNow()
+  plugin.apply(ctx)
+  mkdirSync(dirname(simPath), { recursive: true })
+  writeFileSync(simPath, JSON.stringify({ proactive: { acting: 'full' } }), 'utf8')
+  await new Promise((resume) => setTimeout(resume, 3_200))
+  scriptCalls = []
+  scriptRows = []
+  scriptQuiet = false
+  await script({ op: 'run', name: '审计' }, { context: proactiveContext })
+  const auditAfter = await waitFor(() => {
+    const lines = auditLinesNow()
+    return lines >= auditBefore + 3 ? lines : null
+  })
+  check.run(
+    'lw_script: 插件再 apply 一次闸也不翻倍 (3 步还是 3 行审计, 不是 6)',
+    auditAfter === auditBefore + 3,
+    `got ${auditBefore} → ${auditAfter}`,
   )
 } finally {
   scriptServer.close()
