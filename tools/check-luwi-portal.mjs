@@ -3412,7 +3412,7 @@ if (refsSource === '' || bubbleSource === '') {
   // 2026-11-22: 卡片那张黑幕**不许吃掉卡片外的点击** —— 终端的出口是头栏那颗「对话」,
   // 少了 `pointer-events:none` 真机上点它纹丝不动 (卡片自己再收回可点)
   expect('client.js', client, 'background:rgba(0,0,0,.72);pointer-events:none}')
-  expect('client.js', client, '.lwp-term-card{width:100%;max-width:360px;border-radius:20px;padding:20px 18px 16px;')
+  expect('client.js', client, '.lwp-term-card{width:100%;max-width:360px;min-height:196px;border-radius:20px;padding:20px 18px 16px;')
   expect('client.js', client, 'color:#e8e8e8;pointer-events:auto;')
   expect('client.js', client, "els.termPair.onclick = function () { call('portalTerminalPair') }")
   // 2026-11-22 (主人: "在没有配对时扫码配对下加一个「去给PC装luwi终端」")
@@ -4725,6 +4725,17 @@ expect('人格卡有「指代带图守则」一节', cardMd, '## 指代带图守
 expect('守则认得指代词', cardMd, '这个 / 这张 / 刚才那张')
 expect('守则指向最近一张用户发来的图', cardMd, '最近一张用户发来的图')
 expect('无图时先说没有, 不带空图', cardMd, '不带空图')
+
+// ── 第三十四节: 终端那张卡的状态与动作层次 (2.8.1 #F9) ─────────────────────────
+//
+// 每一档有自己的 data-state; 只有「配对过了但没应答」那档给重试, 探测中置灰; 读屏靠两个 aria id.
+expect('终端卡按档写 data-state', client, "els.termGate.setAttribute('data-state'")
+expect('在线那一档记 online', client, "said.state === '' ? 'online' : said.state")
+expect('没应答那一档才给重试', client, "els.termRetry.hidden = !(said.state === 'offline' && said.probe === true)")
+expect('探测中重试置灰', client, 'els.termRetry.disabled = said.probe === true')
+expect('读屏标题 id', client, "aria-labelledby', 'lwp-term-title'")
+expect('读屏正文 id', client, "aria-describedby', 'lwp-term-body'")
+expect('卡的固定最小高 (换档不跳)', client, 'min-height:196px')
 
 // ── 读数 ──────────────────────────────────────────────────────────────────────
 
