@@ -46,6 +46,10 @@ internal object PortalMenu {
         val on: Boolean = false,
         val enabled: Boolean = true,
         val children: List<Item> = emptyList(),
+        /** 行尾那枚小字 (2.8.1 #F6): 空串 = 不画 */
+        val badge: String = "",
+        /** 要不要留一格缩略 (2.8.1 #F6): 只有正在看的那一块留 */
+        val thumb: Boolean = false,
     )
 
     /** 抽屉里那一份现算的清单; 顺带写进回执 */
@@ -93,6 +97,8 @@ internal object PortalMenu {
                             summary = row.summary,
                             on = row.on,
                             enabled = row.enabled,
+                            badge = row.badge,
+                            thumb = row.thumb,
                         ),
                     )
                 }
@@ -214,6 +220,8 @@ internal object PortalMenu {
         put("summary", item.summary)
         put("on", item.on)
         put("enabled", item.enabled)
+        if (item.badge.isNotEmpty()) put("badge", item.badge)
+        if (item.thumb) put("thumb", true)
         if (item.children.isNotEmpty()) put("children", JSONArray().also { kids ->
             item.children.forEach { kids.put(encodeItem(it)) }
         })
