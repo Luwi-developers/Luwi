@@ -2801,6 +2801,56 @@ const TOOLS = [
   }),
 
   defineTool({
+    // 2.8.1 #F7: 「问这一屏」—— 一次答完, 不落探索态, 不写探索账本
+    name: 'lw_ask_screen',
+    description:
+      'Answer "what is on this screen" in one call: read that screen\'s control tree and its '
+      + 'on-device OCR, drop password fields, and answer with what is there. This does not start '
+      + 'an exploration and writes nothing to disk, so it is safe to use while the user is looking '
+      + 'at the phone. Name the screen with displayId when the device has more than one; display 0 '
+      + "is the phone's own screen.",
+    parameters: {
+      displayId: {
+        type: 'integer',
+        description: "Which screen to read; defaults to the phone's own (display 0)",
+      },
+      note: NOTE,
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      const displayId = Number.isInteger(args?.displayId) ? args.displayId : 0
+      let nodes = []
+      try {
+        const tree = await call('ui', { displayId })
+        nodes = Array.isArray(tree?.nodes) ? tree.nodes : []
+      } catch (_treeRefused) {
+        nodes = []
+      }
+      let lines = []
+      try {
+        const read = await call('ocr', { displayId })
+        lines = Array.isArray(read?.lines) ? read.lines : []
+      } catch (_ocrRefused) {
+        lines = []
+      }
+      const readable = nodes.filter((node) => node && node.password !== true)
+      const sensitive = nodes.length - readable.length
+      console.log(`LwScreenAsk: displayId=${displayId} nodes=${readable.length} ocr=${lines.length} sensitive=${sensitive}`)
+      const said_ = readable.slice(0, 40)
+        .map((node) => String(node.text ?? node.label ?? '').trim())
+        .filter((text) => text !== '')
+        .map((text) => `- ${text}`)
+        .join('\n')
+      const seen = lines.slice(0, 20).map((line) => String(line.text ?? line).trim()).filter(Boolean).join(' / ')
+      const head = `这一屏（displayId ${displayId}）读到 ${readable.length} 个控件、${lines.length} 行文字`
+      return said(`${head}：\n${said_}${seen === '' ? '' : `\nOCR: ${seen}`}`, args?.note)
+    },
+  }),
+
+  defineTool({
     name: 'lw_wait_text',
     description:
       'Wait until a screen **shows** the given text, reading the pixels with the on-device OCR, '

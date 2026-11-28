@@ -2143,4 +2143,20 @@ try {
   delete process.env.LW_CHANNEL_TOKEN
 }
 
+// 2.8.1 #F7: 「问这一屏」是一个只读工具 —— 存在、写明不落探索态、读的是控件树与 OCR 两路
+check.run(
+  '问这一屏: 工具在, 写明只读且不落探索态',
+  pluginSource.includes("name: 'lw_ask_screen'")
+    && pluginSource.includes('does not start ')
+    && pluginSource.includes('an exploration and writes nothing to disk')
+    && pluginSource.includes("const tree = await call('ui', { displayId })")
+    && pluginSource.includes("const read = await call('ocr', { displayId })"),
+  'lw_ask_screen 要在, 并且真的走 ui + ocr 两路, 不是只写一句说明',
+)
+check.run(
+  '问这一屏: 密码字段被剔掉并记数',
+  pluginSource.includes('node.password !== true') && pluginSource.includes('sensitive=${sensitive}'),
+  '问这一屏要把 password 字段剔掉, 读数据里记下剔了几条',
+)
+
 if (!check.done()) process.exit(1)
