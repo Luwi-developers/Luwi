@@ -451,6 +451,9 @@ object PrivilegedBridge {
                 put("longPress", holdMs >= LwServiceProtocol.LONG_PRESS_MS)
                 put("displayId", screen.displayId)
                 put("label", screen.label)
+                // 屏态也交出去 (2026-11-27 审查 blocker): 睡屏上按 WAKEUP 本来就是那条正路,
+                // 所以这一格**不判失败**, 只让调用方看得见 "屏这会儿是睡着的"
+                put("screen", VirtualScreen.displayPower(screen.displayId))
             }
         }
 
@@ -901,6 +904,9 @@ object PrivilegedBridge {
                 put("swiped", true)
                 put("displayId", screen.displayId)
                 put("durationMs", durationMs)
+                // 屏态与 tap 同一格 (2026-11-27 审查 blocker): 睡着的屏收下事件却什么都不做,
+                // 调用方只有这一格能分辨"送了"与"真的落了"
+                put("screen", VirtualScreen.displayPower(screen.displayId))
             }
         }
 
@@ -931,6 +937,8 @@ object PrivilegedBridge {
                 put("displayId", screen.displayId)
                 put("fingers", paths.size)
                 put("durationMs", durationMs)
+                // 与 tap / swipe 同一格: 睡屏上手势也落不下去
+                put("screen", VirtualScreen.displayPower(screen.displayId))
             }
         }
 
@@ -1560,6 +1568,8 @@ object PrivilegedBridge {
     ) = buildJsonObject {
         put("displayId", screen.displayId)
         put("label", screen.label)
+        // 屏态 (2026-11-27 审查 blocker): 打字的回执也要能分辨"写进去了"与"屏睡着没接"
+        put("screen", VirtualScreen.displayPower(screen.displayId))
         put("via", via)
         put("written", written)
         put("text", reading)

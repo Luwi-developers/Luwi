@@ -110,6 +110,8 @@ const screenRefusals = [
   'lw_screen_release', 'lw_ui', 'lw_ui_dump', 'lw_ocr', 'lw_wait_text', 'lw_events_subscribe', 'lw_events_wait',
   'lw_wait_for', 'lw_tap', 'lw_swipe', 'lw_type', 'lw_key', 'lw_key_combo', 'lw_gesture',
   'lw_pinch', 'lw_scroll', 'lw_launch', 'lw_take_photo',
+  // 2.8.1 #54: 跑触摸脚本 = 把上面那一排串起来跑, 整条算在屏上动手
+  'lw_script',
 ]
 check(
   `视频模式: 那 ${screenRefusals.length} 个屏幕类 / 抢相机的工具全被拒`,

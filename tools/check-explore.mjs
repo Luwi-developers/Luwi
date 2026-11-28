@@ -318,7 +318,8 @@ check('提醒只发一次 (置 reminded 再发)', [
 ], [true, true])
 check('guard 一个字符串都不返回 (不做硬闸, D9)', /\n {2}return `/u.test(guard), false)
 check('那道闸与到点那一拍都在 apply 里挂上', [
-  /ctx\.tools\.guard\(exploreStepGuard\)/u.test(host),
+  // 2026-11-25 (#54): 闸统一从 `registerGuard` 挂 —— 插件手里留同一份给 `lw_script` 的每一步重放
+  /registerGuard\(ctx, exploreStepGuard\)/u.test(host),
   /startExploreClock\(ctx\)/u.test(host),
 ], [true, true])
 check('到点那一下先取消再 followup (与双击打断同一条语义)', [
