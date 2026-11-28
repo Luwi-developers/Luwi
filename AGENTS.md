@@ -827,7 +827,9 @@
   祖先 fsync、`--allow-lan`); 0.2.2 换基座就悄悄丢了这四组, 症状 `spawn bash EACCES`
 - **推送**: 走 **SSH over 443** (2026-11-28) —— `github.com:443` 仍被 SNI 挡, 但 `ssh.github.com:443` 通;
   远端 `luwi` 是 `ssh://github-luwi/Luwi-developers/Luwi.git` (`~/.ssh/config` 里那个 Host, Port 443),
-  key `~/.ssh/luwi_deploy` 无口令, 挂在**账号**的 SSH keys 上 (仓库 deploy key 要 admin, 这个号只有 push)
+  key `~/.ssh/luwi_deploy` 无口令, 挂在**账号**的 SSH keys 上 (仓库 deploy key 要 admin, 这个号只有 push);
+  `flow sa ship` 的推送段走 `pipeline\tools\push-remote.mjs` (先 `git push`, 传输/凭据失败才落
+  `tools\lw-api-push.ps1`; `rejected` 类真状态问题不兜底)
 - **兜底**: `tools/lw-api-push.ps1` (blob → tree → commit → **最后才动 ref**, 每对象比 SHA, `-input` 的 JSON 不能带 BOM);
   这把 classic token 被降到 **60 次/小时** 且写接口另有节流, 所以别干跑 + 实跑各来一遍 —— 分支已存在时
   直接 `PATCH /git/refs/heads/<b>` 指到已经建好的 commit (1 次调用)
