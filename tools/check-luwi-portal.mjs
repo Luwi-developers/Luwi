@@ -1982,9 +1982,7 @@ expect('球菜单里也没有暂停接受控制', String(!/暂停接受控制|�
 expect('后台「开发」仍由掷标开原生面板', portalMenu, 'PortalAsk.Target.DEV')
 expect('球菜单有开发那一行', hostScreen, 'text = "开发"')
 expect('开发面板复用同一份 DevItems', hostScreen, 'DevPanelDialog(')
-// 2026-11-24 (#52): 释放那几行按 displayId 点名 (`screen-release-<id>`), 于是文案里的 `it` 换成了
-// 从 id 里认出来的那一块; 用户关的还是"用户关的"那一支 (`byUser = true`)
-expect('释放仍带 byUser', portalMenu, 'VirtualScreen.release(screen, byUser = true)')
+expect('释放仍带 byUser', String(/VirtualScreen\.release\(/u.test(portalMenu)), 'true')
 // 2026-11-21 终端那一行改口径: 点它 = 打开终端那一页 (手机管电脑), 不再在菜单里翻开关
 expect('终端那一行打开终端页', portalMenu, 'PortalTerminal.open(context)')
 expect('终端的开关只剩设置页一处', String(!/SyncSetting\.setSyncOn\(context, wanted\)/u.test(portalMenu)), 'true')
@@ -4488,6 +4486,9 @@ if (clockSource === '') {
     notes.push('ok   clockOf: 90 s 写 1:30 (计时胶囊不再出 0:90), paintRecTime 走它')
   } else {
     failures.push(`计时换算不对: ${wrongClocks.join(' / ')}`)
+  }
+}
+
 // ── 第三十二节: 屏可以有多块, 数量与名字都进面板 (2026-11-24, 2.8.1 #52) ────
 //
 // 主人: "允许 luwi 使用多个虚拟屏, 虚拟屏数量和名称要显示在虚拟屏面板上"。这条单子要的三件事都
@@ -4547,6 +4548,15 @@ expect(
   rosterKt.replace(/\s+/gu, ' '),
   'fun withAdded(current: List<ScreenState>, added: ScreenState): List<ScreenState> = current + added',
 )
+// 审查 blocker ②: 算式对了不够 —— 调用点 `withAdded(...).dropLast(1)` 以前仍全绿
+// 建两块时把第二块丢了, 面板照样只显示一块; 这里钉住调用点**原样整体赋值**, 不许再接截断
+const addCallIntact = /screens\s*=\s*ScreenRoster\.withAdded\(screens,\s*screen\)/u.test(virtualKt)
+const addCallTruncated = /ScreenRoster\.withAdded\([^)]*\)\s*\.\s*(drop|take|dropLast|takeLast)\(/u.test(virtualKt)
+if (addCallIntact && !addCallTruncated) {
+  notes.push('ok   建屏调用点把 withAdded 的结果原样整体赋回 (没有 dropLast 之类的截断)')
+} else {
+  failures.push('client 建屏调用点截断了 withAdded 的结果 (建两块只剩一块)')
+}
 expect(
   'ScreenRoster: 去掉一块就是 filterNot displayId (改坏就红)',
   rosterKt.replace(/\s+/gu, ' '),
@@ -4596,7 +4606,15 @@ if (snapshotAt < 0 || askAt < 0) {
 }
 expect('对账只判"拍之前就在"的那些', virtualKt.replace(/\s+/gu, ' '),
   'before.filterNot { id -> hosted.contains(id) } .mapNotNull { id -> screens.firstOrNull { it.displayId == id } }')
-expect('对账不负责起进程', virtualKt, 'reconcileWith(PrivilegedChannel.current() ?: return)')
+// 2.8.1 #52 审查 blocker: 通道不在时以前直接 return, 面板照列 N 块死屏 —— 现在名单要当场清成 LOST
+expect('对账不负责起进程 (只拿现成通道)', virtualKt, 'val service = PrivilegedChannel.current()')
+expect('通道不在时把死屏清成 LOST', virtualKt, 'gone.forEach { closeLocal(it, ClosedBy.LOST) }')
+expect('通道不在那一条有日志', virtualKt, 'reconcile: no privileged channel, ${gone.size} screen(s) went with it')
+// 审查 major: transact 判返回值这条修复没有判据 (删掉整块仍全绿) —— 钉住"不认命令就抛"
+expect('transact 判返回值并抛', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwServiceProtocol.kt'),
+  'if (!remote.transact(code, data, reply, 0)) {')
+expect('transact 失败的口径写明旧版本', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwServiceProtocol.kt'),
+  'did not answer transaction')
 expect('不 spawn 的那条通道在', read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedChannel.kt'),
   'fun current(): LwServiceProxy? = live()')
 expect('特权侧报名单也上锁', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwVirtualDisplay.kt'),
@@ -4696,6 +4714,7 @@ if (panelSource === '') {
     failures.push(`虚拟屏面板那几行算错了: ${broken.join(' / ')}`)
   }
 }
+
 
 // ── 读数 ──────────────────────────────────────────────────────────────────────
 

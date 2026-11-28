@@ -577,6 +577,12 @@ private fun MenuButton(
     backgroundColor: Color = Color.Unspecified,
     onExpandedChange: ((Boolean) -> Unit)? = null,
 ) {
+    // 2.8.1 #52 审查 major: 球菜单以前直读 `VirtualScreen.screens`，全仓只有 PortalMenu 会 reconcile ——
+    // 特权进程被回收后这里照列死屏，点「释放」只报错。展开这一刻补一次对账，状态回流后 entries 自然重算
+    var menuExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(menuExpanded) {
+        if (menuExpanded) withContext(Dispatchers.IO) { VirtualScreen.reconcile() }
+    }
     OverlayIconCascadingDropdownMenu(
         entries = mainMenu(
             selected = selected,
@@ -589,7 +595,10 @@ private fun MenuButton(
         ),
         modifier = modifier,
         backgroundColor = backgroundColor,
-        onExpandedChange = onExpandedChange,
+        onExpandedChange = { open ->
+            menuExpanded = open
+            onExpandedChange?.invoke(open)
+        },
     ) {
         Icon(
             imageVector = MiuixIcons.Tune,
