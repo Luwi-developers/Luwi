@@ -6164,12 +6164,15 @@ window.__ModuleLoader__.load({
         if (polling) return
         polling = true
         var tries = 0
+        // 开工这一刻先把已有的屏行记下来：这一层**本来就有** 1~3 块屏时，「有屏行」从第一拍就恒真，
+        // 于是建屏成功后一拍都不再问、抽屉永久停在不可点的「正在建…」（审查 blocker，探针 asks=1/renders=0）
+        var before = screenRowIds(screenPanelModel(screensItemOf(call('portalMenu'))))
         var stop = function () { polling = false }
         var tick = function () {
           if (drawer !== 'screen') { stop(); return }
           var panel = screenPanelModel(screensItemOf(call('portalMenu')))
           tries += 1
-          if (screenRowPresent(panel)) {
+          if (screenRowAdded(panel, before)) {
             if (screenPanelSignature(panel) !== screenShown) renderDrawer()
             stop()
             return
@@ -6179,6 +6182,31 @@ window.__ModuleLoader__.load({
           else stop()
         }
         setTimeout(tick, 300)
+      }
+
+      /** 这一层里所有的屏行 id (`screen-<displayId>`) */
+      function screenRowIds(panel) {
+        var rows = panel && Array.isArray(panel.rows) ? panel.rows : []
+        var ids = []
+        for (var i = 0; i < rows.length; i += 1) {
+          if (rows[i] && SCREEN_ROW.test(String(rows[i].id || ''))) ids.push(String(rows[i].id))
+        }
+        return ids
+      }
+
+      /**
+       * 建屏那一拍: 只有**多出来**的屏行才算建成
+       *
+       * 已有 1~3 块时「这一层有屏行」恒真, 拿它当终点会让建屏成功那一拍被当成"早就有了"直接停链
+       * (2.8.1 #F6 审查 blocker)
+       */
+      function screenRowAdded(panel, before) {
+        var now = screenRowIds(panel)
+        var had = Array.isArray(before) ? before : []
+        for (var i = 0; i < now.length; i += 1) {
+          if (had.indexOf(now[i]) < 0) return true
+        }
+        return false
       }
 
       /** 这一层里有没有"屏那一行" (建屏成没成只看这一件事) */

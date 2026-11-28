@@ -4297,11 +4297,30 @@ const signatureMoves = screenPanelSignature !== null && emptyPanel !== null && b
   && screenPanelSignature(emptyPanel) !== screenPanelSignature(buildingPanel)
   && screenPanelSignature(emptyPanel) === screenPanelSignature(emptyPanel)
 const signatureHasState = panelSignatureSource.includes('title') && panelSignatureSource.includes('enabled')
-const pollEarlyStop = pollSource.indexOf('screenRowPresent(panel)') >= 0
-  && pollSource.indexOf('screenRowPresent(panel)') < pollSource.indexOf('screenPanelSignature(panel) !== screenShown')
+// 2.8.1 #F6 审查 blocker: 「这一层有屏行」在已有 1~3 块时恒真, 拿它当终点会让建屏成功那一拍
+// 被当成"早就有了"直接停链 (探针 asks=1/renders=0). 终点改成「**多出来**一块屏行」——
+// 前两拍纯函数真跑 (没变 → false, 多一块 → true), 源码那一侧钉住调用点仍在比签名之前
+const rowIdsSource = sliceFunction('screenRowIds')
+const rowAddedSource = sliceFunction('screenRowAdded')
+const screenRowAdded = rowIdsSource !== '' && rowAddedSource !== ''
+  ? (() => {
+    try {
+      return new Function(`const SCREEN_ROW = /^screen-\\d+$/\n${rowIdsSource}\n${rowAddedSource}\nreturn screenRowAdded`)()
+    } catch {
+      return null
+    }
+  })()
+  : null
+const addedStaysQuiet = screenRowAdded !== null
+  && screenRowAdded({ rows: [{ id: 'screen-2' }] }, ['screen-2']) === false
+const addedSeesNew = screenRowAdded !== null
+  && screenRowAdded({ rows: [{ id: 'screen-2' }, { id: 'screen-3' }] }, ['screen-2']) === true
+const pollEarlyStop = addedStaysQuiet && addedSeesNew
+  && pollSource.indexOf('screenRowAdded(panel, before)') >= 0
+  && pollSource.indexOf('screenRowAdded(panel, before)') < pollSource.indexOf('screenPanelSignature(panel) !== screenShown')
   && pollSource.includes('if (polling) return') && pollSource.includes('tries < 12')
 if (signatureMoves && signatureHasState && pollEarlyStop) {
-  notes.push('ok   [0 块 ②] 签名拼上 title/enabled (建中与复位都算变), 屏一出现就停, 单链封顶 12 拍')
+  notes.push('ok   [0 块 ②] 签名拼上 title/enabled (建中与复位都算变), 只在新屏行出现时停 (已有屏不误停), 单链封顶 12 拍')
 } else {
   failures.push('client.js: 签名不看 title/enabled, 或补拍不提前停/会叠第二条链')
 }
