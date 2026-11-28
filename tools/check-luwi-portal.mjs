@@ -104,15 +104,15 @@ if (/kind === 'tool'|kind === 'reasoning'|turn-process/.test(client)) {
 } else {
   notes.push('ok   client.js 只取 user / assistant / error')
 }
-// **2026-11-08 起这条断言换成"哪一档才画 assistant"**: 原来只查"有没有 tool / reasoning", 而
-// `nodesOf()` 一旦按档分支, 那条就会变成假绿 (它拦不住"luwi 档又把正文画回来")
-// 2026-11-10: 兜底正文只给非 luwi 档 (luwi 档由宿主 turn end 往 jsonl 补一行, 两边逐字同源),
-// 并且钉在它自己那一轮 (`pinnedTo`) —— 新消息进来不再改嫁到最新那条 user 上
-if (client.includes('var assistantFallback') && client.includes('pinnedTo: assistantOwner')
-  && client.includes('var allowFallback = !luwiFlow() || outLines.length === 0')) {
-  notes.push('ok   正文泡只在这一轮没说出时兜底画 (luwi 档交给宿主补句, 非 luwi 档才兜)')
+// **2026-11-28 口径**: 门户不画正文 —— 没开口的轮只出一行 `who: 'note'` 的说明 (不写盘、不进 carried).
+// 旧的三条 (`assistantFallback` / `allowFallback` / `pinnedTo: assistantOwner`) 整段撤掉;
+// 这一条同时拦"把正文画回来"那种回退 (正本 docs/Luwi-推送口径-一个工具-2026-11-28.md)
+if (!client.includes('var assistantFallback') && !client.includes('allowFallback')
+  && !client.includes('pinnedTo: assistantOwner') && client.includes("who: 'note'")
+  && client.includes('var outState = \'idle\'')) {
+  notes.push('ok   正文泡整段撤掉: 没开口的轮只出一行 note (不兜底、不写盘)')
 } else {
-  failures.push('client.js: nodesOf() 里没有兜底那一段 / 或兜底没有按档收紧')
+  failures.push('client.js: 又出现了正文兜底, 或缺了 note / outState 那两段')
 }
 // 她说的话那份 jsonl: 取增量 / 两段水位 / 触发源 (方案 §3.2–3.4)
 expect('client.js', client, 'function loadOut')
@@ -220,19 +220,19 @@ expect('client.js', client, 'width:120px;height:120px;object-fit:contain')
 expect('client.js', client, 'img.style.aspectRatio')
 expect('client.js', client, 'function settleDecode')
 // **发送那一拍** (2026-11-09 主人: "agent 发的信息会合并在一起, 用户发的消息也合并到最上方")
-// 1) 兜底正文只能在**这一轮结束之后**画: 跑着的那一轮画它, 等于把这一轮的多段正文塞进一个气泡
-if (client.includes("if (assistantFallback !== '' && !phaseThinking())")) {
-  notes.push('ok   兜底正文只在一轮结束之后才画 (发送瞬间不再合并成一条)')
+// 1) 2026-11-28 口径: note 那一行只在一轮结束、且 `lw/out` 确认读到之后才画 —— 跑着的那一轮画它,
+//    等于把"还没回"说成"她只在后台说话"
+if (client.includes("if (outState === 'ready' && !phaseThinking()")) {
+  notes.push('ok   note 那行只在一轮结束、且 lw/out 读到之后才画')
 } else {
-  failures.push('client.js: 兜底正文没受 phaseThinking() 约束 —— 发送瞬间会把这一轮的话合并成一个气泡')
+  failures.push('client.js: note 没受 outState / phaseThinking() 约束')
 }
-// 2026-11-10: 宿主没写 lw_say 时会补一行 jsonl, 它可能还在 gapMs 里排队 —— 已取到就算"她说了",
-// 否则兜底先画一句、随后又冒出一个气泡, 同一句话画两遍
+// 2026-11-28 口径: 已取到、还没放出的行也算"她说了" —— 否则 note 会与真气泡并存
 if (client.includes('Number(outLines[s].at) >= lastUserTime) spoke = true')
   && !client.includes('releasedIds[outLines[s].seq] === true && Number(outLines[s].at) >= lastUserTime')) {
-  notes.push('ok   已取未放的 jsonl 行也算"她说了" (兜底不与真行并存)')
+  notes.push('ok   已取未放的 jsonl 行也算"她说了" (note 不与真气泡并存)')
 } else {
-  failures.push('client.js: 兜底闸还只看已放出的行 —— 宿主补的那一行会让同一句画两遍')
+  failures.push('client.js: note 的闸还只看已放出的行')
 }
 // 2) 排序: 按「轮」排 (orderTimeline) —— 缺时间的 user 沉到最后, 同毫秒算上一轮, 不再用 sortAt
 // running max (那一条会把刚发出去的消息排到她上一句回复上面)
@@ -1357,6 +1357,16 @@ if (hostMark !== null && hostMark === clientMark) {
 } else {
   failures.push(`开场记号对不上: host-plugin ${String(hostMark)} / client.js ${String(clientMark)}`)
 }
+// 2026-11-28 (R6): 探索场也要有自己那一行, 两侧逐字相同; 摘要只留文件名, 不许把沙盒绝对路径画进气泡
+const hostExploreMark = grab(hostPlugin, /const EXPLORE_START_MARK = '([^']+)'/)
+const clientExploreMark = grab(client, /var EXPLORE_START_MARK = '([^']+)'/)
+if (hostExploreMark !== null && hostExploreMark === clientExploreMark
+  && /text\.indexOf\(EXPLORE_START_MARK\) === 0/.test(client)
+  && /summaryName = summary === '' \? '' : summary\.split/.test(hostPlugin)) {
+  notes.push(`ok   探索场开工说明也认得出 (${hostExploreMark}), 摘要只留文件名`)
+} else {
+  failures.push(`探索场记号对不上或缺了 basename: host-plugin ${String(hostExploreMark)} / client.js ${String(clientExploreMark)}`)
+}
 expect('client.js', client, 'function isProactiveStart')
 expect('client.js', client, 'function proactiveNew')
 expect('client.js', client, 'function echoItemOf')
@@ -1373,6 +1383,13 @@ if (/switchTo\([^)]*'proactive'/u.test(client) || client.includes('switchTo(run.
 }
 expect('client.js', client, 'loadEcho(true)')
 expect('client.js', client, "call2('portalOut', echoSession, echoNext)")
+// 2026-11-28 (R3): 取过的 seq 不再取 (照 loadOut 的 seenSeq 一套), 换回 A→B→A 是续取不是重取
+if (client.includes('var echoSeen = {}') && client.includes('if (seen[seq] === true) continue')
+  && client.includes('echoFloor[run.session]') && client.includes('echoIds[echoId] === true')) {
+  notes.push('ok   主动场那几句按 seq / id 去重 (A→B→A 不会多一份)')
+} else {
+  failures.push('client.js: 主动场的 echo 又没去重 (R3 回退)')
+}
 // 回前台先补一次全量: 本场与那一场各取一遍
 const visibleSource = takeFunction('onVisible')
 if (visibleSource !== '' && visibleSource.includes('loadOut(true)') && visibleSource.includes('loadEcho(true)')
@@ -1412,13 +1429,18 @@ if (startSource === '') {
     return parts.join('\n')
   }
   const mark = clientMark === null ? '' : clientMark
+  const exploreMark = clientExploreMark === null ? '' : clientExploreMark
   const isProactiveStart = new Function(
-    'textOf', 'PROACTIVE_START_MARK', `${startSource}\nreturn isProactiveStart`,
-  )(textOfBlocks, mark)
+    'textOf', 'PROACTIVE_START_MARK', 'EXPLORE_START_MARK', `${startSource}\nreturn isProactiveStart`,
+  )(textOfBlocks, mark, exploreMark)
   const startText = `${mark}, 不是主人刚说的话.\n\n启动顺序: 最新探索摘要 -> 记着的事 -> 决定要不要开口.`
+  const exploreText = `${exploreMark}\n先看屏再查课: 开场 lw_screen\n\n预算: 30 分钟 / 60 步`
   const cases = [
     ['带 via: proactive 的那一条', { kind: 'user', source: { kind: 'user', via: 'proactive' }, content: [{ type: 'text', text: '看看今天' }] }, true],
     ['老会话 (没有那个记号, 只有开场白本身)', { kind: 'user', source: { kind: 'user', via: 'voice' }, content: [{ type: 'text', text: startText }] }, true],
+    // 2026-11-28 (R6): 探索场的开工说明也不是主人说的
+    ['探索场那一整段开工说明', { kind: 'user', source: { kind: 'user', via: 'explore' }, content: [{ type: 'text', text: exploreText }] }, true],
+    ['老探索场 (没有 via, 只有那一行)', { kind: 'user', source: { kind: 'user', via: 'voice' }, content: [{ type: 'text', text: exploreText }] }, true],
     ['主人自己发的一句', { kind: 'user', source: { kind: 'user', rpcId: 'rpc-1' }, content: [{ type: 'text', text: '在吗' }] }, false],
     ['球上转进来的一句 (via: voice)', { kind: 'user', source: { kind: 'user', via: 'voice' }, content: [{ type: 'text', text: '帮我看看今天的日程' }] }, false],
     ['开场白只是被引用在句子中间', { kind: 'user', content: [{ type: 'text', text: `他说 ${startText}` }] }, false],
@@ -2035,12 +2057,15 @@ expect('host-plugin', hostPlugin, 'wakeTopicFor(before, await readWishes()')
 expect('host-plugin', hostPlugin, 'wakeStartLine(chosen.text, chosen)')
 
 // 应声要**排在投第一句之前**: 气泡先到, 模型那一轮后到 —— 反过来就又要等模型
+// 2026-11-28: 开头多了"当天复用"那一支, 所以只看 create 之后的新开路径
 const startAt = hostPlugin.indexOf('async function startProactive(ctx, options = {}) {')
 const startEnd = startAt < 0 ? -1 : hostPlugin.indexOf('\n}\n', startAt)
 const startBody = startAt < 0 || startEnd < 0 ? '' : hostPlugin.slice(startAt, startEnd + 3)
-const openAt = startBody.indexOf('openRow = await lwOutAppend(sessionId')
-const deliverAt = startBody.indexOf('await deliverToBall(')
-if (startBody === '' || openAt < 0 || deliverAt < 0 || openAt > deliverAt) {
+const createdAt = startBody.indexOf('const sessionId = String(created.sessionId)')
+const freshBody = createdAt < 0 ? '' : startBody.slice(createdAt)
+const openAt = freshBody.indexOf('const openRow = await writeOpenLine(sessionId)')
+const deliverAt = freshBody.indexOf('await deliverToBall(')
+if (freshBody === '' || openAt < 0 || deliverAt < 0 || openAt > deliverAt) {
   failures.push('startProactive: 应声没有先落盘 (openLine 那一句要排在 deliverToBall 之前)')
 } else {
   notes.push('ok   应声先落进 lw/out 再开轮 (3 s 内那颗气泡不靠模型)')
@@ -2104,7 +2129,8 @@ expect('client.js', client, 'watchWake()')
 expect('client.js', client, '她这就说')
 // `run` 只有最新一场: 连点三次时中间那一场靠宿主记的 `recent` 补 (2.8.1 #8)
 expect('host-plugin', hostPlugin, 'recent: proactiveRecent.slice(-PROACTIVE_RECENT_MAX)')
-expect('host-plugin', hostPlugin, 'proactiveRecent.push({ session: sessionId, startedAt, via })')
+expect('host-plugin', hostPlugin, 'rememberRecent(sessionId)')
+expect('host-plugin', hostPlugin, 'proactiveRecent.push(one)')
 expect('host-plugin', hostPlugin, 'Array.isArray(record?.recent) ? record.recent : []')
 expect('PortalBridge.kt', portalBridge, 'optJSONArray("recent")')
 expect('client.js', client, 'adoptProactiveRuns(run) === 0')
@@ -2206,10 +2232,11 @@ if (splitSource === '' || itemSource === '') {
 expect('PortalBridge.kt 探索卡读 ExploreTask', portalBridge, 'ExploreTask.read(context)')
 expect('PortalBridge.kt 预算读 ExploreSchedule.plan', portalBridge, 'ExploreSchedule.plan(context)')
 expect('PortalBridge.kt 探索读数带 steps', portalBridge, 'put("steps", plan.steps)')
-if (portalBridge.includes('put("nextAt"') || portalBridge.includes('put("schedule"')) {
-  failures.push('PortalBridge.kt: 还在报 schedule / nextAt (排期已撤, 那是假读数)')
+// 2026-11-28: 假排期撤了, 但 `nextAt` 是判断层写下的**真**读数 (下一拍), 允许报
+if (portalBridge.includes('put("schedule"') || portalBridge.includes('proactive-schedule')) {
+  failures.push('PortalBridge.kt: 还在报排期的假读数 (schedule / proactive-schedule)')
 } else {
-  notes.push('ok   PortalBridge 不再报 schedule / nextAt')
+  notes.push('ok   PortalBridge 不再报假排期 (nextAt 是判断层的真读数)')
 }
 expect('PortalBridge.kt 探索读数带 running', portalBridge, 'put("running", ExploreTask.running(context) != null)')
 expect('PortalBridge.kt 摘要取目录里最新那份', portalBridge, 'lwFile("explore").listFiles()')

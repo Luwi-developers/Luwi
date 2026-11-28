@@ -198,16 +198,17 @@ if (source.includes('return mergeTimeline(carried, orderTimeline(users, rows, ex
   failures.push('client.js: nodesOf 没走 mergeTimeline (记录那一段会整组压在她的消息上面)')
 }
 
-if (source.includes('var allowFallback = !luwiFlow() || outLines.length === 0')) {
-  notes.push('ok   兜底正文: luwi 档不再兜 (宿主补句同源), 非 luwi 才兜')
+// 2026-11-28 口径: 正文兜底整段撤掉 —— 没开口的轮只出一行 `note`, 钉在它自己那一轮 (`pinnedTo`)
+if (source.includes('who: \'note\'') && !source.includes('var assistantFallback')) {
+  notes.push('ok   没开口的轮只出一行 note (正文不再兜底)')
 } else {
-  failures.push('client.js: 兜底正文没有按档收紧')
+  failures.push('client.js: 又出现了正文兜底, 或缺了 note 那一支')
 }
 
-if (source.includes('pinnedTo: assistantOwner')) {
-  notes.push('ok   兜底行钉在 assistantOwner (不再挂到最后一条 user 上)')
+if (source.includes('pinnedTo: repliedOwner')) {
+  notes.push('ok   note 钉在它自己那一轮 (不再挂到最后一条 user 上)')
 } else {
-  failures.push('client.js: 兜底行仍会改嫁到新消息')
+  failures.push('client.js: note 那一行仍会改嫁到新消息')
 }
 
 // ── 六、门户记录与本场那条线按时间合并 (2026-11-14) ─────────────────────────

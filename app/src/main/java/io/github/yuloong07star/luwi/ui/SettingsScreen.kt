@@ -4180,6 +4180,20 @@ internal fun ProactiveItems() {
             }
         },
     )
+    // 真读数 (2026-11-28, R7/#7 + R10): 下一拍与今日开口都读宿主写的 `router.json` ——
+    // 界面只许显示真的会发生的那一拍, 不再算一个"本可以"的时刻
+    PlaceholderItems(
+        when {
+            !tickOn -> stringResource(R.string.settings_router_tick_off)
+            reading.routerNextAt <= 0L -> stringResource(R.string.settings_router_tick_waiting)
+            else -> stringResource(
+                R.string.settings_router_tick_state,
+                reading.routerTodaySpoken,
+                reading.routerCap,
+                clockStamp(reading.routerNextAt),
+            )
+        },
+    )
     // 主动场能做什么 (2026-11-10, 方案 `docs/Luwi-主动场硬闸与解闸开关-方案-2026-11-10.md` §4):
     // 落 `sim.json` 的 `proactive.acting`, 宿主那道三表硬闸读它, 改完 3 秒内生效.
     // **三档并成一行** (主人 2026-11-10: "三权限合成一行, 点击那行后弹出弹窗选择"):

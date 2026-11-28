@@ -244,6 +244,12 @@ export function apply(ctx) {
   } catch (error) {
     warn(ctx, `the explore budget was not started: ${error?.message ?? error}`)
   }
+  // 主动开口的节拍 (2026-11-28, R10): 宿主活着就走; AlarmManager 那条路照旧, 只当额外触发源
+  try {
+    startProactiveClock(ctx)
+  } catch (error) {
+    warn(ctx, `the judgement clock was not started: ${error?.message ?? error}`)
+  }
 
   // 主动对话那一场的三表硬闸 (2.8.0 B4-a 的 13-4, 2026-11-10 扩成三表三档): A 屏 / B 写动 /
   // C 命令按 `sim.json` 的 `proactive.acting` 判, 缺省 `remind` 全拒 —— "那一场能做什么"不再只靠
@@ -3584,34 +3590,8 @@ const TOOLS = [
   // 它们的共同点是不需要特权: 应用那一侧用 Context 自己做, 走桥只是为了把结果按同一套协议送回来。
   // 所以每个工具就是一行 `simpleTool` —— 参数表照实写, 说明里说清"什么情况下它做不到"
 
-  simpleTool(
-    'lw_notify',
-    'Post a notification on the phone, optionally vibrating or coming up as a banner. Use it to tell'
-    + ' the person holding the device something they should see outside this app - a job finished, a'
-    + ' decision is waiting. The same notification id is reused, so a second call replaces the first'
-    + ' rather than stacking; tapping it brings Luwi to the front. Needs the notification'
-    + ' permission, and says so if it is missing. **banner is a permission of its own**: since'
-    + ' Android 14 a full-screen intent has to be granted by hand, so the answer says whether the'
-    + ' banner will actually appear rather than assuming it. The channel is read back too - it is'
-    + ' created at high importance, but only the user can change that afterwards, and a channel the'
-    + ' user has turned down does not banner.',
-    'notify',
-    {
-      title: { type: 'string', required: true, description: 'The notification title, one short line' },
-      text: { type: 'string', required: true, description: 'The notification body' },
-      vibrateMs: {
-        type: 'integer',
-        description: 'Vibrate for this many milliseconds as well (up to 3000). Needs the vibration'
-          + ' permission, which the device grants on its own at install',
-      },
-      banner: {
-        type: 'boolean',
-        description: 'Also give it a full-screen intent, so it comes up over whatever is on the'
-          + ' screen (and over the lock screen). For something worth interrupting a person for;'
-          + ' whether it is allowed is a separate switch the user owns',
-      },
-    },
-  ),
+  // `lw_notify` 2026-11-28 下线: "她的话"只有一条路 (`lw/out`), 通知是它的第三个听众
+  // (正本 `docs/Luwi-推送口径-一个工具-2026-11-28.md`); 应用侧的 `LwNotify.notify` 只留给插件能力
 
   simpleTool(
     'lw_notifications',
@@ -5660,7 +5640,6 @@ const TOOLS = [
       if (written.length === 0) {
         throw new Error(`nothing reached the conversation: ${problems.join('; ') || 'nothing to say'}`)
       }
-      noteTurnOut(session, written.length)
       // 图与文件会占地方, 清理规则与发图一起交 (§4.5): 超过 10 场或 512 MB 就从最旧的整场删
       if (images.length > 0 || files.length > 0) void lwOutSweep()
       // 一次说好几句时, 朗读等它们按各自 `gapMs` 上完屏再开口 (见 lwSpeakLine 的 [waitMs])
@@ -9580,6 +9559,8 @@ async function sayToConversation(sessionId, fields) {
   const id = String(sessionId ?? '').trim()
   if (id === '') throw new Error('there is no conversation to speak into')
   const row = await lwOutAppend(id, fields)
+  // 桌面上那一格也读同一句 (2.7.8 批次 6): 它是第四个听众, 不是第四条通道 —— 读的是这里写下的字
+  if (fields?.kind === 'text' && typeof fields.text === 'string') void writeDesktopChat('assistant', fields.text)
   console.log(`luwi-channel: said one ${fields?.kind ?? 'text'} line #${row.seq} into ${id}`)
   return row
 }
@@ -10432,6 +10413,21 @@ function lwLoopback(address) {
 }
 
 /**
+ * 这一条请求的 `Host` 头是不是本机 (2026-11-28, R7-③)
+ *
+ * **只判回环地址不够**: 开着「局域网访问」时, 同网段的人也能连上宿主, 而 `/lw-out` 那条前缀
+ * 只认"两端都是回环"—— 反代 / DNS rebinding 之后这条判据会被绕开. 所以再认一次 `Host`:
+ * 只允许 `127.0.0.1[:port]` / `localhost[:port]` / `[::1][:port]`.
+ *
+ * 判据与同步插件里 `lib/loopback.mjs` 的 `isLocalRequest` 同一套写法, 这里不另起一份规则
+ */
+function lwLocalHost(req) {
+  const host = String(req?.headers?.host ?? '').trim().toLowerCase()
+  if (host === '') return false
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/u.test(host)
+}
+
+/**
  * 主人从门户传上来的那一片 (`<工作区>/lw-in`)
  *
  * 与 `PortalBridge.portalStash` 落的**同一个目录** (那一侧是 `Workspace.resolve().directory + lw-in`):
@@ -10460,7 +10456,7 @@ async function serveLwOut(req, res) {
     reply(405, 'only GET and HEAD', { 'Cache-Control': 'no-store', Allow: 'GET, HEAD' })
     return
   }
-  if (!lwLoopback(req.socket?.remoteAddress) || !lwLoopback(req.socket?.localAddress)) {
+  if (!lwLoopback(req.socket?.remoteAddress) || !lwLoopback(req.socket?.localAddress) || !lwLocalHost(req)) {
     // 对局域网上的人来说这条前缀就是不存在 (一个字都不解释)
     reply(404, 'not found')
     return
@@ -11195,20 +11191,33 @@ function stripThinking(text) {
 const BALL_SILENT_PRESETS = new Set(['explore', 'luwi'])
 
 /**
- * 这一轮她真的往显示流里说了几条 (`lw_say` 落的行)
- *
- * 只服务一件事: **turn end 还要不要补那一句**。已经说过 (计数 > 0) 就不再推 `op=reply` —— 球与门户
- * 读的是同一份 jsonl, 再推一遍就是"球多出来一句" (2026-11-10 主人报的那条)。`turn/start` 清零,
- * 进程重启丢了就丢了 (最多多补或少补一句, 不影响已落盘的行)
+ * 这一轮是从哪一刻开始的 (`turn/start` 的 `event.time`) —— 只服务一件事: turn end 判"她这一轮
+ * 自己开口了没有". 2026-11-28 口径: 没开口就**不补行**, 只在日志里留一行读数; 门户那一侧给一行极淡
+ * 的说明 (见 `docs/Luwi-推送口径-一个工具-2026-11-28.md`)
  */
-const turnOutCount = new Map()
+const turnStartAt = new Map()
 
-/** `lw_say` 真的落了行时记一笔 (一次可能落好几行) */
-function noteTurnOut(sessionId, lines) {
+/** `lw_say` / `sayToConversation` 落的行都以 `at` 单调写盘, 所以尾行就够判 */
+async function noteSilentTurn(ctx, sessionId, turnStart, text) {
   const id = typeof sessionId === 'string' ? sessionId : ''
-  const count = Number(lines) || 0
-  if (id === '' || count <= 0) return
-  turnOutCount.set(id, (turnOutCount.get(id) ?? 0) + count)
+  if (id === '' || typeof turnStart !== 'number') return false
+  try {
+    const path = lwOutPath(id)
+    if (path === null) return false
+    const raw = await readFile(path, 'utf8')
+    const lines = raw.split('\n').filter((one) => one.trim() !== '')
+    if (lines.length === 0) return true
+    const tail = JSON.parse(lines[lines.length - 1])
+    if ((Number(tail?.at) || 0) >= turnStart) return false
+    console.warn(
+      `luwi-channel: this turn said nothing of its own (${id.slice(0, 8)},`
+        + ` ${Array.from(String(text ?? '')).length} chars in the body)`,
+    )
+    return true
+  } catch (error) {
+    ctx?.logger?.debug?.(`the silent-turn reading failed: ${error?.message ?? error}`)
+    return false
+  }
 }
 
 /* ── 判断层: 这一刻要不要开口 (2026-11-07, 球是门户) ─────────────────────── */
@@ -13503,8 +13512,8 @@ function startReadAloud(ctx) {
       // **新一轮 = 上一轮的朗读到此为止** (2026-11-10, 方案 §4.5): 只置标志 + 清队, 正在念的那一段
       // 念完才停 —— 切半句比多说一句更糟。这里不 await: 它是 emit 钩子, 而"停下"不该挡住这一轮
       pending.delete(session.id)
-      // 这一轮的"她说了几条"从零开始 (turn end 的补句闸看它)
-      turnOutCount.delete(session.id)
+      // 这一轮从哪一刻开始 (turn end 判"她这一轮自己开口了没有", 不补行)
+      turnStartAt.set(session.id, Number(event.time) || Date.now())
       void call('speak', { op: 'cancel' }).catch((error) => {
         ctx.logger?.debug?.(`the pending read-aloud was not cancelled: ${error?.message ?? error}`)
       })
@@ -13546,30 +13555,11 @@ function startReadAloud(ctx) {
       return
     }
     const speakable = policy.text
-    // **这一轮已经用 `lw_say` 说过话就不再推一遍** (2026-11-10): 球与门户读同一份 jsonl, `op=reply`
-    // 再来一句整轮的话就是"球上多一句 / 合成一句" —— 只有一条都没说时才补, 而且补进 jsonl,
-    // 于是两边看到的是同一行 (写不进去才退回球那条老通道)
-    const saidLines = turnOutCount.get(session.id) ?? 0
-    turnOutCount.delete(session.id)
-    if (saidLines === 0) {
-      // `at` 钉在**轮尾这一刻** (`event.time`), 不取写盘那一刻: 这一句是 `void` 异步补的, 补得慢一点
-      // 就会比下一条 user 消息还"新", 门户按时间拼轴时会把它排到新消息后面 (2026-11-10 主人报的乱序)
-      void lwOutAppend(
-        session.id,
-        { kind: 'text', text: replyChannelText(speakable) },
-        undefined,
-        Number.isFinite(event.time) ? event.time : undefined,
-      )
-        .then((row) => {
-          void writeDesktopChat('assistant', replyChannelText(speakable))
-          if (row) console.log(`luwi-channel: the reply had no lw_say line, so it was added as #${row.seq}`)
-        })
-        .catch((error) => {
-          // 落不了盘 (没有 DSH_HOME / 盘满): 退回球那条老通道, 至少问一句能看见一眼回答
-          ctx.logger?.warn?.(`the fallback reply was not written: ${error?.message ?? error}`)
-          reportReply(replyChannelText(speakable), session.id)
-        })
-    }
+    // **没走 `lw_say` 的轮次不再补行** (2026-11-28 口径): 正文不是"她说的", 一个字都不落 `lw/out`.
+    // 这里只留一行读数 (哪一场、正文多少字), 屏上那一行极淡的说明由门户自己画 —— 见推送口径正本
+    const turnStart = turnStartAt.get(session.id)
+    turnStartAt.delete(session.id)
+    void noteSilentTurn(ctx, session.id, turnStart, speakable)
     // 设置页那个「自动朗读回答」关掉之后就不念 —— 开关在应用那一侧 (它与音色/语速放在一起),
     // 所以这里先问一句。**读不到设定时照念**: 桥出错不该让这个功能静默消失, 只记一行
     void call('speak', { op: 'status' })
@@ -13673,59 +13663,11 @@ async function writeDesktopChat(who, text) {
 }
 
 /**
- * 推给浮标那块框的正文
- *
- * **2000 字是留的余量**: 应用那侧 `BoxView.render` 的硬上限是 5000, 超过它光标会落到截断前的长度上
- * 越界崩 (2026-10-14 真机: 对端那句长回答把应用每 100 秒崩一次)。框本来就是"看一眼回答"的地方,
- * 截了不丢信息 —— 完整的还在会话里
- */
-function replyChannelText(text) {
-  const line = String(text ?? '').trim()
-  return line.length <= 2000 ? line : `${line.slice(0, 2000)}…`
-}
-
-/**
- * 把一句回答推回浮标那个输入通道 (主人 2026-10-05: "回复结果也传此通道")
- *
- * **这一条从 2026-11-22 起只是降级路**: 她说话的正路是 [sayToConversation] → `lwOutAppend` → `lw/out`
- * 那一份 jsonl (门户 / 球 / 通知三端各自读它). `overlay op=reply` 只在 turn end 补行**写不进 jsonl**
- * (没有 DSH_HOME / 盘满) 时才被调用 —— 它不是第二条通道, 平时一句都不走这里
- *
- * 与「正在想」那一句同一个去向 (`overlay` 那一个通道方法), 只是 op=reply: 应用那侧把它画进那块
- * 650 px 的文字框里 —— 问与答落在同一块框, 眼睛不必在浮标与页面之间来回找
- *
- * **通道没开着时那一句不丢**: 服务那边记着它 ([OverlayState.pendingReply]), 主人下次把通道张开
- * 时补上 (问完就去别的应用里是常态, 而"回来时回答不见了"是最让人恼火的那种丢)
- *
- * **`session` 是那条回复是哪一场发来的** (2026-10-06 加): 应用那一侧的回复框记住它, 之后从框里
- * 发出去的话就点名投回这一场 (见 `voiceTargetCandidates` 的第一条判据) —— 少了它, "接着回答"就只能
- * 靠那笔账撞运气
- *
- * 推不出去只记一行: 没装应用 / 应用在后台被杀掉的时候它本来就没有落脚处, 而不是一条要报给模型的错
- */
-function reportReply(text, session) {
-  const line = String(text ?? '').trim()
-  if (!line) return
-  const from = String(session ?? '').trim()
-  // 桌面上那一格也要看得见这一句 (2.7.8 批次 6): 与推给浮标那块框是**同一句**, 只是去向不同 ——
-  // 写不进去不影响下面那一跳, 所以两条互不等待
-  void writeDesktopChat('assistant', line)
-  void call('overlay', { op: 'reply', text: line, ...(from ? { session: from } : {}) })
-    .then((answer) => {
-      voiceReading.reply = { at: Date.now(), characters: line.length, channel: answer?.channel === true }
-    })
-    .catch((error) => {
-      voiceReading.replyError = `the reply did not reach the floating channel: ${error?.message ?? error}`
-    })
-}
-
-/**
  * 推一条"不是回答"的话给浮标那块框 (`overlay op=note`)
  *
  * 投递失败这件事实在屏幕上本来一个字都没有, 而主人看到的只是"我说了话, 没有回音" —— 这一批里最难查
  * 的一条就是这么来的 (2026-10-06: 12 句话卡在队列里, 界面上毫无痕迹). 所以被跳过的句子必须从浮标
- * 那侧说出来: 与 [reportReply] 同一个去向 (`overlay` 那一个通道方法), 只是记号不同, 应用那侧把它
- * 画成一条 `⚠` 提示
+ * 那侧说出来: `overlay op=note` 只画一条 `⚠`, 不是"她说话"那条路
  *
  * 推不出去只记一行: 没装应用 / 球被关掉的时候它本来就没有落脚处, 而不是一条要报给模型的错
  */
@@ -13841,8 +13783,131 @@ async function writeRouterJson(path, payload) {
   }
 }
 
-/** 读 `signals.jsonl` 的尾部若干行 (应用写的, 一行一件事) */
-async function readRouterSignals(path, limit) {
+/* ── 主动开口的节拍 (2026-11-28, R10) ───────────────────────────────────────
+ *
+ * 以前"到点"靠 `AlarmManager` (Kotlin 的 `RouterTick`), 而这台 vivo 会把后台闹钟冻住 —— 真机上
+ * 56 次之后彻底停摆 (`dumpsys alarm` 的 `Reason=frozen`). 现在把节拍搬进**宿主进程**:
+ * `DshHostService` 是前台服务, 进程活着 JS 计时器就走; AlarmManager 那条路照旧留着, 但它只是
+ * 一个额外的触发源 (冷却 30 分钟会挡住重复开口).
+ *
+ * `nextAt` 落 `router.json` (宿主单写): 重启续上, 过期只补一拍. 关着时 60 s 看一眼开关 ——
+ * 于是设置页打开之后最多一分钟就生效, 不用重启 host.
+ */
+
+const ROUTER_GAP_MIN_MS = 25 * 60_000
+const ROUTER_GAP_MAX_MS = 55 * 60_000
+const ROUTER_DAILY_CAP_DEFAULT = 6
+const ROUTER_DAILY_CAP_MIN = 1
+const ROUTER_DAILY_CAP_MAX = 12
+
+/** `sim.json` 整份 (读不到当空对象; 判断层只读它的 `wake` 与 `router` 两段) */
+async function readSimJson() {
+  const home = process.env.DSH_HOME
+  if (!home) return {}
+  return (await readRouterJson(join(home, 'lw', 'sim.json'))) ?? {}
+}
+
+/** 下一次隔多久: 与 Kotlin `RouterTick.gapFor` 同一组数 (sim.json 的 wake 段可改) */
+async function routerGapMs() {
+  const sim = await readSimJson()
+  const rawMin = Number(sim?.wake?.gapMinMs)
+  const rawMax = Number(sim?.wake?.gapMaxMs)
+  const min = Number.isFinite(rawMin) && rawMin > 0 ? rawMin : ROUTER_GAP_MIN_MS
+  const max = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : ROUTER_GAP_MAX_MS
+  const low = Math.min(min, max)
+  const high = Math.max(min, max)
+  return low + Math.floor(Math.random() * Math.max(1, high - low))
+}
+
+/** 每日开口上限 (设置页写 `sim.json.router.dailyCap`, 缺省 6, 夹 1..12) */
+async function routerDailyCap() {
+  const sim = await readSimJson()
+  const raw = Number(sim?.router?.dailyCap)
+  if (!Number.isFinite(raw)) return ROUTER_DAILY_CAP_DEFAULT
+  return Math.min(ROUTER_DAILY_CAP_MAX, Math.max(ROUTER_DAILY_CAP_MIN, Math.floor(raw)))
+}
+
+/** `router.json.budget` 里今天已经说了几句 (跨天自动归零) */
+function routerBudgetOf(state, day) {
+  const raw = state?.budget && typeof state.budget === 'object' ? state.budget : {}
+  const same = String(raw.day ?? '') === day
+  return {
+    day,
+    spoken: same ? Math.max(0, Number(raw.spoken) || 0) : 0,
+    cap: Math.max(0, Number(raw.cap) || 0),
+  }
+}
+
+/** 把下一拍写进 `router.json` (宿主单写; 别的键原样搬回去) */
+async function writeRouterNextAt(next, patch = {}) {
+  const state = (await readRouterJson(routerStatePath())) ?? {}
+  await writeRouterJson(routerStatePath(), { ...state, ...patch, nextAt: next, lastTickAt: Date.now() })
+}
+
+/**
+ * 判断层的节拍器: 开一次 `setTimeout` 链, 到点直接 `routerTick` (不再绕收件箱)
+ *
+ * 三种等待: 关着 → 60 s 后再看; 没排过 / 已过期 → 立刻一拍; 还没到 → 等到那一刻.
+ * 任何一拍失败都按 gap 继续排 (一次投不出去不该把节拍停掉)
+ */
+function startProactiveClock(ctx) {
+  let disposed = false
+  let timer = null
+  const clear = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+  const schedule = (waitMs) => {
+    if (disposed) return
+    clear()
+    timer = setTimeout(() => {
+      timer = null
+      void beat()
+    }, Math.max(250, Math.floor(waitMs)))
+    // 不拦进程退出: 宿主停的时候这一拍本来也不该把进程拖住
+    timer.unref?.()
+  }
+  const beat = async () => {
+    try {
+      const state = (await readRouterJson(routerStatePath())) ?? {}
+      if (state?.tick?.enabled !== true) {
+        schedule(60_000)
+        return
+      }
+      const now = Date.now()
+      const nextAt = Number(state?.nextAt) || 0
+      if (nextAt > now) {
+        schedule(nextAt - now)
+        return
+      }
+      await routerTick(ctx)
+    } catch (error) {
+      warn(ctx, `the judgement clock missed one beat: ${error?.message ?? error}`)
+    }
+    // 无论这一拍说没说, 下一拍都按同一个间隔排 (failed 也不许把节拍停掉)
+    try {
+      const next = Date.now() + await routerGapMs()
+      await writeRouterNextAt(next)
+      schedule(next - Date.now())
+    } catch (error) {
+      schedule(ROUTER_GAP_MIN_MS)
+    }
+  }
+  try {
+    ctx.effect(() => () => {
+      disposed = true
+      clear()
+    }, 'luwi-channel: the judgement clock')
+  } catch (error) {
+    warn(ctx, `the judgement clock could not be registered: ${error?.message ?? error}`)
+  }
+  // 起来先对一次账: 盘上有未来的 nextAt 就等它, 过期就补一拍, 关着就 60 s 后再看
+  void beat()
+}
+
+/** 读 `signals.jsonl` 的尾部若干行 (应用写的, 一行一件事) */async function readRouterSignals(path, limit) {
   try {
     const text = await readFile(path, 'utf8')
     return text
@@ -14249,6 +14314,13 @@ async function routerMarkSaid(decision, quota = { checkMessages: 1 }) {
   const now = Date.now()
   const day = routerDayKey(now)
   const state = (await readRouterJson(routerStatePath())) ?? {}
+  // 每日开口的账 (2026-11-28, R10): 真说出口了才 +1, 跨天从 0 起
+  const budgetBefore = routerBudgetOf(state, day)
+  const budget = {
+    day,
+    spoken: budgetBefore.spoken + 1,
+    cap: await routerDailyCap(),
+  }
   const saidBefore = (state?.checksSaid && typeof state.checksSaid === 'object') ? state.checksSaid : {}
   // 键来自判断那一侧 (usage / time 是当天, event 是 `日期@startMs`): 这里只负责照抄
   const saidKey = typeof decision?.key === 'string' && decision.key !== '' ? decision.key : day
@@ -14272,6 +14344,7 @@ async function routerMarkSaid(decision, quota = { checkMessages: 1 }) {
     chatMisses: 0,
     // 压住的那笔账真说出来了就清掉 (2.8.1 #29): 留着它会让 `lw_router op=status` 一直报"攒着"
     heldBack: null,
+    budget,
     ...(Object.keys(checksSaid).length > 0 ? { checksSaid } : {}),
   })
   if (decision?.kind !== 'wish' || !decision?.id) return
@@ -14416,31 +14489,39 @@ async function routerTick(ctx) {
     console.log(`luwi-channel: the router stayed quiet (he asked until ${new Date(mutedUntil).toISOString()})`)
     return { said: false, why: 'muted' }
   }
-  const opening = routerStartLine(decision, inputs.checks, inputs.checksSaid, quota)
-  const inBall = typeof voiceDelivery.current === 'string' && voiceDelivery.current.length > 0
-  const line = routerLine(decision)
-  if (inBall) {
-    // 球那一场在场 (2026-11-21): 那句话写进当前场的 lw/out —— 门户与浮标从同一份读到,
-    // 取代只往球那块只读区冒一句的 reportSay. 一行一 seq, 两端不会各画一遍
-    if (line) await lwOutAppend(voiceDelivery.current, { kind: 'text', text: line })
-  } else {
-    // 球那一场不在 (冷启动 / 宿主刚起来): 开一场只按步数跑的探索, 收尾时把挑好的那句顺带说出来.
-    // 按时间的排期场已撤, 主动开口这一档并进探索 (2026-11-21)
-    //
-    // 2026-11-22: 排期没了之后设置页那两格只剩她能用 —— **步数** 与 **下一次探索的任务**.
-    // 判断层这条路上没有人手写正文, 所以卡与步数在这里现读 (每场一次, 文件只有几百字节):
-    // 卡进正文 (空卡才落"自由探索这台手机"), 步数进预算 (设置值 10 就真的只跑 10 步)
-    const card = await readExploreTask()
-    const { steps } = await readExploreSchedule()
-    console.log(
-      `luwi-channel: the router opened an exploration (budget ${steps} steps, card ${card.length} chars)`,
-    )
-    await startExplore(ctx, { via: 'router', speakOnFinish: line || opening, text: card, steps })
+  // 每日上限 (2026-11-28, R10): 到顶就不开这一场 (省一次模型调用), 面板上写"今天 6/6"
+  const cap = await routerDailyCap()
+  const budget = routerBudgetOf((await readRouterJson(routerStatePath())) ?? {}, routerDayKey(Date.now()))
+  if (budget.spoken >= cap) {
+    console.log(`luwi-channel: the daily budget is used up (${budget.spoken}/${cap})`)
+    await writeRouterNextAt(Date.now() + await routerGapMs(), {
+      budget: { day: budget.day, spoken: budget.spoken, cap },
+    })
+    return { said: false, why: 'daily cap' }
   }
-  // 直推只写了一句, 开成探索才按 `quota` 派单记账
-  await routerMarkSaid(decision, inBall ? { checkMessages: 1 } : quota)
-  console.log(`luwi-channel: the router spoke (${decision.kind}: ${decision.brief})`)
-  return { said: true, kind: decision.kind, brief: decision.brief, via: inBall ? 'bubble' : 'explore' }
+  const opening = routerStartLine(decision, inputs.checks, inputs.checksSaid, quota)
+  const line = routerLine(decision)
+  // **到点就是一场对话** (2026-11-28, R10): 不再开探索 —— 探索是后台工作场 (读屏 / 写摘要), 不是
+  // "她来找你说话". 到点那一支只开主动场 (一天一场, 由 [startProactive] 复用), 探索仍由她自己叫
+  const started = await startProactive(ctx, {
+    text: opening,
+    via: 'router',
+    openLine: line,
+    openTopic: decision.kind,
+  })
+  await routerMarkSaid(decision, quota)
+  console.log(
+    `luwi-channel: the router spoke (${decision.kind}: ${decision.brief}) ->`
+      + ` proactive ${String(started?.session ?? '').slice(0, 8)}${started?.reused === true ? ' (reused)' : ''}`,
+  )
+  return {
+    said: true,
+    kind: decision.kind,
+    brief: decision.brief,
+    via: 'proactive',
+    session: started?.session ?? null,
+    reused: started?.reused === true,
+  }
 }
 
 /* ── 点「唤醒一下」那一下 (2.8.1 #8 / #31) ───────────────────────────────────
@@ -15489,6 +15570,8 @@ const PROACTIVE_STATE_FILE = 'proactive.json'
 // 这一场开在哪一档 (读数用; 判定每次都现读 `sim.json`, 见 [proactiveActing])
 const proactiveRun = {
   session: null, workspace: '', startedAt: 0, preset: null, presetWhy: null, acting: 'remind',
+  // 这一场属于哪一天 (2026-11-28, R10): 当天复用同一场, 跨天才新开
+  day: null,
 }
 
 /** 这次进程里开过几场 (读数) */
@@ -15595,7 +15678,6 @@ const PROACTIVE_ACT_TABLE = new Map([
   ['lw_intent', new Set()],
   ['lw_download', new Set()],
   ['lw_share', new Set()],
-  ['lw_notify', new Set()],
   ['lw_mode', new Set()],
   ['lw_quickapp', new Set()],
   ['lw_vibrate', new Set()],
@@ -16183,6 +16265,8 @@ async function proactiveStateWriteNow() {
     v: 1,
     updatedAt: Date.now(),
     starts: proactiveStarts,
+    // 这一场属于哪一天 (2026-11-28): 重启之后仍认得"今天那场", 不新开
+    day: proactiveRun.day,
     run: proactiveRun.session === null ? null : { ...proactiveRun },
     // 最近那几场 (2.8.1 #8): 门户按它把连点漏掉的那一场也收进来 (见 [adoptProactiveRuns])
     recent: proactiveRecent.slice(-PROACTIVE_RECENT_MAX),
@@ -16231,6 +16315,7 @@ async function proactiveStateRestore() {
   proactiveRun.startedAt = Number(run.startedAt) || 0
   proactiveRun.preset = typeof run.preset === 'string' ? run.preset : null
   proactiveRun.presetWhy = typeof run.presetWhy === 'string' ? run.presetWhy : null
+  proactiveRun.day = typeof record?.day === 'string' ? record.day : (typeof run.day === 'string' ? run.day : null)
   console.log(`luwi-channel: the proactive conversation ${String(run.session).slice(0, 8)} came back after the restart`)
   return true
 }
@@ -16319,6 +16404,65 @@ async function startProactive(ctx, options = {}) {
       + ` (plan ${String(mood.plan?.lead ?? '?')}/${String(mood.plan?.avoid ?? '?')}`
       + `, episodes ${Array.isArray(mood.episodes) ? mood.episodes.length : 0})`)
   }
+  // 这一场属于哪一天 + 同一句"她先说出口"的写法 (新建那条与复用那条共用, 2026-11-28 R10)
+  const today = routerDayKey(startedAt)
+  const openLine = String(options?.openLine ?? '').trim()
+  const openTopic = String(options?.openTopic ?? '').trim()
+  const writeOpenLine = async (session) => {
+    if (openLine === '') return null
+    try {
+      return await lwOutAppend(session, {
+        kind: 'text',
+        text: openLine,
+        ...(openTopic === '' ? {} : { topicSource: openTopic }),
+        // 透明引用 (方案 §8.3): 这一句引的是哪一条记忆 —— 门户能顺着它查"她凭什么这么说"
+        ...(typeof mood?.memoryRef === 'string' && mood.memoryRef !== '' ? { memoryRef: mood.memoryRef } : {}),
+      })
+    } catch (error) {
+      console.warn(`luwi-channel: the wake line was not written: ${error?.message ?? error}`)
+      return null
+    }
+  }
+  const rememberRecent = (session) => {
+    const one = { session, startedAt, via }
+    const last = proactiveRecent[proactiveRecent.length - 1]
+    // 同一天复用同一场时别把同一个 id 记成一串 (门户按 session 补漏, 重复的会白取几遍)
+    if (last && last.session === session) proactiveRecent[proactiveRecent.length - 1] = one
+    else proactiveRecent.push(one)
+    while (proactiveRecent.length > PROACTIVE_RECENT_MAX) proactiveRecent.shift()
+  }
+  // **一天一场** (2026-11-28, R10): 当天那场还活着就接着说, 不新开 —— 历史里一天一条线,
+  // 会话表不再被"每拍一场"撑大; 跨天才新开
+  if (proactiveRun.session !== null && proactiveRun.day === today) {
+    const sessionId = proactiveRun.session
+    try {
+      const openRow = await writeOpenLine(sessionId)
+      await deliverToBall(
+        ctx,
+        controller,
+        sessionId,
+        { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, mood?.block ?? ''), via: 'proactive' },
+        { images: [] },
+      )
+      proactiveRun.startedAt = startedAt
+      rememberRecent(sessionId)
+      await proactiveStateWrite()
+      console.log(
+        `luwi-channel: proactive conversation ${sessionId} continued (via ${via}, tier ${acting}, day ${today})`,
+      )
+      return {
+        started: true, reused: true, session: sessionId, workspace: proactiveRun.workspace,
+        preset: proactiveRun.preset, presetWhy: proactiveRun.presetWhy, summary: summaryPath,
+        via, acting, screen: acting === PROACTIVE_ACTING_FULL,
+        open: openRow === null ? null : openRow.seq,
+      }
+    } catch (error) {
+      // 那一场不在了 / 投不进去: 退回"新开一场", 不把这一拍丢掉
+      console.warn(`luwi-channel: today's proactive conversation could not be reused (${error?.message ?? error})`)
+      proactiveRun.session = null
+      proactiveRun.day = null
+    }
+  }
   // 策略分布那本账 (方案 §12.1 第五个数) 挪到这一场真的开成之后再补 —— 见下面 `deliverToBall` 之后
   const request = {
     ...ballCreatePlace(workspace),
@@ -16344,6 +16488,7 @@ async function startProactive(ctx, options = {}) {
   proactiveRun.preset = presetId ?? null
   proactiveRun.presetWhy = presetWhy
   proactiveRun.acting = acting
+  proactiveRun.day = today
   proactiveStarts += 1
   // 快照的读数 (判据与真机验收都看这一行): 几条、多少字进了哪一场
   if (snapshot !== '') {
@@ -16351,30 +16496,14 @@ async function startProactive(ctx, options = {}) {
       + ` ${Array.from(snapshot).length} chars into ${sessionId}`)
   }
   // 这一场也记进"最近几场" (2.8.1 #8): `run` 会被下一场覆盖, 连点那几下里中间那一场就靠这一串
-  proactiveRecent.push({ session: sessionId, startedAt, via })
-  while (proactiveRecent.length > PROACTIVE_RECENT_MAX) proactiveRecent.shift()
+  rememberRecent(sessionId)
   await proactiveStateWrite()
   // 「唤醒一下」那一路: **先把那一句落进这一场的 jsonl, 再开轮** (2.8.1 #8)
   // 门户画的是 `lw/out` 那份文件, 于是这一行落完就有一颗气泡, 不必等模型那一轮跑完; 写不进去只
   // 记一行 —— 那一场照旧开, 不许因为这一句把整场拖死
   // `topicSource` (2.8.1 #31) 跟着行一起落盘: 门户把它透传成气泡的 `meta.topicSource`, 排障时看
   // 得出这句是从哪条信号里挑的, 也不必回头读 `router.json`
-  let openRow = null
-  const openLine = String(options?.openLine ?? '').trim()
-  const openTopic = String(options?.openTopic ?? '').trim()
-  if (openLine !== '') {
-    try {
-      openRow = await lwOutAppend(sessionId, {
-        kind: 'text',
-        text: openLine,
-        ...(openTopic === '' ? {} : { topicSource: openTopic }),
-        // 透明引用 (方案 §8.3): 这一句引的是哪一条记忆 —— 门户能顺着它查"她凭什么这么说"
-        ...(typeof mood?.memoryRef === 'string' && mood.memoryRef !== '' ? { memoryRef: mood.memoryRef } : {}),
-      })
-    } catch (error) {
-      console.warn(`luwi-channel: the wake line was not written: ${error?.message ?? error}`)
-    }
-  }
+  const openRow = await writeOpenLine(sessionId)
   try {
     await deliverToBall(
       ctx,
@@ -17039,16 +17168,30 @@ function exploreSummaryName(startedAt) {
  * 以及**上一份摘要的路径** —— 第 17 条 persona 要它先读那份, 而模型没有别的办法知道最新那份在哪
  * (宿主替它算, 不麻烦它再列一次目录)
  */
+/**
+ * 探索场的开工说明第一行 (2026-11-28, R6)
+ *
+ * 与 `presets/luwi-portal/lib/client.js` 的 `EXPLORE_START_MARK` **逐字相同**: 门户靠它把这一整段
+ * 认出来不画 (那是给模型的启动说明, 不是主人说的话), 历史窗里仍查得到. 改一个字两边一起改,
+ * `check-luwi-portal` 用 `expect` 对表
+ */
+const EXPLORE_START_MARK = '这行是探索场的开工说明, 不是主人发的'
+
 function exploreStartLine(text, run, summaryPath) {
   const asked = String(text ?? '').trim() || '自由探索这台手机'
+  // 摘要只给文件名 (2026-11-28, R6): 门户把这段画成"主人说的话"时, 沙盒绝对路径不该露在气泡里.
+  // 这里不用 `basename` —— 判据会把这一段摘出去在受限作用域里真跑 (`check-explore.mjs`)
+  const summary = String(summaryPath ?? '').trim()
+  const summaryName = summary === '' ? '' : summary.split(/[\\/]/u).pop()
   return [
+    EXPLORE_START_MARK,
     asked,
     '',
     `预算: ${Number(run?.minutes) || EXPLORE_MINUTES_DEFAULT} 分钟 / `
       + `${Number(run?.stepLimit) || EXPLORE_STEPS_DEFAULT} 步, 由宿主数`
       + ' —— 到步会收到一句插话 (只提醒, 不拒调用), 到点那一轮会被取消并收到"立刻收尾";',
     '收尾: nextTask + 至多 3 条 checks (没有就写明为什么)',
-    `上一份摘要: ${String(summaryPath ?? '') || '还没有 (这是第一场)'}`,
+    `上一份摘要: ${summaryName === '' ? '还没有 (这是第一场)' : summaryName}`,
   ].join('\n')
 }
 

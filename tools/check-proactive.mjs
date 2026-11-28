@@ -228,15 +228,12 @@ const routerTickBody = host.slice(
   host.indexOf('async function routerTick(ctx)'),
   host.indexOf('/* ── 点「唤醒一下」那一下'),
 )
-check('判断层开口在场写 lw/out (门户+浮标同一份), 不再只发球的 reportSay', [
-  /if \(inBall\) \{[\s\S]{0,300}lwOutAppend\(voiceDelivery\.current, \{ kind: 'text', text: line \}\)/u.test(routerTickBody),
-  /reportSay\(line\)/u.test(routerTickBody),
-], [true, false])
-check('球不在场时开一场按卡与步数的探索, 收尾顺带说那句', [
-  /const card = await readExploreTask\(\)/u.test(routerTickBody),
-  /const \{ steps \} = await readExploreSchedule\(\)/u.test(routerTickBody),
-  /await startExplore\(ctx, \{ via: 'router', speakOnFinish: line \|\| opening, text: card, steps \}\)/u.test(routerTickBody),
-], [true, true, true])
+check('判断层到点开的是一场对话 (startProactive), 不再开探索; 每日上限挡在开口之前', [
+  /await startProactive\(ctx, \{[\s\S]{0,200}via: 'router'/u.test(routerTickBody),
+  /startExplore\(ctx, \{ via: 'router'/u.test(routerTickBody),
+  /const cap = await routerDailyCap\(\)/u.test(routerTickBody),
+  /budget\.spoken >= cap/u.test(routerTickBody),
+], [true, false, true, true])
 const finishBody = host.slice(
   host.indexOf('async function finishExplore('),
   host.indexOf('/** 这一档现在什么样 (给 `lw_explore op=status`) */'),
@@ -278,8 +275,12 @@ check('重启之后把上一场的记号接回来 (旧会话里那道闸继续�
   /async function proactiveStateRestore\(\)/u.test(section),
   /void proactiveStateRestore\(\)/u.test(host),
 ], [true, true])
-check('先记这一场再投第一句 (guard 开场就认得出)', startBody.indexOf('proactiveRun.session = sessionId')
-  < startBody.indexOf('await deliverToBall('), true)
+check('先记这一场再投第一句 (guard 开场就认得出)', (() => {
+  // 2026-11-28: 开头多了一条"当天复用"的分支, 所以只看 create 之后那一段
+  const at = startBody.indexOf('const sessionId = String(created.sessionId)')
+  const fresh = at < 0 ? '' : startBody.slice(at)
+  return fresh.indexOf('proactiveRun.session = sessionId') < fresh.indexOf('await deliverToBall(')
+})(), true)
 check('开场正文带四步启动顺序与"可以沉默"', (() => {
   const line = api.proactiveStartLine('看看今天', '/x/lw/explore/20261105-0300.md')
   return [
@@ -384,12 +385,13 @@ check('旧名字 (proactiveScreenGate) 还留着, 不引新代码去挂它', [
 ], [true, false])
 check('三张表都在 (A 屏 / B 写动 / C 命令)', [
   api.PROACTIVE_SCREEN_DENIED.size,
-  // 23 + lw_persona (2026-11-10) + lw_forge (2.8.1 工坊) + lw_memory (2026-11-20 方案 §6.2) = 26
+  // 23 + lw_persona (2026-11-10) + lw_forge (2.8.1 工坊) + lw_memory (2026-11-20 方案 §6.2)
+  // - lw_notify (2026-11-28 下线: 通知只有一个来源) = 25
   api.PROACTIVE_ACT_TABLE.size,
   api.PROACTIVE_COMMAND_DENIED.has('lw_linux'),
   api.PROACTIVE_COMMAND_DENIED.has('bash'),
   api.PROACTIVE_COMMAND_DENIED.has('pwsh'),
-], [21, 26, true, true, true])
+], [21, 25, true, true, true])
 check('lw_memory 只放读那一面 (缺省那一档只能想, 不能记)', [
   api.PROACTIVE_ACT_TABLE.has('lw_memory'),
   [...(api.PROACTIVE_ACT_TABLE.get('lw_memory') ?? [])].sort(),
@@ -430,7 +432,7 @@ check('A 表 (屏): remind 拒 / act 拒 / full 放 (9 格)', await acrossTiers(
 
 check('B 表 (写动): remind 拒 / act 放 / full 放', await acrossTiers([
   ['lw_files', { op: 'write', path: 'a.txt', text: 'x' }], ['lw_launch', { package: 'x' }],
-  ['lw_notify', { text: 'x' }], ['lw_app_control', { op: 'forceStop', package: 'x' }],
+  ['lw_app_control', { op: 'forceStop', package: 'x' }], ['lw_download', { url: 'http://x' }],
 ]), [['deny', 'deny', 'deny', 'deny'], ['allow', 'allow', 'allow', 'allow'], ['allow', 'allow', 'allow', 'allow']])
 
 check('B 表的只读那一面三档都放 (lw_files read / lw_system get / lw_clipboard get)', await acrossTiers([
@@ -718,6 +720,51 @@ check('Kotlin 那张 PRESET_ROWS 有主动对话那一对', [
 ], [true, true])
 check('单测钉着这张表里的主动对话那一行', /"preset-proactive" to "proactive"/u.test(customTest), true)
 check('tools/README 列了这个判据', /check-proactive\.mjs/u.test(toolsReadme), true)
+
+/* ── 七、主动对话复活 (2026-11-28, R10) ─────────────────────────────────── */
+
+const routerTick = host.slice(host.indexOf('async function routerTick('), host.indexOf('/* ── 点「唤醒一下」那一下'))
+const clock = host.slice(host.indexOf('function startProactiveClock('), host.indexOf('/** 读 `signals.jsonl`'))
+const settings = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt')
+const panel = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/SchedulePanel.kt')
+
+check('节拍在宿主里: 25~55 分钟随机, 与 Kotlin 同一组数', [
+  /const ROUTER_GAP_MIN_MS = 25 \* 60_000/u.test(host),
+  /const ROUTER_GAP_MAX_MS = 55 \* 60_000/u.test(host),
+  /const val MIN_GAP_MS = 25 \* 60_000L/u.test(await read('app/src/main/java/io/github/yuloong07star/luwi/tool/RouterTick.kt')),
+], [true, true, true])
+check('节拍器: 关着 60 s 再看, 到期才开口, 失败也接着排', [
+  /state\?\.tick\?\.enabled !== true/u.test(clock),
+  /schedule\(60_000\)/u.test(clock),
+  /nextAt > now/u.test(clock),
+  /await routerTick\(ctx\)/u.test(clock),
+  /the judgement clock missed one beat/u.test(clock),
+], [true, true, true, true, true])
+check('nextAt 落盘, 过期只补一拍 (启动那一趟只调一次 beat)', [
+  /nextAt: next, lastTickAt: Date.now\(\)/u.test(host),
+  /void beat\(\)/u.test(clock),
+  (clock.match(/await routerTick\(ctx\)/g) ?? []).length === 1,
+], [true, true, true])
+check('每日上限: 读 sim.json 的 dailyCap, 跨天归零, 到顶不开口', [
+  /sim\?\.router\?\.dailyCap/u.test(host),
+  /String\(raw\.day \?\? ''\) === day/u.test(host),
+  /budget\.spoken >= cap/u.test(routerTick),
+  /spoken: budgetBefore\.spoken \+ 1/u.test(host),
+  /put\("dailyCap", plan\.router\.dailyCap\)/u.test(await read('app/src/main/java/io/github/yuloong07star/luwi/tool/SimSetting.kt')),
+], [true, true, true, true, true])
+check('一天一场: 当天那场还活着就接着说, 跨天才新开', [
+  /proactiveRun\.day === today/u.test(host),
+  /proactiveRun\.day = today/u.test(host),
+  /day: proactiveRun\.day/u.test(host),
+  /last\.session === session\) proactiveRecent\[proactiveRecent\.length - 1\] = one/u.test(host),
+], [true, true, true, true])
+check('面板只显示真读数: 没有 proactiveNext, 改读 nextAt / todaySpoken', [
+  !/proactiveNext/u.test(panel),
+  /routerNextAt/u.test(panel),
+  /routerTodaySpoken/u.test(panel),
+  /reading\.routerNextAt/u.test(settings),
+  !/settings_proactive_next/u.test(await read('app/src/main/res/values-zh/strings.xml')),
+], [true, true, true, true, true])
 
 /* ── 收尾 ─────────────────────────────────────────────────────────────── */
 

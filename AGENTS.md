@@ -443,16 +443,16 @@
   档在 `BALL_SILENT_PRESETS` 里 (正文不进框不念), 图走只读 `/lw-out` (`kind:'prefix'` + effect + **只认回环两头**);
   **2026-11-22 起只有一条写路**: 宿主那句 `sayToConversation` → `lwOutAppend` 就是全部 —— `lw_router op=say` /
   `lw_sticker op=say` 以前绕 `overlay op=say|sticker` 只推球 (门户与通知收不到), 现在一并落 jsonl;
-  **2026-11-28 口径 (待落代码, 正本 `docs/Luwi-推送口径-一个工具-2026-11-28.md`)**: 门户 / 球 / 通知三端只读这一份,
-  四条旁路全撤 —— `overlay op=reply` 降级 / turn end 自动补行 / `lw_notify` 工具 / 门户正文兜底
+  **2026-11-28 已落代码 (未打包, 正本 `docs/Luwi-推送口径-一个工具-2026-11-28.md`)**: 门户 / 球 / 通知三端只读这一份,
+  四条旁路已撤 —— `overlay op=reply` 降级 / turn end 自动补行 / `lw_notify` 工具 / 门户正文兜底
   (`assistantFallback`); dsh 后台轮的正文一个字都不自动进门户, 没说话的轮只给一行极淡说明 (不写盘, 不进
   `carried`); 当前没有那一场就抛错, 不静默丢;
-  判据 `tools/check-lw-out.mjs` (172 条) + `OutFileTest` / `BallOutboxTest`
+  判据 `tools/check-lw-out.mjs` (176 条) + `OutFileTest` / `BallOutboxTest`
 - **她的话还要在手机上弹一条通知** (2.8.1 #7): 第三个听众 `tool/OutNotify.kt`, 挂在 `DshHostService.onCreate`;
   **应用不在前台才弹** (`getMyMemoryState` 的 importance `> IMPORTANCE_FOREGROUND`), 一句一条 (`lw-say` 渠道 /
   id = 会话与 `seq` 合成 / 点它经 `EXTRA_OPEN_SESSION` 回到那一场), **冷启动只记水位不补历史**, 表情取名字不写占位符
   `[…]`; 通知许可没给时只留一行 `LwNotify` 日志; 判据 `check-lw-out` 第十五节 + `OutNotifyTest`
-- **没走 `lw_say` 的轮次不再补行** (2026-11-28 口径, 待落代码 —— 现状仍是 2026-11-10 那条"turn end 补一行"):
+- **没走 `lw_say` 的轮次不再补行** (2026-11-28 已落代码, 未打包):
   dsh 后台轮的正文不是"她说的", 一个字都不自动落 `lw/out`; 没说话的轮只在门户给一行极淡说明 (不写盘, 不进
   `carried`) + 宿主一行 `LwWarn`. `turnOutCount` 那本账随之删掉. 正本
   `docs/Luwi-推送口径-一个工具-2026-11-28.md`. 旧机制的落点备查: `op=reply` 画进 `BoxView.replies`; 球换场先
@@ -462,12 +462,12 @@
   宿主那一支**一道判断闸都不看** (`routerWakeNow`); 先轮转落一句进那一场的 `lw/out`
   (3 s 内必见气泡, 连点不是同一句), 再开一场主动对话; 门户点完自己补 8 拍, 并照 `proactive.json` 的 `recent`
   把连点之间被 `run` 覆盖掉的那一场也补进来 (换场不清屏上已有的气泡); 判据 `check-luwi-portal` 第十七节
-- **主动开口的节拍在宿主里, 到点开的是一场对话** (2026-11-28 口径, 待落代码; 方案
-  `docs/Luwi-主动对话-复活方案-2026-11-28.md`): 现状是"到点开一场探索, 收尾说一句" (`routerTick` 的
-  `startExplore`), 自动那一支因此零对话 —— 改为 `proactiveClock` 在宿主里按 25~55 分钟随机直接调 `routerTick`,
-  AlarmManager 只做"宿主不在时拉起服务"的兜底; 说话那一支改回 `startProactive`; 主动对话按**当天一场**复用
-  (`proactive.json` 的 `day` / `session`), 每日上限 `cap` 缺省 6; 设置页撤掉"下一次主动对话", 改读真实
-  `nextAt` / `todaySpoken` / `lastSpokeAt` (界面不许显示不会发生的时刻)
+- **主动开口的节拍在宿主里, 到点开的是一场对话** (2026-11-28 已落代码, 未打包; 方案
+  `docs/Luwi-主动对话-复活方案-2026-11-28.md`): 以前是"到点开一场探索, 收尾说一句" (`routerTick` 的
+  `startExplore`), 自动那一支因此零对话 —— 现在 `proactiveClock` 在宿主里按 25~55 分钟随机直接调 `routerTick`,
+  AlarmManager 那条路保留为额外触发源 (冷却 30 分钟挡重复); 说话那一支走 `startProactive`; 主动对话按**当天一场**复用
+  (`proactive.json` 的 `day` / `session`), 每日上限 `cap` 缺省 6 (`sim.json.router.dailyCap`);
+  设置页撤掉"下一次主动对话", 改读真实 `nextAt` / `todaySpoken` / `lastSpokeAt` (界面不许显示不会发生的时刻)
 - **那一句必须主动找话题, 不能是被动应声** (2026-11-18, 2.8.1 #31): 被动池 (`我在, 怎么啦?` / `嗯? 叫我?`)
   整池撤掉, 换成 `wakeTopicFor` 从判断层里挑 —— `router.json` 的 `checks` (跳过 `enabled:false`, 今天说过的
   `checksSaid` 沉底) 与 `wishes.json` 的未了的事依次排, 每件带 `source` (`usage` / `schedule` / `check` / `wish`),
@@ -557,7 +557,7 @@
 
 ## dsh 工具
 
-- 全在 `host-plugin/index.mjs`, 现 74 个 (`lw_probe` / `lw_screen*` / `lw_tap` / `lw_ocr` / `lw_wait_text` /
+- 全在 `host-plugin/index.mjs`, 现 73 个 (`lw_probe` / `lw_screen*` / `lw_tap` / `lw_ocr` / `lw_wait_text` /
   `lw_capabilities` / `lw_quickapp` / `lw_persona` …), 每个一次桥调用 (人格卡这类纯宿主读写不走桥)
 - **她自己的记忆是 `lw_memory`** (2026-11-20, 方案 `docs/Luwi-活动板块情感化-主动对话方案-2026-11-20.md`):
   op = `add` / `list` / `profile` / `forget` / `boundary` / `mute` / `status`; 三层落 `$DSH_HOME/lw/memory/`

@@ -190,6 +190,18 @@ internal class PortalBridge(private val context: Context) {
                 put("rules", rules)
                 put("quiet", quiet)
                 put("lastSpokenAt", router.optLong("lastSpokenAt", 0L))
+                // 判断层的节拍与今日开口 (2026-11-28, R10): 宿主写的真读数 —— 面板照它画"下一拍",
+                // 不再自己算一个不会发生的时刻
+                put("nextAt", router.optLong("nextAt", 0L))
+                put("lastTickAt", router.optLong("lastTickAt", 0L))
+                val budget = router.optJSONObject("budget")
+                val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                    .format(java.util.Date())
+                val sameDay = budget?.optString("day", "") == today
+                put("todaySpoken", if (sameDay) budget?.optInt("spoken", 0) ?: 0 else 0)
+                // 上限以设置页那一份为准 (`sim.json.router.dailyCap`), 不改过就是 6
+                put("cap", runCatching { SimSetting.plan(context).router.dailyCap }
+                    .getOrDefault(SimSetting.Default.DAILY_CAP))
                 put("checks", router.optJSONArray("checks") ?: JSONArray())
                 put("tick", JSONObject().apply {
                     // **只有一个来源** (2026-11-20): `router.json` 的 `tick.enabled`。`sim.json` 的
