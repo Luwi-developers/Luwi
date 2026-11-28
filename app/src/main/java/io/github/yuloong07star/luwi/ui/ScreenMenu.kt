@@ -44,6 +44,10 @@ internal object ScreenMenu {
         val enabled: Boolean,
         val displayId: Int,
         val act: Act,
+        /** 行尾那枚小字 (2.8.1 #F6): 正在看那一块说「正在看」, 别的说「待选」, 释放行留空 */
+        val badge: String = "",
+        /** 这一行要不要留一格 32 dp 缩略 (2.8.1 #F6): 只有选中那一行留 */
+        val thumb: Boolean = false,
     )
 
     /** 选中那一块的 id */
@@ -96,6 +100,8 @@ internal object ScreenMenu {
                     enabled = true,
                     displayId = screen.displayId,
                     act = Act.SELECT,
+                    badge = if (chosen) "正在看" else "待选",
+                    thumb = chosen,
                 ),
             )
             add(
@@ -107,6 +113,8 @@ internal object ScreenMenu {
                     enabled = true,
                     displayId = screen.displayId,
                     act = Act.RELEASE,
+                    badge = "",
+                    thumb = false,
                 ),
             )
         }

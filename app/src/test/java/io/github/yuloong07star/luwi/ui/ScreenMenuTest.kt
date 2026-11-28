@@ -54,6 +54,21 @@ class ScreenMenuTest {
         assertTrue(ScreenMenu.rows(emptyList(), selectedId = -1).isEmpty())
     }
 
+    // 2.8.1 #F6: 行尾徽标与缩略格只由这一层说, 门户与球菜单照画
+    @Test
+    fun `行尾那枚徽标说正在看还是待选`() {
+        val rows = ScreenMenu.rows(two, selectedId = 9)
+
+        assertEquals(listOf("待选", "", "正在看", ""), rows.map { it.badge })
+    }
+
+    @Test
+    fun `缩略那一格只留给选中那一行`() {
+        val rows = ScreenMenu.rows(two, selectedId = 9)
+
+        assertEquals(listOf(false, false, true, false), rows.map { it.thumb })
+    }
+
     @Test
     fun `头顶那句有几块就说几块`() {
         val plain = "虚拟屏"
