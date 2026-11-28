@@ -279,10 +279,16 @@ check.run(
 /* ── 四、插件: 两个新工具与它们的参数 ────────────────────────────────────── */
 
 const registered = []
+/** 挂到 dsh 派发层的那几道闸: 真宿主有这个入口, 假 ctx 也得有 —— 不然闸挂不上, 逐步重放是空的 */
+const attachedGuards = []
 const ctx = {
   tools: {
     register(definition) {
       registered.push(definition)
+      return () => {}
+    },
+    guard(definition) {
+      attachedGuards.push(definition)
       return () => {}
     },
   },
@@ -1684,9 +1690,59 @@ try {
     /function registerGuard\(ctx, guard\)/u.test(pluginSource)
       && guardCalls === 1
       && guarded === 3
+      && attachedGuards.length === 3
       && /scriptStepGuard\(exec, scriptToolNameOf\(step\.op\), stepArgs\)/u.test(pluginSource)
       && /scriptRunStopped\(exec\)/u.test(pluginSource),
-    `ctx.tools.guard( 直接调用 ${guardCalls} 处 / registerGuard( 挂了 ${guarded} 道`,
+    `ctx.tools.guard( 直接调用 ${guardCalls} 处 / registerGuard( 挂了 ${guarded} 道`
+      + ` / 挂到派发层 ${attachedGuards.length} 道`,
+  )
+
+  // ㉗ 挂闸抛错时表里不留那道闸 (2026-11-28 审查 major): 两条独立证据 —— 源码里的先后顺序,
+  // 以及换一份**全新的插件模块**真跑一遍 (旧写法: 抛错后留下永久闸, 查重让下一次 apply 直接 return)
+  const registerBody = between(pluginSource, 'function registerGuard(ctx, guard) {', '\n}\n')
+  const guardAt = registerBody.indexOf('ctx.tools.guard(')
+  const pushAt = registerBody.indexOf('pluginGuards.push(')
+  check.run(
+    'lw_script: registerGuard 先挂闸后入表 (反过来的旧写法直接红)',
+    guardAt >= 0 && pushAt > guardAt,
+    `got guard@${guardAt} push@${pushAt}`,
+  )
+
+  const freshPlugin = await import(`${pathToFileURL(resolve('host-plugin/index.mjs')).href}?probe=guard-throws`)
+  const brokenGuardCtx = {
+    tools: {
+      register: () => () => {},
+      guard: () => {
+        throw new Error('guard register broke')
+      },
+    },
+    on() {},
+  }
+  try {
+    freshPlugin.apply(brokenGuardCtx)
+  } catch {
+    // apply 逐道包了 try, 走到这里说明是别处抛的 —— 不影响下面这一条要量的东西
+  }
+  const attachedAfterRetry = []
+  const healthyGuardCtx = {
+    tools: {
+      register: () => () => {},
+      guard: (one) => {
+        attachedAfterRetry.push(one)
+        return () => {}
+      },
+    },
+    on() {},
+  }
+  try {
+    freshPlugin.apply(healthyGuardCtx)
+  } catch {
+    // 同上
+  }
+  check.run(
+    'lw_script: 挂闸抛错之后表里不留那道闸 —— 换一个能挂的 ctx 再 apply, 三道闸都挂得上',
+    attachedAfterRetry.length === 3,
+    `got attached=${attachedAfterRetry.length}`,
   )
 
   const simPath = join(scriptHome, 'lw', 'sim.json')

@@ -100,13 +100,16 @@ const pluginGuards = []
  * **新加的闸一律走这里**: 直接 `ctx.tools.guard(...)` 的那一道, 脚本的步骤就绕过去了
  *
  * **同一道闸只留一份** (2026-11-27 审查 blocker ③): 插件重载 (HMR / 重新 mount) 会把 `apply`
- * 再跑一遍, 老写法每跑一次就 push 一次 —— 于是每一步过两道闸、审计也写两行. 现在先查重再挂,
- * 收尾的 disposer 交给 `ctx.effect` (没有 `effect` 的宿主 / 假 ctx 就到此为止, 进程退出时一起没)
+ * 再跑一遍, 老写法每跑一次就 push 一次 —— 于是每一步过两道闸、审计也写两行
+ *
+ * **挂成功了才入表** (2026-11-28 审查 major / 探针 P7): `ctx.tools.guard` 抛错时表里不许留这一道
+ * —— 留下的那一份会永久被脚本逐步重放 (脚本比真调用多一道闸), 而上面的查重又让下一次 apply 直接
+ * return, 于是它永远再挂不到 dsh 上. 顺序就是这条判据: 先挂, 后入表
  */
 function registerGuard(ctx, guard) {
   if (pluginGuards.includes(guard)) return
-  pluginGuards.push(guard)
   const off = ctx.tools.guard(guard)
+  pluginGuards.push(guard)
   const dispose = () => {
     const at = pluginGuards.indexOf(guard)
     if (at >= 0) pluginGuards.splice(at, 1)
@@ -117,7 +120,7 @@ function registerGuard(ctx, guard) {
       ctx.effect(() => dispose, `luwi-channel: guard ${guard.name || 'anonymous'}`)
     }
   } catch (error) {
-    // 收尾挂不上不影响这一道闸本身
+    // 收尾挂不上: 闸已经挂上、也在表里, 只是这一份没有 disposer —— 如实说出来, 但不撤闸
     warn(ctx, `the guard disposer was not registered: ${error?.message ?? error}`)
   }
 }
