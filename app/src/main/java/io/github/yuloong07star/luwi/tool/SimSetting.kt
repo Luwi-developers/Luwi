@@ -269,13 +269,19 @@ internal object SimSetting {
     }
 
     /** 语气那一段 (`baseline` 0..2), 与页面上那三档 (冷静 / 温和 / 偏暖) 同一个顺序 */
-    private val SAMPLE_TONE = listOf("冷静一点地", "轻轻地", "热络地")
+    private val SAMPLE_TONE = listOf("冷静地", "轻轻地", "热络地")
 
     /** 先陪还是先给办法 (`empathy` 0..2), 顺序与页面上的下拉一致 */
     private val SAMPLE_TEMPER = listOf("先陪着你", "看情况接话", "先说怎么办")
 
-    /** 追不追 (`boundary` 0..2): 松 / 正常 / 严 */
-    private val SAMPLE_BOUNDARY = listOf("你忙也不追问", "隔一会儿再问", "你没回就收手")
+    /**
+     * 追不追 (`boundary` 0..2): **松 → 正常 → 严 是"越往右收得越紧"**
+     *
+     * 方向照档名与宿主 (`host-plugin/emotion/state.mjs` 的 `affectMoodLines`) 走 ——
+     * 1 档那句逐字是「他没有回应就不发第二条」, 所以 0 档还会再问一句 (收得松), 2 档不回就收手
+     * (收得紧)。整表反置一眼看不出来, 判据 `check-sim.mjs` 六之三有一档一锚
+     */
+    private val SAMPLE_BOUNDARY = listOf("不回就再问一句", "没回不发第二条", "你没回就收手")
 
     /** 提旧事的频率 (`recall` 0..3): 0 那一条是整句的收尾, 后面不再接说来路 */
     private val SAMPLE_RECALL = listOf("不提旧事", "偶尔提一句旧事", "常提起旧事", "想起什么说什么")

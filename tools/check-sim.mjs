@@ -543,14 +543,15 @@ check('那一页没有"手写一条检测项"的入口 (检测项只由探索加
 
 /*
  * 卡片 `R-AFFECT-SAMPLE`: 五格下面多一行"她接下来大概怎么开口", 改过的那一格右边留一颗圆点,
- * 底部一颗「恢复五格默认」。这一节钉七件:
+ * 底部一颗「恢复五格默认」。这一节钉八件:
  *   ① `affectSample` 是纯函数 (不碰 `LocalContext` / `findViewById` / 文件)
  *   ② 六组真值里至少四组示例句不同 (拨了就变)
  *   ③ 全部组合的示例句都落在 12~40 字
- *   ④ 圆点按 `Affect()` 逐格判差异, 不写死某个常量
- *   ⑤ 那一行示例句真的接在页面上 (前缀键 + `remember(plan.affect)`), 原来那句注没被顶掉
- *   ⑥ 「恢复五格默认」写回 `Affect()`, 三个键两份 strings 都在
- *   ⑦ `recall = 0` 那一行灰字带 `semantics` + `disabled` (读屏念「不可用」)
+ *   ④ `boundary` 三档方向与档名 / 宿主那句一致 (2026-11-28 审查抓到的整表反置)
+ *   ⑤ 圆点按 `Affect()` 逐格判差异, 不写死某个常量
+ *   ⑥ 那一行示例句真的接在页面上 (前缀键 + `remember(plan.affect)`), 原来那句注没被顶掉
+ *   ⑦ 「恢复五格默认」写回 `Affect()`, 三个键两份 strings 都在
+ *   ⑧ `recall = 0` 那一行灰字带 `semantics` + `disabled` (读屏念「不可用」)
  *
  * 示例句这一侧是**逐字复算**: 从 `SimSetting.kt` 里取出那五张词表, 按同一条模板拼一遍 ——
  * 只断言"函数存在"的话, 把词表写歪成 60 个字这里也照样绿
@@ -624,6 +625,24 @@ function sampleOf({ baseline = 1, empathy = 0, boundary = 1, recall = 2, honesty
     lengths.every((n) => n >= 12 && n <= 40),
     Math.min(...lengths) >= 12 && Math.max(...lengths) <= 40,
   ], [324, true, true])
+}
+
+/*
+ * 2026-11-28 审查 (major): 头一版的 `SAMPLE_BOUNDARY` 整表反了方向 —— 缺省档真机渲成
+ * 「隔一会儿再问」, 而宿主 `emotion/state.mjs` 的 `affectMoodLines` 对 `boundary = 1` 写的是
+ * 「他没有回应就不发第二条」。上面那条 324 组合只同源复算, 词表反置照样绿, 所以这一档逐条锚住:
+ * 0 (松) 还会再问一句 / 1 (正常) 不发第二条 / 2 (严) 不回就收手, 并且与宿主那句对得上
+ */
+{
+  const hostState = await read('host-plugin/emotion/state.mjs')
+  check('boundary 三档方向与档名 (松 / 正常 / 严) 一致, 1 档与宿主那句对得上', [
+    boundaryWords.length,
+    /再问|追/u.test(boundaryWords[0]),
+    /第二条/u.test(boundaryWords[1]),
+    /收手|收住/u.test(boundaryWords[2]),
+    // 宿主那份是这条方向的根据 (松 允许再问, 正常 / 严 不回就不发第二条)
+    hostState.includes('他没有回应就不发第二条'),
+  ], [3, true, true, true, true])
 }
 
 {
