@@ -22,7 +22,7 @@ import io.github.yuloong07star.luwi.lock.LockSteps
  */
 class LwPrivilegedService(private val context: Context?) : Binder() {
 
-    /** The screen this process hosts, which outlives every connection the app makes to it */
+    /** The screens this process hosts, which outlive every connection the app makes to it */
     private val display = LwVirtualDisplay(context)
 
     /** Touch aimed at a screen, which only works from a uid the platform trusts to inject */
@@ -88,6 +88,13 @@ class LwPrivilegedService(private val context: Context?) : Binder() {
             LwServiceProtocol.DISPLAY_RELEASE -> answering(data, reply) {
                 val displayId = data.readInt()
                 display.release(displayId)
+            }
+
+            // 应用那一侧对账用: 报现在host着哪几块 (进程重启 / 崩掉之后这份就是"一块都没有")
+            LwServiceProtocol.DISPLAY_LIST -> answering(data, reply) {
+                val hosted = display.ids()
+                writeInt(hosted.size)
+                hosted.forEach { writeInt(it) }
             }
 
             LwServiceProtocol.INPUT_TAP -> answering(data, reply) {

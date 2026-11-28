@@ -42,7 +42,29 @@ const build = await read('app/src/main/java/io/github/yuloong07star/luwi/channel
 const exec = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwForgeExec.kt')
 const bridge = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt')
 const path = await read('app/src/main/java/io/github/yuloong07star/luwi/forge/ProjectPath.kt')
-const docs = await read('../docs/Luwi-2.8.x/23-2.8.1-开发台与工坊.md')
+/**
+ * 文档 23 (`23-2.8.1-开发台与工坊.md`) 那一份
+ *
+ * 它**不在仓库里** —— 权威那一份住在主检出的 `D:\apk\docs\Luwi-2.8.x\`, 而工位 (隔离 checkout) 只
+ * 有仓库自己。以前这里写死 `../docs/...`: 工位里解析到 `.lwtmp\sa\work\docs` 直接 ENOENT, **整份判据
+ * 一条都跑不到** (exit 1), 于是回执里那行 "PASS 25/25" 在工位复现不出来。现在找不到就**只跳过那一节**
+ * 并把它印出来 —— 其余二十几条照跑
+ */
+const DOC_CANDIDATES = [
+  'docs/Luwi-2.8.x/23-2.8.1-开发台与工坊.md',
+  '../docs/Luwi-2.8.x/23-2.8.1-开发台与工坊.md',
+]
+let docs = ''
+let docsWhy = ''
+for (const candidate of DOC_CANDIDATES) {
+  try {
+    docs = await read(candidate)
+    docsWhy = ''
+    break
+  } catch (error) {
+    docsWhy = `${candidate} 读不到 (${error.code ?? error.message})`
+  }
+}
 
 /* ── 一、host 那一侧 ─────────────────────────────────────────────────── */
 
@@ -83,12 +105,67 @@ check('项目根这一层叫 app-projects', /const val PARENT = "app-projects"/.
 
 /* ── 三、文档与目录约定 ─────────────────────────────────────────────── */
 
+// 读不到就**只跳过这一节**并印出原因 (判据数也跟着少两条), 不拿一句"文档不在"把整份打成红
+if (docs === '') {
+  console.log(`skip docs 23 的两条: ${docsWhy} —— 那一份住在仓库外面, 工位里没有`)
+} else {
+  check(
+    'docs 23 的 op 表逐行在',
+    OPS.filter((op) => docs.includes(`\`${op}\``)).length,
+    OPS.length,
+  )
+  check('docs 23 说清了"对齐自己写"', /对齐自己写/.test(docs), true)
+}
+
+/* ── 四、开发屏的账 (2026-11-24, 2.8.1 #52: 屏可以有多块) ──────────────── */
+//
+// 同一时刻只许一块屏的时代, `lw/dev/screen.json` 记一条就够 (`displayId` / `project`)。屏可以有多块
+// 之后, 打开工程 B 的开发屏不该把工程 A 那条盖掉 —— 那一盖, 回头 `op=preview` 会把 A 的成品拉到 B 的
+// 屏上。于是账变成一份清单, 老文件读一次迁进来, 释放一块只划掉一条。
+
 check(
-  'docs 23 的 op 表逐行在',
-  OPS.filter((op) => docs.includes(`\`${op}\``)).length,
-  OPS.length,
+  'LwForge 的屏账是一份清单',
+  /put\("v", 2\)/.test(forgeDispatch) && /optJSONArray\("screens"\)/.test(forgeDispatch)
+    && /put\("screens"/.test(forgeDispatch),
+  true,
 )
-check('docs 23 说清了"对齐自己写"', /对齐自己写/.test(docs), true)
+// 审查: "把名册那一行改坏仍然绿" —— 所以量的是**合并那一行**本身, 不是"有没有提到 screens"
+check(
+  '记一块时是合并, 不是整份覆盖',
+  /val records = savedScreens\(context\)\.filterNot \{ it\.optInt\("displayId", -1\) == screen\.displayId \}/
+    .test(forgeDispatch),
+  true,
+)
+check(
+  '单槽时代那一份读得进来 (迁移)',
+  /if \(rows == null\) \{[\s\S]{0,400}?optInt\("displayId", -1\)/.test(forgeDispatch),
+  true,
+)
+check(
+  '建屏那句话不再说"换掉了谁"',
+  /换掉了 \$\{/.test(forgeDispatch),
+  false,
+)
+check(
+  '开发屏建完报的是"现在一共几块"',
+  /现在一共 \$\{before \+ 1\} 块/.test(forgeDispatch),
+  true,
+)
+check(
+  '收开发屏只划掉那一条',
+  /forgetScreen\(context, displayId\)/.test(forgeDispatch) && /VirtualScreen\.release\(screen\)/.test(forgeDispatch),
+  true,
+)
+check(
+  '账上那块必须现在还活着 (不再往死 id 上拉应用)',
+  /live\.any \{ it\.displayId == displayId \}/.test(forgeDispatch),
+  true,
+)
+check(
+  '"开发屏开着没有"只认开发屏那一块',
+  /VirtualScreen\.screens\.any \{ it\.label == LwForge\.DEV_SCREEN_NAME \}/.test(await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PortalDev.kt')),
+  true,
+)
 const aidl = []
 for (const dir of ['app']) {
   const found = await readdir(new URL(`${dir}/src/main`, root), { recursive: true }).catch(() => [])

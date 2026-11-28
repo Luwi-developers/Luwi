@@ -36,7 +36,7 @@ object LwServiceProtocol {
     /** Raw `getevent -p` output as the privileged uid sees it */
     const val INPUT_DEVICES = IBinder.FIRST_CALL_TRANSACTION + 4
 
-    /** Build the virtual screen, replacing any screen already there, and answer with its id */
+    /** Build a virtual screen over the given surface, and answer with its id */
     const val DISPLAY_CREATE = IBinder.FIRST_CALL_TRANSACTION + 5
 
     /** Point one of the virtual screens at another output surface, or at none */
@@ -44,6 +44,16 @@ object LwServiceProtocol {
 
     /** Tear one virtual screen down */
     const val DISPLAY_RELEASE = IBinder.FIRST_CALL_TRANSACTION + 7
+
+    /**
+     * 这个进程现在host着哪几块屏 (displayId 一排)
+     *
+     * 屏活在特权进程里, 而名单在应用那一侧 —— 那个进程重启 / 崩掉时系统把所有虚拟屏一起带走, 应用
+     * 名单却还在 (面板列着几块点不动的屏, 模型拿着死 id)。所以列清单之前对一次账: 认不出来的就地收掉
+     * (`VirtualScreen.reconcile`)。**问的是那边, 不是 DisplayManager** —— "我看到的屏"和"它host的屏"
+     * 不是一回事, 拿前者判后者会把还活着的屏一次关光
+     */
+    const val DISPLAY_LIST = IBinder.FIRST_CALL_TRANSACTION + 27
 
     /** A whole press and lift on the screen, in the screen's own coordinates */
     const val INPUT_TAP = IBinder.FIRST_CALL_TRANSACTION + 8
@@ -268,6 +278,23 @@ class LwServiceProxy(private val remote: IBinder) {
         code = LwServiceProtocol.DISPLAY_RELEASE,
         write = { writeInt(displayId) },
         read = { },
+    )
+
+    /**
+     * The screens this privileged process is hosting right now, which is what the app's own list is
+     * checked against (`VirtualScreen.reconcile`)
+     *
+     * Asked of the side that owns them rather than read out of `DisplayManager`: "the displays I can
+     * see" and "the screens it is hosting" are not the same set, and a reconciliation that guessed
+     * from the former would close screens that are still running
+     */
+    fun displays(): IntArray = transact(
+        code = LwServiceProtocol.DISPLAY_LIST,
+        write = { },
+        read = {
+            val count = readInt()
+            IntArray(count.coerceAtLeast(0)) { readInt() }
+        },
     )
 
     /**
@@ -632,6 +659,11 @@ class LwServiceProxy(private val remote: IBinder) {
      *
      * A dead process makes transact throw, and a service that failed writes its exception into the
      * reply, which readException rethrows on this side - so both are the caller's to catch
+     *
+     * **返回值也要判** (2026-11-26 审查 blocker): `onTransact` 回了 false 时那口 reply 是空的 ——
+     * `readException()` 从空包裹里读出来的 0 等于"没有异常", 后面 `read()` 再把空气读成一串 0。
+     * `displays()` 就这么被读成"一块都没有", 于是对账把名册**整份**判成 LOST (屏还在那边占着名额)。
+     * 典型来源是**旧特权进程**: 它不认 DISPLAY_LIST (`+27`), 走默认分支回 false
      */
     private fun <T> transact(code: Int, write: Parcel.() -> Unit = { }, read: Parcel.() -> T): T {
         val data = Parcel.obtain()
@@ -639,7 +671,12 @@ class LwServiceProxy(private val remote: IBinder) {
         try {
             data.writeInterfaceToken(LwServiceProtocol.DESCRIPTOR)
             data.write()
-            remote.transact(code, data, reply, 0)
+            if (!remote.transact(code, data, reply, 0)) {
+                throw IllegalStateException(
+                    "the privileged process did not answer transaction $code (an older version of it" +
+                        " may not know this one)",
+                )
+            }
             reply.readException()
             return reply.read()
         } finally {

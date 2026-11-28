@@ -334,10 +334,10 @@ object PrivilegedBridge {
         // A screen is made here rather than in the app's UI, so a tool says what it wants: a name
         // to be known by, and a size when this device's own is not the right shape
         //
-        // 同一时刻只允许一块: 建新的会把旧的那块就地关掉 (VirtualScreen.create 里做), 所以答案要
-        // 把"关掉的是哪一块"说出来 —— 调用方手里那个 displayId 从这一刻起就是死的
+        // 2026-11-24 (2.8.1 #52): 建新屏**不再关掉任何一块** (单槽撤了), 所以答案里没有"被替换的是
+        // 哪一块"这回事, 换成"现在一共几块" —— 到上限时这里是拒绝, 那句话由 `VirtualScreen.lastError`
+        // 带出去 (`ScreenRoster.capacityProblem` 写的就是给人看的那一句)
         "create" -> {
-            val previous = VirtualScreen.screens.firstOrNull()
             val screen = VirtualScreen.create(
                 name = request["name"]?.jsonPrimitive?.contentOrNull,
                 width = request["width"]?.jsonPrimitive?.intOrNull ?: 0,
@@ -348,8 +348,8 @@ object PrivilegedBridge {
                 put("created", screen != null)
                 put("displayId", screen?.displayId ?: -1)
                 put("label", screen?.label ?: "")
-                put("replaced", previous?.displayId ?: -1)
-                put("replacedLabel", previous?.label ?: "")
+                put("count", VirtualScreen.screens.size)
+                put("max", ScreenRoster.MAX_SCREENS)
                 put("error", VirtualScreen.lastError ?: "")
             }
         }
@@ -358,8 +358,12 @@ object PrivilegedBridge {
         // it is about to touch. The phone's own screen is listed beside them rather than among
         // them: it can be named by every call, but it is nobody's to give back
         "screen" -> buildJsonObject {
+            // 列清单之前对一次账 (2026-11-24 审查 blocker): 特权进程重启 / 崩掉时系统把所有虚拟屏
+            // 一起带走, 而应用这份名单还在 —— 面板于是列着几块点不动的屏, 模型拿着死 id 反复失败
+            VirtualScreen.reconcile()
             val primary = VirtualScreen.mainScreen()
             put("count", VirtualScreen.screens.size)
+            put("max", ScreenRoster.MAX_SCREENS)
             put("selected", VirtualScreen.selected?.displayId ?: -1)
             putJsonObject("primary") {
                 put("displayId", primary.displayId)

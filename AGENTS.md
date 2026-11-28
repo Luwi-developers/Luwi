@@ -404,8 +404,10 @@
   **`__LUWI_PORTAL__.show()` 里不再问 `portal.isOpen()`** —— 那个方法从没暴露在对象上, 一按就是 TypeError,
   「回到前台」因此一直是死的 (2026-11-14 真机 logcat 抓到; `mount()` 自己幂等, 直接调它)
 - **「开发」那一行在 探索 下面** (2026-11-17): 前台点进去是**页内抽屉** (`drawer === 'dev'` → `renderDevDrawer`), 与判断 / 探索 / 虚拟屏同一套排法, 读数走 `portalDev`, 动作走 `portalDevPick`; 后台球菜单那一份仍是**原生**下拉, 点「开发」弹 `DevPanelDialog`
-  **虚拟屏子项 = 触摸控制 / 释放 / 显隐小窗**: 屏名那几行与「接受控制」那行刹车撤掉 (两个菜单同口径), 屏名连 `summary`
-  都不再写 —— 同一时刻只一块屏, 那些行只是占位置
+  **虚拟屏子项 = 每块屏两行 (选中 / 释放) + 触摸控制 + 显隐小窗** (2026-11-24 改口径): 屏可以有多块之后
+  屏名那几行回来了 —— 一行选中它 (预览画那一块)、一行只释放它 (`screen-release-<displayId>`), 头顶那句
+  带块数 (「虚拟屏 2 块」); 排法与文案只写在纯函数 `ui/ScreenMenu.kt`, 门户抽屉与球菜单照同一份拼
+  (「接受控制」那行刹车仍然不在)
 - **首启直接默认使用 `<工作区根>/Luwi`, 门户里没有任何选工作区入口** (2026-11-13 改口径, 原 #37 的按钮作废):
   ① 宿主一起来 (客户端开屏前) 就 `ensureExploreWorkspace` —— 目录不在就建 (`/sdcard/DSH/Luwi`), 建完注册,
   dsh 那一侧于是不会去问系统 Documents (安卓上必失败, 日志 `system Documents directory is unavailable`);
@@ -547,11 +549,34 @@
 - 回传走自己的 ContentProvider + `getContentProviderExternal`, 校验 uid + 一次性 token
 - `channel/LwPrivilegedService.kt` **手写 Binder**: 出现 `.aidl` 会生成 Java, 把 AGP 9.4 坏资源管线拉回构建
 - 桥是 loopback TCP (临时端口 + 随机 token, `LW_CHANNEL_ENDPOINT` / `LW_CHANNEL_TOKEN`), **一连接一请求一行 JSON**
+- **`transact` 要判 `remote.transact(...)` 的返回值** (2026-11-26 审查 blocker): `onTransact` 回 false 时那口
+  reply 是空的 —— `readException()` 从空包裹读出的 0 等于"没有异常", 后面 `read()` 再把空气读成一串 0;
+  `displays()` 就这么被读成"一块都没有", 对账于是把名册**整份**判成 LOST。典型来源是**旧特权进程**
+  (不认 `DISPLAY_LIST`, 走默认分支回 false), 现在那一下直接抛
 - **「有没有 root」查不到也弹不出**, 只能试; 授权在 root 管理器给一次
 
 ## 虚拟屏
 
-- **同一时刻只一块**: 建新屏就地关旧屏; 应用 `create()` 先 `closeLocal`, 特权 `create()` 建前 `releaseAll()`
+- **同时可以有多块, 上限 4** (2026-11-24, 2.8.1 #52: 主人 "允许 luwi 使用多个虚拟屏, 数量与名称要显示在
+  虚拟屏面板上"): 建新屏**不碰**已有的, 应用 `create()` 走 `ScreenRoster.withAdded` 追加, 特权 `create()`
+  只在上限处拒 (以前那句"建前 `releaseAll()`"已撤); 释放按 displayId 只掉那一块 (`ScreenRoster.without`);
+  到顶时说"去关一块再回来", **不替人关最老的**。三条算术全在纯函数 `channel/ScreenRoster.kt`
+  (`ScreenRosterTest`), 面板那几行在 `ui/ScreenMenu.kt` (`ScreenMenuTest`), 判据 `check-single-screen`
+  (文件名是旧账) + `check-luwi-portal` 第三十一节 (#51 占了三十)
+- **名册只在 `VirtualScreen.lock` 里改, 列清单前先对账** (2026-11-24 轮内审查 7 条): 建屏在 `worker` 上、
+  释放与选中在调用方线程上, 所以 `screens` / `selected` / `frames` / `surfaces` / 已关账四处都 `synchronized(lock)`
+  (binder 往返、`FrameCache.close()` 与 `.mirror()` 贴面都留在锁外 —— 那三样都会等合成器/回调线程), 并发建屏靠
+  `building` 计数算进上限; 名单与特权进程之间要 **对账** —— `DISPLAY_LIST` (`+27`, `LwServiceProxy.displays()`)
+  报它 host 着哪几块, `VirtualScreen.reconcile()` 把认不出来的记 `ClosedBy.LOST` 收掉 (通道没连着时一块都不动,
+  也不负责 spawn: 只拿 `PrivilegedChannel.current()`, 建屏那条路 `reconcileWith` 直接用手上那条通道)。
+  **面板 (`PortalMenu.items()`) 与桥的 `screen` 都先 reconcile 再取清单** (2026-11-26 审查 blocker: 只让
+  `lw_screen` 对账的话, 抽屉里那几行还是死的 —— 点「释放」什么都不发生)
+  **对账先拍 id 快照、再问、后判** (2026-11-25 审查 blocker): 反过来先问再拍的话, 问的过程中刚建好的那块
+  不在回答里就被判死 —— 帧源关掉、面板上没有、特权侧却还占着 1/4 名额; 缺省名取**第一个没人用的号**
+  (`ScreenRoster.defaultLabel`), 不按"第几块"算, 否则关掉 2 号再建一块又是「虚拟屏 2」; 建屏与 resize 同一道
+  `requireSize` 尺寸闸。特权侧 (`LwVirtualDisplay`) 的名单也有一把锁: 建屏 / 释放 / `ids()` 都在 binder 线程池上。
+  面板那两行 id 是 `screen-<id>` / `screen-release-<id>`, `PortalMenu.run()` **先按整串认**(`screen-window` /
+  `touch` / `none` / 菜单那几件), 剩下的才当屏那两行 —— 前缀认法会把 `screen-window` 静默吃掉 (审查抓到的)
 - **取帧在 app 进程 `FrameCache` (ImageReader)**: 有预览按 150 MB/s 自适应 (夹 33~200 ms), 截图与 OCR 读缓存;
   **虚拟屏不跑 `screencap`** (K40 上恒 0 字节)
 - **只有主屏走 uid**: display 0 才 `screencap -p`, 虚拟屏是内存拷贝

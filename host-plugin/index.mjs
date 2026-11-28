@@ -451,10 +451,10 @@ const DISPLAY_ID = {
     + 'display 0 is the phone in somebody\'s hand, so anything aimed at it takes the phone away '
     + 'from them. Make one with lw_screen_create instead of reaching for the id that is '
     + 'already there. When a call comes back saying the screen is gone or is paused, read the '
-    + 'reason it gives: the user did it from the phone, an agent closed '
-    + 'it with lw_screen_release, or a newer screen replaced it - only one virtual screen may exist '
-    + 'at a time. Either way stop, say which screen it is, and ask the user what '
-    + 'they want - do not retry the id, and do not move on to another screen on your own.',
+    + 'reason it gives: the user did it from the phone, or an agent closed '
+    + 'it with lw_screen_release. Either way stop, say which screen it is, and ask the user what '
+    + 'they want - do not retry the id, and do not move on to another screen on your own. Several '
+    + 'virtual screens can exist at once, so a screen that is gone says nothing about the others.',
 }
 
 /**
@@ -2558,10 +2558,11 @@ const TOOLS = [
   defineTool({
     name: 'lw_screen_create',
     description:
-      'Create a virtual screen on the Android device and answer with its displayId. **Only one '
-      + 'virtual screen may exist at a time**: creating one closes the screen that is already '
-      + 'there, and whatever was running on it, so the old displayId is dead the moment this '
-      + 'returns - the answer names it. This is the '
+      'Create a virtual screen on the Android device and answer with its displayId. **Up to four '
+      + 'virtual screens exist at once, and creating one never closes another**: every screen you '
+      + 'made keeps running, and each is released by naming its own displayId (lw_screen lists them '
+      + 'all, with the names they were given). A create beyond that limit is refused rather than '
+      + 'taking a screen away - release the one you are done with first. This is the '
       + 'usual way to work: a screen of its own leaves the phone in the user\'s hands, where '
       + 'acting on display 0 would take it away from them. The screen '
       + 'starts empty: nothing is drawn on it until an app is launched onto it with lw_launch, and '
@@ -7733,7 +7734,10 @@ function formatScreens(result) {
   if (screens.length === 0) {
     lines.push('no virtual screen exists yet, create one with lw_screen_create')
   } else {
-    lines.push(`${screens.length} virtual screen${screens.length === 1 ? '' : 's'}`)
+    const max = Number(result.max) > 0 ? Number(result.max) : 0
+    lines.push(max > 0
+      ? `${screens.length} of at most ${max} virtual screens, each released by its own displayId:`
+      : `${screens.length} virtual screen${screens.length === 1 ? '' : 's'}`)
     for (const screen of screens) {
       const shown = screen.displayId === result.selected ? ', shown in the preview on the phone' : ''
       const paused = screen.acceptsControl === false ? ', control paused by the user' : ''
@@ -7742,7 +7746,6 @@ function formatScreens(result) {
         + `${screen.width}x${screen.height} at ${screen.dpi}dpi${shown}${paused}`,
       )
     }
-    lines.push('only one virtual screen may exist at a time: creating another closes this one first')
   }
   // 通道不通才说那句话: `lastError` 是**上一次**出错留下的, 通道已经连上时它还在, 念出来就是一句
   // 已经不成立的话 (2026-10-04 在模拟器上就是这么误导的)
@@ -7756,18 +7759,18 @@ function formatScreens(result) {
   return withJson(lines, result)
 }
 
-/** What was just made, including the screen it had to close first */
+/** What was just made, including how many screens are now running */
 function formatCreated(result) {
   if (result.created !== true) {
     return `the device refused to create a screen: ${result.error || 'no reason reported'}`
   }
+  const count = Number(result.count)
   const lines = [`created "${result.label}" as displayId ${result.displayId}, and the phone is showing it`]
-  if (typeof result.replaced === 'number' && result.replaced > 0) {
-    const label = result.replacedLabel ? ` ("${result.replacedLabel}")` : ''
+  if (Number.isInteger(count) && count > 1) {
     lines.push(
-      'only one virtual screen may exist at a time, so the screen that was there' + label + ' was'
-      + ` closed first (displayId ${result.replaced}), together with whatever was running on it:`
-      + ' that id is dead now, use the new one',
+      `that makes ${count} virtual screens at once, and nothing was closed to make room: the ones`
+      + ` you already had are still there and still running (lw_screen lists them all), and each is`
+      + ` released by its own displayId rather than by creating another screen`,
     )
   }
   return withJson(lines, result)
@@ -18225,7 +18228,7 @@ async function exploreReleaseOwnedScreens(reason, sessionId = exploreRun.session
           released: true, releasedAt: at, reason: outcome.reason, missing: false, lastError: '',
         })
       } else {
-        // 用户先关屏 / 建新屏时已被替换: 只记 missing, 不当失败
+        // 用户先关屏 / (旧应用) 建新屏时已被替换: 只记 missing, 不当失败
         outcome.missing.push({ displayId: entry.displayId, why: String(answer?.error ?? 'the screen was already gone') })
         exploreMemoryDropDisplay(entry.displayId)
         exploreScreens = exploreScreenMarked(exploreScreens, entry.displayId, {
@@ -18246,8 +18249,9 @@ async function exploreReleaseOwnedScreens(reason, sessionId = exploreRun.session
 /**
  * `lw_screen_create` 在探索场成功时把 displayId 记进这本账 (2.8.0 B2-a ②)
  *
- * 只认**这一场**的建屏: 别的会话建的屏不登记, 于是收尾时那块屏不会被当成"探索的"关掉。建新屏把旧屏
- * 就地关掉时, 旧的那块如果也在这本账上, 直接记 `replaced` —— 不再去桥上问一次"它还在吗"
+ * 只认**这一场**的建屏: 别的会话建的屏不登记, 于是收尾时那块屏不会被当成"探索的"关掉。旧宿主/旧应用
+ * 还会在答案里带 `replaced` (那时建新屏会把旧屏就地关掉) —— 记着这条兼容, 旧那一块如果也在这本账上
+ * 就记 `replaced`; 2026-11-24 (2.8.1 #52) 起建屏不再关任何一块, 那个字段也就不再出现
  */
 async function exploreNoteCreatedScreen(created, sessionId) {
   if (created?.created !== true) return false
