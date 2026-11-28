@@ -4737,6 +4737,15 @@ expect('读屏标题 id', client, "aria-labelledby', 'lwp-term-title'")
 expect('读屏正文 id', client, "aria-describedby', 'lwp-term-body'")
 expect('卡的固定最小高 (换档不跳)', client, 'min-height:196px')
 
+// ── 第三十五节: 「问这一屏」一次答完, 不落探索态 (2.8.1 #F7) ───────────────────
+//
+// 点这一行只读那一屏: 答案当场回来, 不开探索、不写探索账本.
+expect('抽屉里有「问这一屏」', client, "drawerRow('问这一屏'")
+expect('只读宿主那条只读路由', client, "fetch('/lw-ask-screen?displayId=0'")
+expect('答案落成一句话', client, "': ' + body")
+expect('先走应用内那条', client, "call('portalAskScreen', 0)")
+expect('读屏不碰探索账本', String(!/askThisScreen[\s\S]{0,400}?advance/u.test(client)), 'true')
+
 // ── 读数 ──────────────────────────────────────────────────────────────────────
 
 for (const note of notes) console.log(note)

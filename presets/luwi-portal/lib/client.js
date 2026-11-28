@@ -6688,6 +6688,8 @@ window.__ModuleLoader__.load({
         // 2026-11-17 主人: 探索下面再来一行「开发」——点进去是这一页上的开发面板, 排法与判断 / 探索
         // / 虚拟屏同一套; 后台球菜单那一份仍是原生下拉 (那一层没有这一页可画)
         drawerRow('开发', '新建应用 / 工具链 / 打开开发台', '›', false, true, function () { openDrawer('dev') })
+        // 2.8.1 #F7: 「问这一屏」—— 一次答完, 不落探索态 (只读宿主那条 /lw-ask-screen)
+        drawerRow('问这一屏', '把这一屏的控件与文字一次读出来', '›', false, true, function () { askThisScreen() })
         // 原生那一份 (2026-11-14: 前台不画浮球之后, 球菜单里那几件全搬到这里)
         // 老宿主没有 `portalMenu` 时回 null, 于是抽屉就还是原来那三行 —— 不回归
         var menu = call('portalMenu')
@@ -6703,6 +6705,28 @@ window.__ModuleLoader__.load({
         // 头栏那颗「终端」的文案与开关态跟着这份清单走 (每次开抽屉顺手对齐一次)
         applySyncState(menu)
         drawerRow('收起', '', '', false, true, function () { openDrawer('') })
+      }
+
+      /**
+       * 2.8.1 #F7: 点「问这一屏」= 问宿主要一份读屏 (控件树 + OCR)
+       *
+       * 走 `/lw-ask-screen` 这一条只读路由: 答案当场回来, 不开探索、不写探索账本.
+       * 读失败就把原因说出来, 不画一个空气泡
+       */
+      function askThisScreen() {
+        showNote('正在读这一屏…', false)
+        fetch('/lw-ask-screen?displayId=0', { cache: 'no-store', credentials: 'same-origin' })
+          .then(function (response) { return response.json() })
+          .then(function (data) {
+            if (!data || data.ok !== true) {
+              showNote('这一屏没读出来：' + (data && data.error ? String(data.error) : '宿主没答话'), true)
+              return
+            }
+            var head = '这一屏 ' + data.nodes + ' 个控件 / ' + data.ocr + ' 行文字'
+            var body = (data.texts || []).slice(0, 8).join('、')
+            showNote(head + (body === '' ? '' : '：' + body), false)
+          })
+          .catch(function () { showNote('这一屏没读出来（请求失败）', true) })
       }
 
       /**
