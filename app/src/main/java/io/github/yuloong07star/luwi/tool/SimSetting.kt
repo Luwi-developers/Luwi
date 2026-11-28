@@ -120,6 +120,8 @@ internal object SimSetting {
         const val CHAT_CHANCE_STEP = 0.2f
         const val CHAT_AFTER_MS = 14_400_000L
         const val IGNORED_COOLDOWN_MS = 86_400_000L
+        /** 一天最多主动开口几次 (2026-11-28, R10): 与宿主 `ROUTER_DAILY_CAP_DEFAULT` 同一个数 */
+        const val DAILY_CAP = 6
         /**
          * 打扰成本那三档 (2.8.1 #29, 与宿主 `ROUTER_DEFAULTS` 是同一套数)
          *
@@ -187,6 +189,8 @@ internal object SimSetting {
         val chatChanceStep: Float = Default.CHAT_CHANCE_STEP,
         val chatAfterMs: Long = Default.CHAT_AFTER_MS,
         val ignoredCooldownMs: Long = Default.IGNORED_COOLDOWN_MS,
+        /** 一天最多主动开口几次 (2026-11-28, R10): 主机侧真的按它拦, 这里只是配置 */
+        val dailyCap: Int = Default.DAILY_CAP,
     )
 
     /**
@@ -348,6 +352,7 @@ internal object SimSetting {
                     Default.IGNORED_COOLDOWN_MS,
                     60_000L..604_800_000L,
                 ),
+                dailyCap = router.int("dailyCap", Default.DAILY_CAP, 1..12),
             ),
             // 打扰成本那三档 (2.8.1 #29): 越界夹回 [INTERRUPT_COST_RANGE], 缺键取缺省
             interrupt = Interrupt(
@@ -415,6 +420,7 @@ internal object SimSetting {
             put("chatChanceStep", plan.router.chatChanceStep)
             put("chatAfterMs", plan.router.chatAfterMs)
             put("ignoredCooldownMs", plan.router.ignoredCooldownMs)
+            put("dailyCap", plan.router.dailyCap)
         })
         // 打扰成本那三档 (2.8.1 #29): 宿主 `simRouterRules` 读的正是这一段
         put("interrupt", buildJsonObject {

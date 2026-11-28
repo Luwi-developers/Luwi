@@ -726,6 +726,9 @@
     <string name="settings_router_tick">She picks the moment herself</string>
     <string name="settings_router_tick_summary">Looks every 25-55 minutes</string>
     <string name="settings_router_tick_failed">It was not written (the file is not writable), so this did not take effect</string>
+<string name="settings_router_tick_off">Picking her own moments is off - the next beat is armed within a minute after you turn it on</string>
+<string name="settings_router_tick_waiting">No beat is armed yet (the host just started, or the switch was just turned on)</string>
+<string name="settings_router_tick_state">Spoke %1$d/%2$d times today, next beat around %3$s</string>
     <string name="settings_proactive_toggle_summary">Speaks up on schedule</string>
     <string name="settings_proactive_times">Times of day</string>
     <string name="settings_proactive_times_summary">Every day at %1$s</string>
@@ -746,7 +749,6 @@
     <string name="settings_proactive_acting_full_dialog">She will create virtual screens and drive this phone herself, and a wrong tap is a wrong tap. Continue?</string>
     <string name="settings_proactive_acting_note">Stored in lw/sim.json, applied within 3 s, no host restart</string>
     <string name="settings_proactive_acting_dialog">Pick a tier: she reads the same either way; what changes is what she may do</string>
-    <string name="settings_proactive_next">next %1$s</string>
     <string name="settings_proactive_no_next">no next run (it has to be on)</string>
     <string name="settings_proactive_last_started">Started one at %1$s</string>
     <string name="settings_proactive_last_started_note">Started one at %1$s · %2$s</string>

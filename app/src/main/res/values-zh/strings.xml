@@ -725,6 +725,9 @@
     <string name="settings_router_tick">她自己挑时机开口</string>
     <string name="settings_router_tick_summary">每 25~55 分钟看一眼</string>
     <string name="settings_router_tick_failed">没写进去 (文件不可写), 这一下没生效</string>
+<string name="settings_router_tick_off">她自己挑时机开口关着 —— 打开后最多一分钟排上下一拍</string>
+<string name="settings_router_tick_waiting">还没排下一拍 (宿主刚起来 / 开关刚打开, 一分钟内生效)</string>
+<string name="settings_router_tick_state">今天开口 %1$d/%2$d 次, 下一拍约 %3$s</string>
     <string name="settings_proactive_toggle_summary">到点自己开口</string>
     <string name="settings_proactive_times">每天几点</string>
     <string name="settings_proactive_times_summary">每天 %1$s</string>
@@ -745,7 +748,6 @@
     <string name="settings_proactive_acting_full_dialog">她会自己建虚拟屏并操作手机, 点错就点错了。确定?</string>
     <string name="settings_proactive_acting_note">这一项写 lw/sim.json, 改完 3 秒内生效, 不用重启 host</string>
     <string name="settings_proactive_acting_dialog">选一档: 她能读到的东西三档一样, 不一样的是能不能动手</string>
-    <string name="settings_proactive_next">下一次 %1$s</string>
     <string name="settings_proactive_no_next">还没有下一次 (开着才有)</string>
     <string name="settings_proactive_last_started">在 %1$s 开了一场</string>
     <string name="settings_proactive_last_started_note">在 %1$s 开了一场 · %2$s</string>

@@ -442,20 +442,36 @@
   **解析器只一处**, `OutWatch` 一个 `FileObserver` 三个听众 (门户 / 浮球 / 通知); 节奏 (含 `dueAt`)、条数、`seq` 两边必须一致; `luwi`
   档在 `BALL_SILENT_PRESETS` 里 (正文不进框不念), 图走只读 `/lw-out` (`kind:'prefix'` + effect + **只认回环两头**);
   **2026-11-22 起只有一条写路**: 宿主那句 `sayToConversation` → `lwOutAppend` 就是全部 —— `lw_router op=say` /
-  `lw_sticker op=say` 以前绕 `overlay op=say|sticker` 只推球 (门户与通知收不到), 现在一并落 jsonl; `overlay`
-  那两支只留作旧 host 兜底, `op=reply` 只做 turn end 补行写不进盘时的降级; 当前没有那一场就抛错, 不静默丢;
-  判据 `tools/check-lw-out.mjs` (172 条) + `OutFileTest` / `BallOutboxTest`
+  `lw_sticker op=say` 以前绕 `overlay op=say|sticker` 只推球 (门户与通知收不到), 现在一并落 jsonl;
+  **2026-11-28 已落代码 (未打包, 正本 `docs/Luwi-推送口径-一个工具-2026-11-28.md`)**: 门户 / 球 / 通知三端只读这一份,
+  四条旁路已撤 —— `overlay op=reply` 降级 / turn end 自动补行 / `lw_notify` 工具 / 门户正文兜底
+  (`assistantFallback`); dsh 后台轮的正文一个字都不自动进门户, 没说话的轮只给一行极淡说明 (不写盘, 不进
+  `carried`); 当前没有那一场就抛错, 不静默丢;
+  **第五条旁路 (2026-11-28 晚)**: persona 第 13 条与 `lw_say` 工具说明里的「一个 turn 至少一条」——
+  模型把每个 step 当一轮, step 1 说完、step 2 又补一句 (`lw/out` 每轮 2 行), 已改成「说完就够, 回执之后
+  那一步不算新的一轮」, 标记抬到 `luwi-2026-11-28-one-line-per-turn` (**抬标记才会换掉老机器 profile patch 里
+  那一行, 见 `CustomPresets.needsRefresh`**);
+  判据 `tools/check-lw-out.mjs` (180 条) + `OutFileTest` / `BallOutboxTest`
 - **她的话还要在手机上弹一条通知** (2.8.1 #7): 第三个听众 `tool/OutNotify.kt`, 挂在 `DshHostService.onCreate`;
   **应用不在前台才弹** (`getMyMemoryState` 的 importance `> IMPORTANCE_FOREGROUND`), 一句一条 (`lw-say` 渠道 /
   id = 会话与 `seq` 合成 / 点它经 `EXTRA_OPEN_SESSION` 回到那一场), **冷启动只记水位不补历史**, 表情取名字不写占位符
   `[…]`; 通知许可没给时只留一行 `LwNotify` 日志; 判据 `check-lw-out` 第十五节 + `OutNotifyTest`
-- **没写过 `lw_say` 的轮次, 宿主在 turn end 补一行进同一份 jsonl** (有行就不再推 `op=reply`), 球与门户逐字同源;
-  球换场先 `clearReplies`; **`BoxView.replies` 的 `inputType=TYPE_NULL` 会把换行压成空格, 必须 `setSingleLine(false)`**;
+- **没走 `lw_say` 的轮次不再补行** (2026-11-28 已落代码, 未打包):
+  dsh 后台轮的正文不是"她说的", 一个字都不自动落 `lw/out`; 没说话的轮只在门户给一行极淡说明 (不写盘, 不进
+  `carried`) + 宿主一行 `LwWarn`. `turnOutCount` 那本账随之删掉. 正本
+  `docs/Luwi-推送口径-一个工具-2026-11-28.md`. 旧机制的落点备查: `op=reply` 画进 `BoxView.replies`; 球换场先
+  `clearReplies`; **`BoxView.replies` 的 `inputType=TYPE_NULL` 会把换行压成空格, 必须 `setSingleLine(false)`**;
   回复之间**单换行**合并 (`kept.joinToString("\n")`)
 - **判断层的「唤醒一下」一点就说话** (2026-11-16, 2.8.1 #8): 那颗按钮投 `source:"wake"` (与闹钟那一拍 `router` 分开),
   宿主那一支**一道判断闸都不看** (`routerWakeNow`); 先轮转落一句进那一场的 `lw/out`
   (3 s 内必见气泡, 连点不是同一句), 再开一场主动对话; 门户点完自己补 8 拍, 并照 `proactive.json` 的 `recent`
   把连点之间被 `run` 覆盖掉的那一场也补进来 (换场不清屏上已有的气泡); 判据 `check-luwi-portal` 第十七节
+- **主动开口的节拍在宿主里, 到点开的是一场对话** (2026-11-28 已落代码, 未打包; 方案
+  `docs/Luwi-主动对话-复活方案-2026-11-28.md`): 以前是"到点开一场探索, 收尾说一句" (`routerTick` 的
+  `startExplore`), 自动那一支因此零对话 —— 现在 `proactiveClock` 在宿主里按 25~55 分钟随机直接调 `routerTick`,
+  AlarmManager 那条路保留为额外触发源 (冷却 30 分钟挡重复); 说话那一支走 `startProactive`; 主动对话按**当天一场**复用
+  (`proactive.json` 的 `day` / `session`), 每日上限 `cap` 缺省 6 (`sim.json.router.dailyCap`);
+  设置页撤掉"下一次主动对话", 改读真实 `nextAt` / `todaySpoken` / `lastSpokeAt` (界面不许显示不会发生的时刻)
 - **那一句必须主动找话题, 不能是被动应声** (2026-11-18, 2.8.1 #31): 被动池 (`我在, 怎么啦?` / `嗯? 叫我?`)
   整池撤掉, 换成 `wakeTopicFor` 从判断层里挑 —— `router.json` 的 `checks` (跳过 `enabled:false`, 今天说过的
   `checksSaid` 沉底) 与 `wishes.json` 的未了的事依次排, 每件带 `source` (`usage` / `schedule` / `check` / `wish`),
@@ -545,7 +561,7 @@
 
 ## dsh 工具
 
-- 全在 `host-plugin/index.mjs`, 现 74 个 (`lw_probe` / `lw_screen*` / `lw_tap` / `lw_ocr` / `lw_wait_text` /
+- 全在 `host-plugin/index.mjs`, 现 73 个 (`lw_probe` / `lw_screen*` / `lw_tap` / `lw_ocr` / `lw_wait_text` /
   `lw_capabilities` / `lw_quickapp` / `lw_persona` …), 每个一次桥调用 (人格卡这类纯宿主读写不走桥)
 - **她自己的记忆是 `lw_memory`** (2026-11-20, 方案 `docs/Luwi-活动板块情感化-主动对话方案-2026-11-20.md`):
   op = `add` / `list` / `profile` / `forget` / `boundary` / `mute` / `status`; 三层落 `$DSH_HOME/lw/memory/`
@@ -809,8 +825,14 @@
   **别用事后重打 zip 的脚本**
 - **换基座后先跑 `node tools/check-host-patches.mjs`**: 钉 `patch.md` 第 5/6/7/8 组 (bash/rg 指定、硬链接退路、附件
   祖先 fsync、`--allow-lan`); 0.2.2 换基座就悄悄丢了这四组, 症状 `spawn bash EACCES`
-- **推送**: `git push` 不通; 走 `tools/lw-api-push.ps1`: blob → tree → commit → **最后才动 ref**, 每对象比 SHA,
-  先 dry run 再 `-Apply -Tag`; `-input` 的 JSON 不能带 BOM
+- **推送**: 走 **SSH over 443** (2026-11-28) —— `github.com:443` 仍被 SNI 挡, 但 `ssh.github.com:443` 通;
+  远端 `luwi` 是 `ssh://github-luwi/Luwi-developers/Luwi.git` (`~/.ssh/config` 里那个 Host, Port 443),
+  key `~/.ssh/luwi_deploy` 无口令, 挂在**账号**的 SSH keys 上 (仓库 deploy key 要 admin, 这个号只有 push);
+  `flow sa ship` 的推送段走 `pipeline\tools\push-remote.mjs` (先 `git push`, 传输/凭据失败才落
+  `tools\lw-api-push.ps1`; `rejected` 类真状态问题不兜底)
+- **兜底**: `tools/lw-api-push.ps1` (blob → tree → commit → **最后才动 ref**, 每对象比 SHA, `-input` 的 JSON 不能带 BOM);
+  这把 classic token 被降到 **60 次/小时** 且写接口另有节流, 所以别干跑 + 实跑各来一遍 —— 分支已存在时
+  直接 `PATCH /git/refs/heads/<b>` 指到已经建好的 commit (1 次调用)
 - **fetch 也不通 → 用 `tools/lw-api-fetch.mjs` 补对象** (2026-11-14): 同一个 GitHub API 反过来拉 —— commit 由
   `verification.payload` 原文重建 (**带 GPG 签名的要把 `verification.signature` 按 `gpgsig` 缩进插回去,
   且签名值**带**尾换行**, GitHub 的 merge 提交就是这样), tree 缺就逐层重建, blob 按 base64 写; 每个对象都跟
