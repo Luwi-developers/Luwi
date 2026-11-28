@@ -1141,6 +1141,14 @@ window.__ModuleLoader__.load({
       '#lwp-drawer .lwp-menu-row em{font-style:normal;font-size:12px;',
       'color:var(--dsw-alias-label-secondary,#9ca3af)}',
       '#lwp-drawer .lwp-menu-back{align-self:flex-start;margin-bottom:2px}',
+      // 2.8.1 #F6: 选中那一行前面一格 32 dp 缩略 (还没合成好时是空框, 字不跳), 行尾一枚小字徽标
+      '#lwp-drawer .lwp-menu-thumb{flex:none;width:32px;height:32px;border-radius:8px;object-fit:cover;',
+      'background:rgba(15,23,42,.10)}',
+      '#lwp-drawer .lwp-menu-thumb[data-empty="on"]{background:rgba(15,23,42,.06)}',
+      '#lwp-drawer .lwp-menu-badge{flex:none;font-size:11px;font-weight:600;line-height:18px;padding:0 7px;',
+      "border-radius:9px;background:rgba(15,23,42,.08);color:inherit}",
+      '#lwp-drawer .lwp-menu-badge[data-state="busy"]{background:rgba(59,130,246,.16);',
+      'color:rgb(37,99,235)}',
       // 原生那一份菜单 (2026-11-14): 开关行按 data-on 加粗, 禁用行变灰, 两组之间一条细线
       '#lwp-drawer .lwp-menu-row[data-on="on"]{font-weight:600}',
       '#lwp-drawer .lwp-menu-row[disabled]{opacity:.45}',
@@ -6704,11 +6712,19 @@ window.__ModuleLoader__.load({
        * @param on 开关态 / 选中态 (写 `data-on`, CSS 加粗)
        * @param enabled false 时整行点不动 (与原生那份清单的 enabled 同一件事)
        */
-      function drawerRow(label, note, mark, on, enabled, onPick) {
+      function drawerRow(label, note, mark, on, enabled, onPick, look) {
         var row = h('button', 'lwp-menu-row')
         row.type = 'button'
         if (enabled === false) row.disabled = true
         if (on) row.setAttribute('data-on', 'on')
+        var said = look || {}
+        // 2.8.1 #F6: 正在看那一块前面留一格 32 dp 缩略, 图还没合成好时先占一格空框, 字不跳
+        if (said.thumb === true) {
+          var thumb = h('img', 'lwp-menu-thumb')
+          thumb.alt = ''
+          thumb.setAttribute('data-empty', 'on')
+          row.appendChild(thumb)
+        }
         var text = h('div')
         text.style.display = 'flex'
         text.style.flexDirection = 'column'
@@ -6716,6 +6732,12 @@ window.__ModuleLoader__.load({
         text.appendChild(h('span', null, label))
         if (note) text.appendChild(h('em', null, note))
         row.appendChild(text)
+        // 2.8.1 #F6: 行尾那枚小字 (正在看 / 待选), 空串不画
+        if (said.badge) {
+          var badge = h('b', 'lwp-menu-badge', said.badge)
+          if (on) badge.setAttribute('data-state', 'busy')
+          row.appendChild(badge)
+        }
         if (mark) row.appendChild(h('span', null, mark))
         row.onclick = onPick
         els.drawer.appendChild(row)
@@ -6740,7 +6762,7 @@ window.__ModuleLoader__.load({
           renderDrawer()
           // 开关那一拍要等主线程执行完: 隔一会儿再画一次, 状态就对上了
           setTimeout(function () { if (drawer !== '') renderDrawer() }, 160)
-        })
+        }, { badge: item.badge, thumb: item.thumb })
       }
 
       /**

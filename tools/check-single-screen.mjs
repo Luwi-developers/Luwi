@@ -250,4 +250,22 @@ check.run(
   'VIDEO_MODE_DENIED 要加 lw_wait_text (它是读屏类)',
 )
 
+// 2.8.1 #F6: 面板那两行要带行尾徽标与选中行缩略格 —— 原生出参 + 页面画法各一条
+check.run(
+  '原生出参: 虚拟屏两行带 badge 与 thumb',
+  source('../app/src/main/java/io/github/yuloong07star/luwi/ui/ScreenMenu.kt').includes('val badge: String = ""')
+    && source('../app/src/main/java/io/github/yuloong07star/luwi/ui/ScreenMenu.kt').includes('val thumb: Boolean = false')
+    && source('../app/src/main/java/io/github/yuloong07star/luwi/ui/PortalMenu.kt').includes('put("badge", item.badge)')
+    && source('../app/src/main/java/io/github/yuloong07star/luwi/ui/PortalMenu.kt').includes('put("thumb", true)'),
+  'ScreenMenu.Row 与 PortalMenu.encodeItem 两处都要在, 少一处页面拿不到这两格',
+)
+check.run(
+  '页面: 抽屉画行尾徽标与 32 dp 缩略格',
+  source('../presets/luwi-portal/lib/client.js').includes("h('b', 'lwp-menu-badge', said.badge)")
+    && source('../presets/luwi-portal/lib/client.js').includes("h('img', 'lwp-menu-thumb')")
+    && source('../presets/luwi-portal/lib/client.js').includes('#lwp-drawer .lwp-menu-thumb{flex:none;width:32px;height:32px;')
+    && source('../presets/luwi-portal/lib/client.js').includes('{ badge: item.badge, thumb: item.thumb }'),
+  '抽屉要按 badge / thumb 画行尾小字与缩略格, portalRow 要把两格透进来',
+)
+
 if (!check.done()) process.exit(1)
