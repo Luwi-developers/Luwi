@@ -46,6 +46,7 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -1682,4 +1683,50 @@ object PrivilegedBridge {
             put("ok", false)
             put("error", message)
         }.toString()
+
+    /**
+     * 2.8.1 #F7: 问这一屏 —— 控件树 + OCR 各读一次, 拼成一行 JSON 回去
+     *
+     * 只读: 不注入触摸、不写探索账本; 密码字段剔掉并记数. 读数行用 `LwScreenAsk` 这个 tag,
+     * 于是真机 logcat 上能按 tag 认到 (与门户那一行「问这一屏」对应)
+     */
+    suspend fun askScreen(displayId: Int): String {
+        val request = buildJsonObject { put("displayId", displayId) }
+        val tree = try {
+            dispatch("ui", request) as? JsonObject
+        } catch (_treeRefused: Throwable) {
+            null
+        } ?: JsonObject(emptyMap())
+        val read = try {
+            dispatch("ocr", request) as? JsonObject
+        } catch (_ocrRefused: Throwable) {
+            null
+        } ?: JsonObject(emptyMap())
+        val allNodes = tree["nodes"]?.jsonArray?.mapNotNull { it as? JsonObject } ?: emptyList()
+        val readable = allNodes.filter { node ->
+            node["password"]?.jsonPrimitive?.booleanOrNull != true
+        }
+        val ocrLines = read["lines"]?.jsonArray?.mapNotNull { it as? JsonObject } ?: emptyList()
+        val sensitive = allNodes.size - readable.size
+        Log.i(
+            "LwScreenAsk",
+            "displayId=$displayId nodes=${readable.size} ocr=${ocrLines.size} sensitive=$sensitive",
+        )
+        val texts = readable.mapNotNull { node ->
+            val said = node["text"]?.jsonPrimitive?.contentOrNull ?: node["label"]?.jsonPrimitive?.contentOrNull
+            said?.takeIf { it.isNotBlank() }
+        }
+        val seen = ocrLines.mapNotNull { line ->
+            line["text"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        }
+        return buildJsonObject {
+            put("ok", true)
+            put("displayId", displayId)
+            put("nodes", readable.size)
+            put("ocr", ocrLines.size)
+            put("sensitive", sensitive)
+            put("texts", buildJsonArray { texts.take(40).forEach { add(it) } })
+            put("lines", buildJsonArray { seen.take(20).forEach { add(it) } })
+        }.toString()
+    }
 }

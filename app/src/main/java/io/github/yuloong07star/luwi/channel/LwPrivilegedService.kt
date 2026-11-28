@@ -6,6 +6,7 @@ import android.os.Parcel
 import android.os.Process
 import android.util.Log
 import io.github.yuloong07star.luwi.lock.LockSteps
+import kotlinx.coroutines.runBlocking
 
 /**
  * The service the privileged process hosts
@@ -95,6 +96,12 @@ class LwPrivilegedService(private val context: Context?) : Binder() {
                 val hosted = display.ids()
                 writeInt(hosted.size)
                 hosted.forEach { writeInt(it) }
+            }
+
+            // 2.8.1 #F7: 问这一屏 (只读; 拼 JSON 回来, 用 LwScreenAsk 这个 tag 记读数)
+            LwServiceProtocol.ASK_SCREEN -> answering(data, reply) {
+                val displayId = data.readInt()
+                writeString(runBlocking { PrivilegedBridge.askScreen(displayId) })
             }
 
             LwServiceProtocol.INPUT_TAP -> answering(data, reply) {

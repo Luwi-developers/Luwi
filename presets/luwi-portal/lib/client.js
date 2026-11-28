@@ -6715,18 +6715,32 @@ window.__ModuleLoader__.load({
        */
       function askThisScreen() {
         showNote('正在读这一屏…', false)
+        // 2.8.1 #F7: 先走应用内那条 (读数由应用的 `LwScreenAsk` tag 记), 拿不到再退回宿主路由
+        var local = null
+        try { local = call('portalAskScreen', 0) } catch (_askRefused) { local = null }
+        if (typeof local === 'string' && local !== '') {
+          var answer = null
+          try { answer = JSON.parse(local) } catch (_badJson) { answer = null }
+          if (answer) {
+            paintAskAnswer(answer)
+            return
+          }
+        }
         fetch('/lw-ask-screen?displayId=0', { cache: 'no-store', credentials: 'same-origin' })
           .then(function (response) { return response.json() })
-          .then(function (data) {
-            if (!data || data.ok !== true) {
-              showNote('这一屏没读出来：' + (data && data.error ? String(data.error) : '宿主没答话'), true)
-              return
-            }
-            var head = '这一屏 ' + data.nodes + ' 个控件 / ' + data.ocr + ' 行文字'
-            var body = (data.texts || []).slice(0, 8).join('、')
-            showNote(head + (body === '' ? '' : '：' + body), false)
-          })
+          .then(function (data) { paintAskAnswer(data) })
           .catch(function () { showNote('这一屏没读出来（请求失败）', true) })
+      }
+
+      /** 把「问这一屏」那份读数画成一句话; 读失败就说原因, 不画空气泡 */
+      function paintAskAnswer(data) {
+        if (!data || data.ok !== true) {
+          showNote('这一屏没读出来：' + (data && data.error ? String(data.error) : '宿主没答话'), true)
+          return
+        }
+        var head = '这一屏 ' + data.nodes + ' 个控件 / ' + data.ocr + ' 行文字'
+        var body = (data.texts || []).slice(0, 8).join('、')
+        showNote(head + (body === '' ? '' : '：' + body), false)
       }
 
       /**
