@@ -825,8 +825,12 @@
   **别用事后重打 zip 的脚本**
 - **换基座后先跑 `node tools/check-host-patches.mjs`**: 钉 `patch.md` 第 5/6/7/8 组 (bash/rg 指定、硬链接退路、附件
   祖先 fsync、`--allow-lan`); 0.2.2 换基座就悄悄丢了这四组, 症状 `spawn bash EACCES`
-- **推送**: `git push` 不通; 走 `tools/lw-api-push.ps1`: blob → tree → commit → **最后才动 ref**, 每对象比 SHA,
-  先 dry run 再 `-Apply -Tag`; `-input` 的 JSON 不能带 BOM
+- **推送**: 走 **SSH over 443** (2026-11-28) —— `github.com:443` 仍被 SNI 挡, 但 `ssh.github.com:443` 通;
+  远端 `luwi` 是 `ssh://github-luwi/Luwi-developers/Luwi.git` (`~/.ssh/config` 里那个 Host, Port 443),
+  key `~/.ssh/luwi_deploy` 无口令, 挂在**账号**的 SSH keys 上 (仓库 deploy key 要 admin, 这个号只有 push)
+- **兜底**: `tools/lw-api-push.ps1` (blob → tree → commit → **最后才动 ref**, 每对象比 SHA, `-input` 的 JSON 不能带 BOM);
+  这把 classic token 被降到 **60 次/小时** 且写接口另有节流, 所以别干跑 + 实跑各来一遍 —— 分支已存在时
+  直接 `PATCH /git/refs/heads/<b>` 指到已经建好的 commit (1 次调用)
 - **fetch 也不通 → 用 `tools/lw-api-fetch.mjs` 补对象** (2026-11-14): 同一个 GitHub API 反过来拉 —— commit 由
   `verification.payload` 原文重建 (**带 GPG 签名的要把 `verification.signature` 按 `gpgsig` 缩进插回去,
   且签名值**带**尾换行**, GitHub 的 merge 提交就是这样), tree 缺就逐层重建, blob 按 base64 写; 每个对象都跟
