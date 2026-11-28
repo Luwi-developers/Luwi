@@ -1,6 +1,7 @@
 package io.github.yuloong07star.luwi.ui
 
 import android.content.ClipData
+import io.github.yuloong07star.luwi.channel.PrivilegedChannel
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
@@ -335,6 +336,23 @@ internal class PortalBridge(private val context: Context) {
      */
     @JavascriptInterface
     fun portalIme(): String = JSONObject().put("px", PortalState.imePx).toString()
+
+    /**
+     * 2.8.1 #F7: 「问这一屏」—— 一次读回那一屏的控件与文字
+     *
+     * 走特权进程那条 `ASK_SCREEN` (只读, 不落探索态), 读数由那一侧用 `LwScreenAsk` 这个 tag 记;
+     * 通道不在时回一份带 `ok:false` 的 JSON, 页面照它说一句人话, 而不是画一个空气泡
+     */
+    @JavascriptInterface
+    fun portalAskScreen(displayId: Int): String {
+        val proxy = PrivilegedChannel.current()
+            ?: return JSONObject().put("ok", false).put("error", "特权通道没连着").toString()
+        return try {
+            proxy.askScreen(displayId)
+        } catch (error: Throwable) {
+            JSONObject().put("ok", false).put("error", error.message ?: "读屏失败").toString()
+        }
+    }
 
     /**
      * 页面报"这张图没发出去" (落实表 #35, 2026-11-12; 四行诊断 2.8.1 #1)

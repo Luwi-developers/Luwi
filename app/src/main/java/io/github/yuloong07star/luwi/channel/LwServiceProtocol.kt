@@ -55,6 +55,13 @@ object LwServiceProtocol {
      */
     const val DISPLAY_LIST = IBinder.FIRST_CALL_TRANSACTION + 27
 
+    /**
+     * 2.8.1 #F7: 「问这一屏」—— 一次读回那一屏的控件与文字, 只读, 不落探索态
+     *
+     * 特权进程那一侧把它拼成一行 JSON 回来, 于是应用不必自己读无障碍树或跑 OCR
+     */
+    const val ASK_SCREEN = IBinder.FIRST_CALL_TRANSACTION + 28
+
     /** A whole press and lift on the screen, in the screen's own coordinates */
     const val INPUT_TAP = IBinder.FIRST_CALL_TRANSACTION + 8
 
@@ -278,6 +285,17 @@ class LwServiceProxy(private val remote: IBinder) {
         code = LwServiceProtocol.DISPLAY_RELEASE,
         write = { writeInt(displayId) },
         read = { },
+    )
+
+    /**
+     * 2.8.1 #F7: 问这一屏 —— 读回一份 JSON (`nodes` / `ocr` / `texts` / `lines` / `sensitive`)
+     *
+     * 只读: 不注入触摸、不写探索账本, 也不等模型; 屏图与文字都由特权进程那一侧取
+     */
+    fun askScreen(displayId: Int): String = transact(
+        code = LwServiceProtocol.ASK_SCREEN,
+        write = { writeInt(displayId) },
+        read = { readString().orEmpty() },
     )
 
     /**

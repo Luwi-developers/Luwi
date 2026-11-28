@@ -322,6 +322,47 @@ export function apply(ctx) {
     warn(ctx, `the plugin tools were not registered: ${error?.message ?? error}`)
   }
 
+  // 2.8.1 #F7: 门户那一侧点「问这一屏」时读一次这条路 —— 控件树 + OCR 一次答完, 不落探索态
+  async function serveAskScreen(req, res) {
+    const reply = (code, payload) => {
+      try {
+        res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify(payload))
+      } catch {
+        // 页面已经走了
+      }
+    }
+    try {
+      const url = new URL(req.url ?? '/lw-ask-screen', 'http://127.0.0.1')
+      const asked = Number.parseInt(url.searchParams.get('displayId') ?? '0', 10)
+      const displayId = Number.isInteger(asked) && asked >= 0 ? asked : 0
+      let all = []
+      try {
+        const tree = await call('ui', { displayId })
+        all = Array.isArray(tree?.nodes) ? tree.nodes : []
+      } catch {
+        all = []
+      }
+      let lines = []
+      try {
+        const read = await call('ocr', { displayId })
+        lines = Array.isArray(read?.lines) ? read.lines : []
+      } catch {
+        lines = []
+      }
+      const nodes = all.filter((node) => node && node.password !== true)
+      const sensitive = all.length - nodes.length
+      console.log(`LwScreenAsk: displayId=${displayId} nodes=${nodes.length} ocr=${lines.length} sensitive=${sensitive}`)
+      const texts = nodes.slice(0, 40)
+        .map((node) => String(node.text ?? node.label ?? '').trim())
+        .filter((text) => text !== '')
+      const seen = lines.slice(0, 20).map((line) => String(line.text ?? line).trim()).filter(Boolean)
+      reply(200, { ok: true, displayId, nodes: nodes.length, ocr: lines.length, sensitive, texts, lines: seen })
+    } catch (error) {
+      reply(500, { ok: false, error: String(error?.message ?? error) })
+    }
+  }
+
   // 她发过的图 (2026-11-08, 方案 §4.3): 门户那一侧读 `/lw-out/assets/…`, 只读、只回环、只认那几张图。
   // `webServer` 是**可选**服务, 用 `ctx.inject` 起子 fiber —— 没有 HTTP 服务的 profile 上这一整块安静地
   // 不发生, 主行照跑; 路由的注册随这个子 fiber 撤销 (重复注册会抛, 所以必须走 effect + 收 disposer)
@@ -344,6 +385,27 @@ export function apply(ctx) {
     }
   } catch (error) {
     warn(ctx, `the lw/out route was not registered: ${error?.message ?? error}`)
+  }
+
+  // 2.8.1 #F7: 「问这一屏」那条路 (`GET /lw-ask-screen?displayId=0`)
+  try {
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['webServer'], (webCtx) => {
+        if (!webCtx.webServer || typeof webCtx.webServer.register !== 'function') return
+        webCtx.effect(() => {
+          const off = webCtx.webServer.register({ kind: 'prefix', path: '/lw-ask-screen', handler: serveAskScreen })
+          return () => {
+            try {
+              off()
+            } catch {
+              // 已经摘掉了
+            }
+          }
+        }, 'lw-ask-screen.route')
+      })
+    }
+  } catch (error) {
+    warn(ctx, `the ask-screen route was not registered: ${error?.message ?? error}`)
   }
 
   // 账号那条路 (2026-11-14): 原生引导里的「登录 DeepSeek 账号 / 填一把 API Key」借它直接进宿主服务。
@@ -2797,6 +2859,56 @@ const TOOLS = [
     },
     async execute(args) {
       return said(formatOcr(await call('ocr', drop(args, 'note'))), args?.note)
+    },
+  }),
+
+  defineTool({
+    // 2.8.1 #F7: 「问这一屏」—— 一次答完, 不落探索态, 不写探索账本
+    name: 'lw_ask_screen',
+    description:
+      'Answer "what is on this screen" in one call: read that screen\'s control tree and its '
+      + 'on-device OCR, drop password fields, and answer with what is there. This does not start '
+      + 'an exploration and writes nothing to disk, so it is safe to use while the user is looking '
+      + 'at the phone. Name the screen with displayId when the device has more than one; display 0 '
+      + "is the phone's own screen.",
+    parameters: {
+      displayId: {
+        type: 'integer',
+        description: "Which screen to read; defaults to the phone's own (display 0)",
+      },
+      note: NOTE,
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      const displayId = Number.isInteger(args?.displayId) ? args.displayId : 0
+      let nodes = []
+      try {
+        const tree = await call('ui', { displayId })
+        nodes = Array.isArray(tree?.nodes) ? tree.nodes : []
+      } catch (_treeRefused) {
+        nodes = []
+      }
+      let lines = []
+      try {
+        const read = await call('ocr', { displayId })
+        lines = Array.isArray(read?.lines) ? read.lines : []
+      } catch (_ocrRefused) {
+        lines = []
+      }
+      const readable = nodes.filter((node) => node && node.password !== true)
+      const sensitive = nodes.length - readable.length
+      console.log(`LwScreenAsk: displayId=${displayId} nodes=${readable.length} ocr=${lines.length} sensitive=${sensitive}`)
+      const said_ = readable.slice(0, 40)
+        .map((node) => String(node.text ?? node.label ?? '').trim())
+        .filter((text) => text !== '')
+        .map((text) => `- ${text}`)
+        .join('\n')
+      const seen = lines.slice(0, 20).map((line) => String(line.text ?? line).trim()).filter(Boolean).join(' / ')
+      const head = `这一屏（displayId ${displayId}）读到 ${readable.length} 个控件、${lines.length} 行文字`
+      return said(`${head}：\n${said_}${seen === '' ? '' : `\nOCR: ${seen}`}`, args?.note)
     },
   }),
 
