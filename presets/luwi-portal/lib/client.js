@@ -75,6 +75,13 @@ window.__ModuleLoader__.load({
      * 那一行是给模型的启动说明, **不是主人说的话**, 门户照它把整条认出来不画 (历史窗里仍在)
      */
     var PROACTIVE_START_MARK = '这行字不是主人发的, 是你自己想起他, 于是开了这个话头'
+    /**
+     * 探索场的开工说明第一行 (2026-11-28, R6)
+     *
+     * 与宿主 `exploreStartLine` 的第一行**逐字相同**; 探索场没有 `via` 记号, 所以只能靠这一行认出来.
+     * 认不出来就会把整段"预算 / 收尾 / 上一份摘要"画成主人说的话 —— 那里面还有工具名与路径
+     */
+    var EXPLORE_START_MARK = '这行是探索场的开工说明, 不是主人发的'
     /** 门户记录最多留几条 (跨场续写时的上限, 免得一场一场攒出无限长) */
     var RECORD_MAX = 240
     /**
@@ -1159,6 +1166,10 @@ window.__ModuleLoader__.load({
       '.lwp-row[data-who="assistant"] .lwp-bubble{border-bottom-left-radius:6px}',
       '.lwp-row[data-who="error"] .lwp-bubble{color:var(--dsw-alias-state-error-primary,#b91c1c);',
       'background:linear-gradient(0deg,rgba(220,38,38,.1),rgba(220,38,38,.1)),var(--lwp-glass-fill)}',
+      // 她这一轮没开口 (2026-11-28 口径): 一行极淡的说明, 居中、不是气泡、不冒充回答
+      '.lwp-row[data-who="note"]{align-items:center}',
+      '.lwp-note{font-size:12px;line-height:1.5;text-align:center;padding:2px 10px;',
+      'color:var(--dsw-alias-label-secondary,#9ca3af);opacity:.85}',
       // 本机占位那一行 (2.8.1 #33): 要淡一点, 与真落盘的那条分得开
       '.lwp-row[data-pending="on"] .lwp-bubble{opacity:.6}',
       // 老 WebView 不认 backdrop-filter: 退回一块更实的底, 免得字压在照片上看不清
@@ -1787,6 +1798,15 @@ window.__ModuleLoader__.load({
       var outLines = []
       var outNext = 0
       var outKey = ''
+      /**
+       * `lw/out` 这一场读到什么程度 (2026-11-28 口径, R2)
+       *
+       * **不能用"空数组"当"没有"**: 换场那一拍 `outLines` 是空的, 桥失败时也永远是空的 —— 两者都会
+       * 把"还没读到"说成"她没说". 所以显式四态: `idle` (还没开始) / `loading` (正在取) /
+       * `ready` (拿到过一次有效返回, 空也算) / `failed` (桥失败, 页面要知道)
+       */
+      var outState = 'idle'
+      var notedOutFailed = false
       var releasedIds = {}
       /**
        * 门户记录 (2026-11-12 #38): 自动换场之前已经画在屏上的那些行
@@ -1814,6 +1834,15 @@ window.__ModuleLoader__.load({
       var echoSession = ''
       /** 那一场已经收到哪个 `seq` (两段水位, 与 [loadOut] 同一条规矩) */
       var echoNext = 0
+      /**
+       * 收过的 `seq` (2026-11-28, R3) 与每一场的水位下限
+       *
+       * `loadEcho` 以前不按 seq 去重: A→B→A 换回来时 `echoNext` 归零、全量再 push 一遍, 同一句就
+       * 出现两份 (id 都一样, `appendRecord` 也去不掉). 这里补上与 [loadOut] 的 `seenSeq` 同一套账:
+       * 取过的 seq 不再取; `echoFloor[session]` 是那一场"收到哪儿了", 换回来是续取不是重取
+       */
+      var echoSeen = {}
+      var echoFloor = {}
       /**
        * 「唤醒一下」点完之后那几拍补问的定时器 (2.8.1 #8)
        *
@@ -2284,9 +2313,10 @@ window.__ModuleLoader__.load({
         var source = node.source
         // `wake` 是 2.8.1 #8 那一档: 点「唤醒一下」开的那一场, 开场同样是给模型的启动说明
         if (source && typeof source.via === 'string'
-          && (source.via === 'proactive' || source.via === 'wake')) return true
-        var text = textOf(node.content)
-        return text.replace(/^\s+/u, '').indexOf(PROACTIVE_START_MARK) === 0
+          && (source.via === 'proactive' || source.via === 'wake' || source.via === 'explore')) return true
+        var text = textOf(node.content).replace(/^\s+/u, '')
+        // 探索场 (2026-11-28, R6): 它没有 `via` 落盘时就靠这一行; 两个标记逐字来自宿主那两处常量
+        return text.indexOf(PROACTIVE_START_MARK) === 0 || text.indexOf(EXPLORE_START_MARK) === 0
       }
 
       /**
@@ -2388,6 +2418,9 @@ window.__ModuleLoader__.load({
           var one = items[i]
           if (one.pending === true) continue
           if (one.fail === true) continue
+          // "这一轮只在后台说了话"那一行是**画出来的** (2026-11-28 口径), 不在 dsh 的账里 ——
+          // 抄进记录就撤不掉了 (换回来还挂着一条本轮的说明)
+          if (one.who === 'note') continue
           if (String(one.id || '').indexOf('sendfail\u0001') === 0) continue
           keep.push(one)
         }
@@ -2406,6 +2439,9 @@ window.__ModuleLoader__.load({
         echoes = []
         echoSession = ''
         echoNext = 0
+        // 新对话 = 这一轮收过的账也归零 (2026-11-28, R3): 否则下一场同 seq 的行会被当成"取过"
+        echoSeen = {}
+        echoFloor = {}
       }
 
       /**
@@ -2435,18 +2471,26 @@ window.__ModuleLoader__.load({
         if (reset) {
           echoes = []
           echoNext = 0
+          // 屏上那几条已经清掉了 (页面重挂), 所以这一场从头再取一遍 —— 不是"换回来续取"那条路
+          echoSeen[echoSession] = {}
         }
         var page = call2('portalOut', echoSession, echoNext)
         var lines = page && Array.isArray(page.lines) ? page.lines : []
         var added = 0
+        var seen = echoSeen[echoSession] || (echoSeen[echoSession] = {})
         for (var i = 0; i < lines.length; i += 1) {
           var one = lines[i]
           if (!one) continue
           var seq = Number(one.seq) || 0
           if (seq > echoNext) echoNext = seq
+          // 同一条取过就不再上屏 (2026-11-28, R3): 换场回来时 `portalOut` 会给全量, 不去重就两份
+          if (seen[seq] === true) continue
+          seen[seq] = true
           echoes.push(echoItemOf(echoSession, one))
           added += 1
         }
+        // 水位记在场景上: A→B→A 换回来时从这里续取, 不从 0 重取
+        echoFloor[echoSession] = Math.max(Number(echoFloor[echoSession]) || 0, echoNext)
         if (added === 0) return
         flowForceBottom = true
         renderFlow()
@@ -2463,7 +2507,8 @@ window.__ModuleLoader__.load({
         if (!run || typeof run.session !== 'string' || run.session === '') return false
         if (run.session === echoSession) return false
         echoSession = run.session
-        echoNext = 0
+        // 换回来那一场是**续取**, 不是重取 (2026-11-28, R3): 水位从那场收到的地方起
+        echoNext = echoFloor[run.session] ?? 0
         loadEcho(false)
         return true
       }
@@ -2716,17 +2761,6 @@ window.__ModuleLoader__.load({
         return undefined
       }
 
-      /**
-       * 这一场走不走"发言只走 lw_say"那条流
-       *
-       * `luwi` 与"读不到"都算走; 别的档 (custom / explore / proactive / 酒馆) 走老路 —— 那些档没有
-       * `lw_say` 的规矩, 不画正文的话屏上只剩自己说的话, 看起来像她死了 (方案 §3.4 末段)
-       */
-      function luwiFlow() {
-        var preset = presetOf()
-        return preset === '' || preset === 'luwi'
-      }
-
       /** jsonl 的一行 → 流里的一项 */
       function outItemOf(line) {
         var kind = typeof line.kind === 'string' ? line.kind : 'text'
@@ -2814,6 +2848,7 @@ window.__ModuleLoader__.load({
           outLines = []
           outKey = ''
           outNext = 0
+          outState = 'idle'
           releasedIds = {}
           seenSeq = {}
           outQueue = []
@@ -2824,8 +2859,16 @@ window.__ModuleLoader__.load({
           outQueue = []
           if (outTimer !== null) clearTimeout(outTimer)
           outTimer = null
+          // 换场那一拍 `outLines` 先空着, 但状态是 `loading` 而不是"没有" —— 门户口径 C 的兜底闸看它
+          outState = 'loading'
           var full = call2('portalOut', sessionId, 0)
-          outLines = full && Array.isArray(full.lines) ? full.lines : []
+          if (full && Array.isArray(full.lines)) {
+            outLines = full.lines
+            outState = 'ready'
+          } else {
+            outLines = []
+            outState = 'failed'
+          }
           releasedIds = {}
           seenSeq = {}
           for (var i = 0; i < outLines.length; i++) {
@@ -2839,6 +2882,11 @@ window.__ModuleLoader__.load({
           return
         }
         var tail = call2('portalOut', sessionId, outNext)
+        if (tail && Array.isArray(tail.lines)) {
+          outState = 'ready'
+        } else if (outState !== 'ready') {
+          outState = 'failed'
+        }
         var lines = tail && Array.isArray(tail.lines) ? tail.lines : []
         if (lines.length === 0) return
         var fresh = []
@@ -3030,10 +3078,13 @@ window.__ModuleLoader__.load({
           usedIds[raw] = count + 1
           return count === 0 ? raw : raw + '\u0001#' + String(count)
         }
-        /** luwi 档里这一轮最后一句正文 (只在"一条都没说出"时兜底画) */
-        var assistantFallback = ''
-        /** 兜底行属于哪一轮 (users 下标); -1 = 还没有 user 节点 */
-        var assistantOwner = -1
+        /**
+         * 这一轮 dsh 那边有没有给出一条回答 (只用来决定"没开口"那一行要不要画)
+         *
+         * 2026-11-28 口径: 正文本身一个字都不进门户 —— 它不是"她说的". 这一格只是个"这一轮她该说话
+         * 却没说"的记号 (users 下标); -1 = 还没有 user 节点
+         */
+        var repliedOwner = -1
         // 每画一次就报一行 (诊断用, 认的是"节点里到底有什么"): 档 / 节点种类 / 是否画正文
         try {
           var kinds = []
@@ -3089,14 +3140,9 @@ window.__ModuleLoader__.load({
           } else if (node.kind === 'assistant') {
             var blocks = node.blocks !== undefined ? node.blocks : node.content
             var assistantSaid = textOf(blocks)
-            // (2026-11-08 真机) 两档同一套规矩: 这一轮**说得出来**就只画她说的 (lw_say 那几条),
-            // 说不出来 (忘了调工具 / 这一档压根不讲 lw_say) 才把正文最后一句兜底画上 —— 否则屏上
-            // 要么一个字都没有 (luwi 档), 要么同一句画两遍 (非 luwi 档又调了 lw_say)
-            // 2026-11-10: 兜底行钉在**它自己那一轮**上 (`assistantOwner`), 新消息进来不再改嫁
-            if (assistantSaid !== '') {
-              assistantFallback = assistantSaid
-              assistantOwner = users.length - 1
-            }
+            // **正文不画** (2026-11-28 口径): 只有 `lw_say` 写下的行才算她说的. 这里只记一笔"这一轮
+            // dsh 那边确实有回答", 用来在"她一个字都没说"时给一行极淡的说明
+            if (assistantSaid !== '') repliedOwner = users.length - 1
           } else if (node.kind === 'turn-error' || node.kind === 'error') {
             var reason = node.error || {}
             var message = reason.message || node.message || '本轮运行失败'
@@ -3124,47 +3170,39 @@ window.__ModuleLoader__.load({
         // 主动场那几句 (2026-11-12 #38): 与本场她的话走同一份 `rows` —— 交给 [orderTimeline] 按 `at`
         // 归轮、按抬高的 `seq` 排在后面, 于是"她刚说的那句"就落在本场时间线的末尾 (条数 +1)。
         // 主人自己翻到那一场时不叠: 那时它的真身就在上面那份 `outLines` 里
+        // 2026-11-28 (R3): 取与画各管一道 —— 这里按 `id` 再挡一次, 同一句不许上屏两遍
+        var echoIds = {}
         for (var w = 0; w < echoes.length; w += 1) {
           if (echoes[w].session === sessionId) continue
+          var echoId = String(echoes[w].id || '')
+          if (echoId !== '') {
+            if (echoIds[echoId] === true) continue
+            echoIds[echoId] = true
+          }
           rows.push(echoes[w])
         }
-        // 兜底正文 (2026-11-10 收紧):
-        // - `luwi` 档的正文只当过程, 宿主 turn end 已经往同一份 jsonl 补了一行 (球与门户逐字同源),
-        //   所以**不再兜底** —— 以前补句还没取回来时先画一句、补句一到再换, 就是"两句并存 / 顺序跳
-        //   一下"的根之一。唯一例外: 整场 jsonl 一条都没有 (宿主写不进去) 才兜一句
-        // - 非 luwi 档没有 lw_say 规矩, 正文就是她说的话; 兜底钉在**它自己那一轮** (`pinnedTo`),
-        //   新消息进来不再改嫁
-        if (assistantFallback !== '' && !phaseThinking()) {
+        // **她没开口的轮次: 一行极淡的说明, 不画正文** (2026-11-28 口径)
+        // 正文不是"她说的" —— 门户不再拿它冒充一句话 (旧行为见推送口径正本的 §二 2.2 表第 6 行):
+        // 这一行只回答"是不是没回", 不是气泡、不写盘、不进 `carried`. 判据只在 `outState === 'ready'`
+        // (确认这一场读到了) 时才认, `loading` / `failed` 都不画 —— 免得把"还没读到"说成"她没说"
+        if (outState === 'ready' && !phaseThinking() && repliedOwner >= 0) {
           var spoke = false
-          // **已经取到、还没放出来的行也算"她说了"** (补句可能还在 `gapMs` 那一拍里排队)
+          // 已经取到、还没放出来的行也算"她说了" (她可能正好在 `gapMs` 那一拍里排队)
           for (var s = 0; s < outLines.length; s += 1) {
             if (Number(outLines[s].at) >= lastUserTime) spoke = true
           }
-          // 主动场投过来的那几句也算 (2026-11-12 #38): 否则本场 jsonl 还空着时会再兜一句正文,
-          // 屏上就变成"她说的 + 兜底"两条 —— 主人要的是**那条** + 1
+          // 主动场投过来的那几句也算 (2026-11-12 #38)
           for (var z = 0; z < echoes.length; z += 1) {
             if (Number(echoes[z].time) >= lastUserTime) spoke = true
           }
-          var allowFallback = !luwiFlow() || outLines.length === 0
-          if (allowFallback && !spoke && assistantOwner >= 0) {
-            // 2026-11-22: 正文里若带附件段 (电脑那边折回来的那种), 与 user 侧一样拆出来 ——
-            // 话在上、附件在下 (主人: "在前台里要若本次会话带文件, 要显示在消息下方")
-            var fallbackSplit = splitAttach(assistantFallback)
+          if (!spoke) {
             extras.push({
-              who: 'assistant',
-              // 兜底行的身份挂在**它所依附的那条 user** 上 (方案 §2.2), 而它所依附的是
-              // `assistantOwner` 那一轮的 user —— 不是"最新一条 user"
-              id: users[assistantOwner].id === '' ? '' : 'fallback\u0001' + users[assistantOwner].id,
-              time: Number(users[assistantOwner].time) || 0,
-              text: fallbackSplit.main,
-              attach: fallbackSplit.names,
-              fallback: true,
-              pinnedTo: assistantOwner,
+              who: 'note',
+              id: users[repliedOwner].id === '' ? '' : 'note\u0001' + users[repliedOwner].id,
+              time: Number(users[repliedOwner].time) || 0,
+              text: '这一轮只在后台说了话',
+              pinnedTo: repliedOwner,
             })
-            if (shownPreset !== 'fallback') {
-              shownPreset = 'fallback'
-              console.log('[luwi-portal] 这一轮没有 lw_say, 正文兜底画了一句')
-            }
           }
         }
         // 本机那几条「图片发送失败」 (落实表 #35, 2026-11-12): 与 dsh 的 turn-error 同一档 (`who:'error'`),
@@ -3295,10 +3333,11 @@ window.__ModuleLoader__.load({
           if (found < 0 && mark >= turnTime[0]) return 0
           return found
         }
-        /** 轮内的先后: user -> 她的行 -> error -> 兜底 */
+        /** 轮内的先后: user -> 她的行 -> error -> "这一轮只在后台说了话" */
         function rankOf(item) {
           if (item.who === 'user') return 0
           if (item.who === 'error') return 2
+          if (item.who === 'note') return 3
           if (item.fallback) return 3
           return 1
         }
@@ -4585,6 +4624,12 @@ window.__ModuleLoader__.load({
         if (item.meta && item.meta.memoryRef) row.setAttribute('data-ref', item.meta.memoryRef)
         // 本机占位那一行 (2.8.1 #33): 还欠 dsh 一条落盘的 user 节点, 画淡一点 —— 人一眼看得出"还在送"
         if (item.pending) row.setAttribute('data-pending', 'on')
+        // 她这一轮没开口 (2026-11-28 口径): 只有一行说明, 没有气泡、没有时间戳 —— 它回答"是不是没回",
+        // 不冒充回答 (见 `docs/Luwi-推送口径-一个工具-2026-11-28.md`)
+        if (item.who === 'note') {
+          row.appendChild(h('div', 'lwp-note', item.text))
+          return row
+        }
         if (item.who === 'user' && item.hasImage && !(item.attach && item.attach.length > 0)) {
           // 有图块却一份落盘都没有 (stash 失败 / 旧消息): 补一行「（图）」, 不假装贴过也不整条丢掉
           // (后台 dsh 发的那种落盘只剩 attachmentId, 有 attach 或有引用时走下面那一支画真图)
@@ -4755,6 +4800,13 @@ window.__ModuleLoader__.load({
         if (!els.flow) return
         // 每画一次流就顺手对一次那颗点: "正在做…"那一行与它是同一个判据, 不该一个亮一个不亮
         renderMeta()
+        // 她说的话这一场没读上来 (2026-11-28 口径): 明说一次, 不静默拿正文顶替
+        if (outState === 'failed' && !notedOutFailed) {
+          notedOutFailed = true
+          showNote('她说的话没读上来', true)
+        } else if (outState === 'ready' && notedOutFailed) {
+          notedOutFailed = false
+        }
         // 终端里还没落到电脑那一场: 门户的对话一格都不上屏 (2026-11-21 主人原话) ——
         // `openTerminal` 到 `terminalEnter` 落场之间有几百毫秒 (离线时是整个门牌期), 那一段 `sessionId`
         // 还是门户那一场, 照常画就等于把"我的对话"贴在黑底上; 落到电脑那一场之后签名一变自己重画
@@ -6891,6 +6943,10 @@ window.__ModuleLoader__.load({
         // (页面不再有"更多设置里选的活跃"那种第二档说法)
         var tickOn = router.tick && router.tick.enabled === true
         els.drawer.appendChild(kv('唤醒', tickOn ? '开着 (25-55 分一次)' : '关着'))
+        // 真读数 (2026-11-28, R10): 下一拍与今日开口都来自宿主写的 `router.json`
+        els.drawer.appendChild(kv('下一拍', router.nextAt ? clock(router.nextAt) : '还没排'))
+        els.drawer.appendChild(kv('今天开口', String(Number(router.todaySpoken) || 0)
+          + '/' + String(Number(router.cap) || 0)))
         // 点了之后那一句回执: 判断在宿主那一侧异步跑, 不写一行的话按下去与"没接上"同形
         if (tickNote !== '') els.drawer.appendChild(kv('回执', tickNote))
 
