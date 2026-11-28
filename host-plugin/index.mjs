@@ -5535,8 +5535,9 @@ const TOOLS = [
       + 'speak: true also reads that line out loud, when read-aloud is switched on in the app. '
       + 'The reply body - the text written beside a tool call - is NOT a way to speak in this preset: '
       + 'the portal does not draw it, the ball does not show it and it is not read aloud. Keep it to '
-      + 'short process notes like "(点开设置, 看到亮度条)". Every turn says at least one line through '
-      + 'this tool, even if it is just 嗯.',
+      + 'short process notes like "(点开设置, 看到亮度条)". One line is the normal answer, and '
+      + 'the step after this call is the same turn: when nothing new came up, end it with a '
+      + 'process note instead of adding a second line.',
     parameters: {
       text: {
         type: 'string',
@@ -5716,6 +5717,9 @@ const TOOLS = [
       const head = `said ${written.length} line(s) ${range} into the conversation (gapMs ${gaps})`
         + stickerNote
         + `${spoken === '' ? '' : `, ${spoken}`}`
+        // 下一步开头读到的最后一句 (2026-11-28): 模型把每个 step 当成一轮, 于是说过一次之后
+        // 还会照 persona 的「每轮至少一条」再补一句 —— 这一句把"这一轮已经说过了"摆在它眼前
+        + " - that is this turn's line, so end the step here unless something new came up"
       return problems.length === 0 ? head : `${head}\nproblem: ${problems.join('; ')}`
     },
   }),

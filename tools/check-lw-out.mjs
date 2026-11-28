@@ -578,6 +578,13 @@ check('图与文件各落自己那一行 (fields 里只有 kind)',
 check('表情那一行只有 kind 与 sticker, 不再带 `[…]` 占位正文',
   /\{ kind: 'sticker', sticker \}\)/.test(sayBlock) && !sayBlock.includes("text: '[…]'"))
 check('工具描述写明"一条气泡只装一样东西" (模型读得到的那一句)', /One bubble holds one thing/.test(sayBlock))
+// 2026-11-28 晚: 「每轮至少一条」的第二个副本在工具说明里 —— 模型每个 step 都会重读它, 比 persona 更近.
+// 同一轮 step 1 说过之后, step 2 会照它再补一句 (真机 `lw/out` 每轮 2 行就是这么来的)
+check('lw_say 的工具说明不再要求「每轮至少一条」', !sayBlock.includes('Every turn says at least one line'))
+check('lw_say 的工具说明写明回执之后那一步仍是同一轮',
+  /the step after this call is the same turn/.test(sayBlock))
+check('lw_say 回执点明「这一轮已经说过」', sayBlock.includes("that is this turn's line"))
+check('persona 不再要求每轮至少一条', !persona.includes('至少一条'))
 check('门户把老行拆成两项 (outItemsOf 存在, nodesOf 走它)',
   /function outItemsOf\(line\) \{/.test(client) && /var parts = outItemsOf\(line\)/.test(client))
 

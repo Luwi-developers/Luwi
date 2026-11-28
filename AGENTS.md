@@ -447,7 +447,11 @@
   四条旁路已撤 —— `overlay op=reply` 降级 / turn end 自动补行 / `lw_notify` 工具 / 门户正文兜底
   (`assistantFallback`); dsh 后台轮的正文一个字都不自动进门户, 没说话的轮只给一行极淡说明 (不写盘, 不进
   `carried`); 当前没有那一场就抛错, 不静默丢;
-  判据 `tools/check-lw-out.mjs` (176 条) + `OutFileTest` / `BallOutboxTest`
+  **第五条旁路 (2026-11-28 晚)**: persona 第 13 条与 `lw_say` 工具说明里的「一个 turn 至少一条」——
+  模型把每个 step 当一轮, step 1 说完、step 2 又补一句 (`lw/out` 每轮 2 行), 已改成「说完就够, 回执之后
+  那一步不算新的一轮」, 标记抬到 `luwi-2026-11-28-one-line-per-turn` (**抬标记才会换掉老机器 profile patch 里
+  那一行, 见 `CustomPresets.needsRefresh`**);
+  判据 `tools/check-lw-out.mjs` (180 条) + `OutFileTest` / `BallOutboxTest`
 - **她的话还要在手机上弹一条通知** (2.8.1 #7): 第三个听众 `tool/OutNotify.kt`, 挂在 `DshHostService.onCreate`;
   **应用不在前台才弹** (`getMyMemoryState` 的 importance `> IMPORTANCE_FOREGROUND`), 一句一条 (`lw-say` 渠道 /
   id = 会话与 `seq` 合成 / 点它经 `EXTRA_OPEN_SESSION` 回到那一场), **冷启动只记水位不补历史**, 表情取名字不写占位符
