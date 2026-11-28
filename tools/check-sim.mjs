@@ -547,7 +547,7 @@ check('那一页没有"手写一条检测项"的入口 (检测项只由探索加
  *   ① `affectSample` 是纯函数 (不碰 `LocalContext` / `findViewById` / 文件)
  *   ② 六组真值里至少四组示例句不同 (拨了就变)
  *   ③ 全部组合的示例句都落在 12~40 字
- *   ④ `boundary` 三档方向与档名 / 宿主那句一致 (2026-11-28 审查抓到的整表反置)
+ *   ④ `boundary` 三档与宿主 `edge` 三行逐档对表 (0 不追 / 1 第二条 / 2 不猜)
  *   ⑤ 圆点按 `Affect()` 逐格判差异, 不写死某个常量
  *   ⑥ 那一行示例句真的接在页面上 (前缀键 + `remember(plan.affect)`), 原来那句注没被顶掉
  *   ⑦ 「恢复五格默认」写回 `Affect()`, 三个键两份 strings 都在
@@ -628,21 +628,30 @@ function sampleOf({ baseline = 1, empathy = 0, boundary = 1, recall = 2, honesty
 }
 
 /*
- * 2026-11-28 审查 (major): 头一版的 `SAMPLE_BOUNDARY` 整表反了方向 —— 缺省档真机渲成
- * 「隔一会儿再问」, 而宿主 `emotion/state.mjs` 的 `affectMoodLines` 对 `boundary = 1` 写的是
- * 「他没有回应就不发第二条」。上面那条 324 组合只同源复算, 词表反置照样绿, 所以这一档逐条锚住:
- * 0 (松) 还会再问一句 / 1 (正常) 不发第二条 / 2 (严) 不回就收手, 并且与宿主那句对得上
+ * 2026-11-28 审查 (major): 上一版把 0 档写成「还会再问一句」, 而宿主 `affectMoodLines` 的
+ * `edge[0]` 是「他没有回应也不追」—— 三档是**加规则** (0 不追 / 1 不发第二条 / 2 再不猜心思),
+ * 不是"越往右越冷淡", 从 1 档那句推不出 0 档。所以这里把 `edge` 三行抠出来, 按 `clampInt` 同一套
+ * 索引**逐档对表**: 0 档同向「不追」, 1 档带「第二条」, 2 档带「不猜」。上一版那条只拿宿主全文
+ * `includes` 一句, 等于没有档位, 0 档从没被判据看过
  */
 {
   const hostState = await read('host-plugin/emotion/state.mjs')
-  check('boundary 三档方向与档名 (松 / 正常 / 严) 一致, 1 档与宿主那句对得上', [
-    boundaryWords.length,
-    /再问|追/u.test(boundaryWords[0]),
+  const edgeAt = hostState.indexOf('const edge = [')
+  const edgeBlock = edgeAt < 0 ? '' : hostState.slice(edgeAt, hostState.indexOf('][clampInt(', edgeAt))
+  const edgeRows = [...edgeBlock.matchAll(/\[([^\[\]]*)\]/gu)].map(
+    (match) => [...match[1].matchAll(/'([^']*)'|"([^"]*)"/gu)].map((word) => word[1] ?? word[2]),
+  )
+  const rowText = (index) => (edgeRows[index] ?? []).join(' / ')
+  check('boundary 三档与宿主 edge 三行逐档对表 (0 不追 / 1 第二条 / 2 不猜)', [
+    edgeRows.map((row) => row.length),
+    /不追/u.test(rowText(0)) && !/第二条/u.test(rowText(0)),
+    /第二条/u.test(rowText(1)) && !/不猜/u.test(rowText(1)),
+    /不猜/u.test(rowText(2)),
+    /不追/u.test(boundaryWords[0]) && !/再问/u.test(boundaryWords[0]),
     /第二条/u.test(boundaryWords[1]),
-    /收手|收住/u.test(boundaryWords[2]),
-    // 宿主那份是这条方向的根据 (松 允许再问, 正常 / 严 不回就不发第二条)
-    hostState.includes('他没有回应就不发第二条'),
-  ], [3, true, true, true, true])
+    /不猜/u.test(boundaryWords[2]),
+    boundaryWords.length,
+  ], [[2, 3, 4], true, true, true, true, true, true, 3])
 }
 
 {

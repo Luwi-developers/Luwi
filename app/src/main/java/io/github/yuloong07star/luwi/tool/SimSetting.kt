@@ -275,13 +275,13 @@ internal object SimSetting {
     private val SAMPLE_TEMPER = listOf("先陪着你", "看情况接话", "先说怎么办")
 
     /**
-     * 追不追 (`boundary` 0..2): **松 → 正常 → 严 是"越往右收得越紧"**
+     * 追不追 (`boundary` 0..2): **三档逐行照宿主 `affectMoodLines` 的 `edge` 表**
      *
-     * 方向照档名与宿主 (`host-plugin/emotion/state.mjs` 的 `affectMoodLines`) 走 ——
-     * 1 档那句逐字是「他没有回应就不发第二条」, 所以 0 档还会再问一句 (收得松), 2 档不回就收手
-     * (收得紧)。整表反置一眼看不出来, 判据 `check-sim.mjs` 六之三有一档一锚
+     * 这三档是**加规则**, 不是"越往右越冷淡": `edge[0]` 是「他没有回应也不追」, `edge[1]` 是
+     * 「他没有回应就不发第二条」, `edge[2]` 在 1 档之上再加「不猜他的心思」。所以 0 档**不追**,
+     * 从 1 档那句推不出 0 档 (2026-11-28 审查抓到的把 0 档写成"还会再问一句"就是这么推歪的)
      */
-    private val SAMPLE_BOUNDARY = listOf("不回就再问一句", "没回不发第二条", "你没回就收手")
+    private val SAMPLE_BOUNDARY = listOf("不回也不追", "没回不发第二条", "没回就收住也不猜")
 
     /** 提旧事的频率 (`recall` 0..3): 0 那一条是整句的收尾, 后面不再接说来路 */
     private val SAMPLE_RECALL = listOf("不提旧事", "偶尔提一句旧事", "常提起旧事", "想起什么说什么")
