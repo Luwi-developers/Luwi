@@ -1410,7 +1410,7 @@ window.__ModuleLoader__.load({
       '#lwp-term-gate{position:fixed;inset:0;z-index:30;display:flex;align-items:center;',
       'justify-content:center;padding:0 24px;background:rgba(0,0,0,.72);pointer-events:none}',
       '#lwp-term-gate[hidden]{display:none}',
-      '#lwp-term-gate .lwp-term-card{width:100%;max-width:360px;border-radius:20px;padding:20px 18px 16px;',
+      '#lwp-term-gate .lwp-term-card{width:100%;max-width:360px;min-height:196px;border-radius:20px;padding:20px 18px 16px;',
       'background:#111;border:1px solid rgba(255,255,255,.14);color:#e8e8e8;pointer-events:auto;',
       'box-shadow:0 18px 60px rgba(0,0,0,.6)}',
       '#lwp-term-gate .lwp-term-title{font-size:15px;font-weight:600;line-height:22px;margin-bottom:8px}',
@@ -8706,6 +8706,12 @@ window.__ModuleLoader__.load({
           terminalGateTimer = null
         }
         els.termGate.hidden = false
+        // 2.8.1 #F9: 六档状态落成 data-state (在线那一档不画卡, 记 online), 重试只在"没应答"那档出现
+        els.termGate.setAttribute('data-state', said.state === '' ? 'online' : said.state)
+        if (els.termRetry) {
+          els.termRetry.hidden = !(said.state === 'offline' && said.probe === true)
+          els.termRetry.disabled = said.probe === true
+        }
         if (els.termTitle) els.termTitle.textContent = said.title
         if (els.termBody) els.termBody.textContent = said.body
         if (els.termInstall) els.termInstall.hidden = said.install !== true
@@ -9036,9 +9042,14 @@ window.__ModuleLoader__.load({
         els.termGate.id = 'lwp-term-gate'
         els.termGate.hidden = true
         els.termGate.setAttribute('role', 'dialog')
+        // 2.8.1 #F9: 两处 aria id —— 读屏要能念出「连上电脑」这张卡说的是哪一档
+        els.termGate.setAttribute('aria-labelledby', 'lwp-term-title')
+        els.termGate.setAttribute('aria-describedby', 'lwp-term-body')
         els.termCard = h('div', 'lwp-term-card')
         els.termTitle = h('div', 'lwp-term-title', '连上电脑')
+        els.termTitle.id = 'lwp-term-title'
         els.termBody = h('div', 'lwp-term-body', '')
+        els.termBody.id = 'lwp-term-body'
         els.termCard.appendChild(els.termTitle)
         els.termCard.appendChild(els.termBody)
         var termRow = h('div', 'lwp-term-row')
@@ -9046,6 +9057,11 @@ window.__ModuleLoader__.load({
         els.termPair.type = 'button'
         els.termPair.setAttribute('data-primary', 'on')
         els.termPair.onclick = function () { call('portalTerminalPair') }
+        // 2.8.1 #F9: 只有「配对过了但没应答」那一档给一颗重试 (off 那一档要人去设置里开, 不给重试)
+        els.termRetry = h('button', null, '再试一次')
+        els.termRetry.type = 'button'
+        els.termRetry.hidden = true
+        els.termRetry.onclick = function () { probeTerminal() }
         // 2026-11-22 (主人: "在没有配对时扫码配对下加一个「去给PC装luwi终端」"): 只在没配对那一档出现,
         // 点它落一个掷标给原生, 由它开系统浏览器 (页面自己开不了外部浏览器)
         els.termInstall = h('button', null, '去给 PC 装 luwi终端')
@@ -9055,6 +9071,7 @@ window.__ModuleLoader__.load({
         els.termExit = h('button', null, '返回')
         els.termExit.type = 'button'
         els.termExit.onclick = function () { closeTerminal() }
+        termRow.appendChild(els.termRetry)
         termRow.appendChild(els.termPair)
         termRow.appendChild(els.termInstall)
         termRow.appendChild(els.termExit)
