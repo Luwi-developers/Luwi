@@ -692,6 +692,9 @@
     <string name="settings_sim_affect_honesty_l2">Says it plainly</string>
     <string name="settings_sim_affect_honesty_muted">Old things are off right now, so this one has no effect</string>
     <string name="settings_sim_affect_note">These five only change how she keeps him company, not what she says; the next proactive opener picks them up</string>
+    <string name="settings_sim_affect_sample_prefix">"She would probably say: "</string>
+    <string name="settings_sim_affect_reset">Restore the five defaults</string>
+    <string name="settings_sim_affect_reset_done">All five are back to normal</string>
     <string name="settings_explore_by_router">She picks her own moment to start</string>
     <string name="settings_explore_running">running now (until %1$s)</string>
     <string name="settings_explore_unlock">Allow unlocking the lock screen</string>

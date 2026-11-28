@@ -691,6 +691,9 @@
     <string name="settings_sim_affect_honesty_l2">明说</string>
     <string name="settings_sim_affect_honesty_muted">提旧事关掉了, 这一格暂时不生效</string>
     <string name="settings_sim_affect_note">这五格只改"她怎么陪", 不改她说什么; 拨完下一场主动开口就生效</string>
+    <string name="settings_sim_affect_sample_prefix">"这样她大概会说: "</string>
+    <string name="settings_sim_affect_reset">恢复五格默认</string>
+    <string name="settings_sim_affect_reset_done">五格已恢复默认</string>
     <string name="settings_explore_by_router">由她自己挑时机开</string>
     <string name="settings_explore_running">现在在跑 (到 %1$s 结束)</string>
     <string name="settings_explore_unlock">允许锁屏解锁</string>
