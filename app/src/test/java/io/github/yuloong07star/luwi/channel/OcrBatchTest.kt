@@ -36,4 +36,33 @@ class OcrBatchTest {
         assertTrue(OcrBatch.groups(5, 0).isEmpty())
         assertTrue(OcrBatch.groups(-1, 4).isEmpty())
     }
+
+    /**
+     * 出网边界: 屏上那三档绝不出门, upload 也要开关开着 (2.8.1 #55 重做)
+     *
+     * 旧的那条「云端恒关」断言随双后端设计退场, 这条按新口径把同一件事钉得更死:
+     * 四种来源 x 开关两态 = 八行, 只有 `upload + 开` 一行允许云端
+     */
+    @Test
+    fun `八行真值表只有 upload 且开关开才出网`() {
+        val sources = listOf("screen", "frame", "virtual", "upload")
+        sources.forEach { source ->
+            assertFalse("$source + 开关关 不该出网", OcrGate.cloudAllowed(OcrGate.routeOf(source), false))
+        }
+        listOf("screen", "frame", "virtual").forEach { source ->
+            assertFalse("$source + 开关开 仍不该出网", OcrGate.cloudAllowed(OcrGate.routeOf(source), true))
+        }
+        assertTrue("upload + 开关开 才允许", OcrGate.cloudAllowed(OcrGate.routeOf("upload"), true))
+        assertFalse("认不出的来源按本地", OcrGate.cloudAllowed(OcrGate.routeOf("scratch"), true))
+        assertFalse("缺省来源按本地", OcrGate.cloudAllowed(OcrGate.routeOf(null), true))
+    }
+
+    /** 读数不许自相矛盾: `cloud` 只能由 engine 推出来 */
+    @Test
+    fun `读数里的 cloud 跟着 engine 走`() {
+        val local = OcrGate.reading(OcrGate.ENGINE_LOCAL, OcrGate.Where.OCR, fallback = false, lines = 3)
+        val cloud = OcrGate.reading(OcrGate.ENGINE_CLOUD, OcrGate.Where.FILE, fallback = true, lines = 3)
+        assertTrue(local.contains("engine=local cloud=false where=ocr"))
+        assertTrue(cloud.contains("engine=cloud cloud=true where=ocrFile fallback=1"))
+    }
 }
