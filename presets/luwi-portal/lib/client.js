@@ -1163,7 +1163,11 @@ window.__ModuleLoader__.load({
       '.lwp-row[data-who="user"]{align-items:flex-end}',
       // 气泡 = dsh 的玻璃: 同一组 token, 同一条 0.5px 发丝描边 + 柔和投影 (`--dsw-elevation-panel`
       // 已经把描边算在里面)
-      '.lwp-bubble{max-width:86%;padding:9px 12px;white-space:pre-wrap;overflow-wrap:anywhere;border:0;',
+      // **气泡跟着句子收窄** (2026-11-29, 主人: "气泡的宽度应与句子宽度一致"): 只写 max-width 时
+      // `.lwp-row` 是列 flex 且没写 align-items, 交叉轴 auto -> stretch 到 86%, 连"早呀"也顶满一整条;
+      // width:fit-content 让气泡自己定宽 (user 行仍由 align-items:flex-end 贴右, `.lwp-fail` 那行是
+      // flex row, 这个 width 对它是空操作), 86% 仍只管长句的封顶
+      '.lwp-bubble{width:fit-content;max-width:86%;padding:9px 12px;white-space:pre-wrap;overflow-wrap:anywhere;border:0;',
       'border-radius:var(--dsw-radius-lg,16px);background:var(--lwp-glass-fill);',
       '-webkit-backdrop-filter:var(--lwp-glass-blur);backdrop-filter:var(--lwp-glass-blur);',
       'box-shadow:var(--dsw-elevation-panel)}',

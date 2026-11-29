@@ -4746,6 +4746,16 @@ expect('答案落成一句话', client, "'：' + body")
 expect('先走应用内那条', client, "call('portalAskScreen', 0)")
 expect('读屏不碰探索账本', String(!/askThisScreen[\s\S]{0,400}?advance/u.test(client)), 'true')
 
+// ── 第三十六节: 气泡宽度跟着句子走 (2026-11-29) ────────────────────────────────
+//
+// 主人: "气泡的宽度应与句子宽度一致". `.lwp-row` 是列 flex 且只有 user 行写了 align-items, 于是
+// assistant / error 那一侧的气泡被交叉轴 stretch 到 max-width (86%), 短句也顶满一整条 —— 截图里
+// 「你说装哪个, 我这就下」「早呀」就是那样. width:fit-content 让气泡自己定宽, 86% 退回去只当长句的封顶.
+expect('气泡宽度跟着内容 (不再被 stretch 到 86%)', client, '.lwp-bubble{width:fit-content;max-width:86%')
+expect('user 那一侧仍贴右', client, '.lwp-row[data-who="user"]{align-items:flex-end}')
+expect('失败那一行的宽度口径不变', client, '.lwp-fail .lwp-bubble{max-width:78%}')
+expect('没有规则再把行拉满', String(!/\.lwp-row\{[^}]*align-items:stretch/u.test(client)), 'true')
+
 // ── 读数 ──────────────────────────────────────────────────────────────────────
 
 for (const note of notes) console.log(note)
