@@ -75,7 +75,8 @@ class PickMediaActivity : ComponentActivity() {
                 rejected.add(name)
                 continue
             }
-            val result = LwIn.put(root, name, bytes)
+            // 系统选择器交回来的那几份: 来源记 PICKER, 于是它们记进挑选台账, 云端 OCR 读得到 (2.8.1 #56)
+            val result = LwIn.put(root, name, bytes, LwIn.Origin.PICKER)
             val pick = result.pick
             if (pick != null) picks.add(pick) else rejected.add("$name: ${result.error}")
         }

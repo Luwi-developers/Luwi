@@ -822,7 +822,10 @@ internal class PortalBridge(private val context: Context) {
             ?: return fail("内容解不开")
         // **落在工作区里**: dsh 的读图/读文件工具只认工作区与完全权限那一片, 落在 `$DSH_HOME` 里她
         // 读不动 (2026-11-08 真机: "图我打不开, 这台的看图通道给我报权限错")。`lw-in` 就放在工作区根下
-        val result = LwIn.put(Workspace.resolve(context).directory, rawName, bytes)
+        //
+        // 来源记 [LwIn.Origin.STASH] (2.8.1 #56): 字节来自页面, 而页面由宿主服务 —— 同 uid 的任何代码都
+        // 能让那页 JS 递一张图上来, 所以这一条**不记挑选台账** (附件照旧, 云端 OCR 不走这条路)
+        val result = LwIn.put(Workspace.resolve(context).directory, rawName, bytes, LwIn.Origin.STASH)
         val pick = result.pick ?: return fail(result.error)
         return JSONObject().apply {
             put("ok", true)
@@ -898,7 +901,8 @@ internal class PortalBridge(private val context: Context) {
                 Log.w(LOOK_TAG, "picked $name: $said")
                 continue
             }
-            val result = LwIn.put(root, name, bytes)
+            // 这一份是系统选择器交回来的, 来源记 PICKER —— 于是它记进挑选台账, 云端 OCR 读得到 (2.8.1 #56)
+            val result = LwIn.put(root, name, bytes, LwIn.Origin.PICKER)
             val pick = result.pick
             if (pick == null) {
                 rejected.put(JSONObject().put("name", name).put("reason", result.error))

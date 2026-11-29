@@ -16,3 +16,18 @@
   (`BOX_OVERLAP = 0.6`); 只有符号的框丢; 长行只在宽高比 > 10 才切段 (重叠 12 px)
 - **`recMs` 是总时间**不是每行平均; **熄屏是静默失败**, 答案必带 `screen: on|dozing|off`
 - 调试图只在 `debug=true` 时写, `lw_wait_text` 350 ms 轮询里一次都不写
+
+## 云端那一档（2026-11-29 收窄, 2.8.1 #56）
+
+- **记账只认系统选择器那两条**: 门户 `+` (`PortalBridge.stashPicked`) 与球 `+` (`PickMediaActivity`) 落盘时传
+  `LwIn.Origin.PICKER`, 于是那句 `pickRemember` 才发出去; `portalStash`(页面递 base64 / 拖放 / 兜底)传
+  `Origin.STASH`, **落盘但不上账**, 只作附件 —— 页面由宿主服务, 同 uid 的代码能让那页 JS 递任何一张图
+- **`LwIn.put` 的来源参数必填**, 不给缺省值: 新加一条落盘的路必须当场表态; 判据 `check-ocr-npu` 的 B7 数
+  `LwIn.put(` 与 `Origin.xxx)` 各三条
+- **开关由特权进程自己持** (`OCR_SWITCH` / `setCloudSwitch`): 应用只在**通道连接建成** (`PrivilegedChannel.pushCloudSwitch`)
+  与**设置里翻那一格**时推; `OCR_ADMIT` 报文里的老那一格读掉但不认。进程重启 = 没推过 = 关,
+  下一次连接会推回来; 推送失败只 `Lw.w`, 云端退回本地
+- **不读 `$DSH_HOME/lw/ocr.json`**: 那个目录在应用沙盒里 (`filesDir/dsh-home`), Shizuku 那条路跑 uid 2000 读不到,
+  只有 root 读得到 —— 不能拿它当唯一来源
+- 台账仍在特权进程内存里, 重启即清空 (重启后要重挑一次); 记账口没收窄之前, "同 uid 伪造不了凭证"那句话不成立,
+  把"挑过"做成特权进程自己能认的凭证要靠一次性密钥签名 (密钥不落盘), 那是后续设计

@@ -79,6 +79,18 @@ object LwServiceProtocol {
     /** 用掉那枚票: 只对发它的那个 sha 有效, 也只能用一次 */
     const val OCR_SPEND = IBinder.FIRST_CALL_TRANSACTION + 32
 
+    /**
+     * 云端 OCR 那颗开关落在**特权进程这边** (2.8.1 #56)
+     *
+     * 以前它是 `OCR_ADMIT` 报文里的一格, 由调用方每次带进来 —— 同 uid 的调用方直接传 true 就过了, 于是
+     * "关掉开关就是一次请求都不发"这条不变量在特权侧根本没有实现。现在开关是这边的一格状态: 应用在**连接
+     * 建立**与**设置里切换**时各推一次, 没推过按关处理 (进程重启之后就是"没推过")
+     *
+     * 注意不读 `$DSH_HOME/lw/ocr.json`: 那个目录在应用沙盒里 (`filesDir/dsh-home`), Shizuku 那条路跑在
+     * uid 2000, 读不到它; 只有 root 那条路读得到, 不能拿它当唯一来源
+     */
+    const val OCR_SWITCH = IBinder.FIRST_CALL_TRANSACTION + 33
+
     /** A whole press and lift on the screen, in the screen's own coordinates */
     const val INPUT_TAP = IBinder.FIRST_CALL_TRANSACTION + 8
 
@@ -715,20 +727,31 @@ class LwServiceProxy(private val remote: IBinder) {
     /**
      * 问一次"这一份能不能出网"
      *
-     * @param cloudSwitch 设置里那颗开关 (由应用带进来: 特权进程不读那份设置文件)
+     * @param sha256 要出网的那份内容的 sha256; **开关不在这条报文里** —— 它由 [setCloudSwitch] 推过去,
+     *   特权进程按自己那一格判 (2.8.1 #56)
      */
-    fun ocrAdmit(sha256: String, cloudSwitch: Boolean): OcrAdmission.Grant = transact(
+    fun ocrAdmit(sha256: String): OcrAdmission.Grant = transact(
         code = LwServiceProtocol.OCR_ADMIT,
-        write = {
-            writeString(sha256)
-            writeInt(if (cloudSwitch) 1 else 0)
-        },
+        write = { writeString(sha256) },
         read = {
             val admitted = readInt() == 1
             val ticket = readString().orEmpty()
             val reason = readString().orEmpty()
             OcrAdmission.Grant(admitted, ticket, reason)
         },
+    )
+
+    /**
+     * 把云 OCR 那颗开关推给特权进程 (2.8.1 #56)
+     *
+     * 两条写路: 通道连上时 (`PrivilegedChannel.connect`) 与设置里翻那一格时 (`SettingsScreen`)
+     *
+     * @return 那边记下的值 (推不上就是 false —— 那边宁可当关着)
+     */
+    fun setCloudSwitch(on: Boolean): Boolean = transact(
+        code = LwServiceProtocol.OCR_SWITCH,
+        write = { writeInt(if (on) 1 else 0) },
+        read = { readInt() == 1 },
     )
 
     /** 用掉一枚票 (只对发它的那个 sha 有效, 也只能用一次) */
