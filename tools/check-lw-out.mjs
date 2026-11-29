@@ -29,6 +29,7 @@ const host = await read('host-plugin/index.mjs')
 const outFile = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/OutFile.kt')
 const outWatch = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/OutWatch.kt')
 const bridge = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PortalBridge.kt')
+const hostStatus = await read('app/src/main/java/io/github/yuloong07star/luwi/host/HostStatus.kt')
 const overlay = await read('app/src/main/java/io/github/yuloong07star/luwi/overlay/OverlayService.kt')
 const outbox = await read('app/src/main/java/io/github/yuloong07star/luwi/overlay/BallOutbox.kt')
 const sim = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/SimSetting.kt')
@@ -210,6 +211,14 @@ check('注册行里 kind: \'prefix\'', /register\(\{ kind: 'prefix', path: LW_OU
 check('注册走 ctx.inject + effect, 收了 disposer', /ctx\.inject\(\['webServer'\]/.test(host)
   && /webCtx\.effect\(\(\) => \{/.test(host) && /off\(\)/.test(bodyOf(host, "ctx.inject(['webServer']")))
 check('只服务回环两头 (LAN 模式下这条前缀不存在)', /!lwLoopback\(req\.socket\?\.remoteAddress\) \|\| !lwLoopback\(req\.socket\?\.localAddress\)/.test(host))
+// 2026-11-28 (R7-③): 只判回环不够 —— 反代 / DNS rebinding 之后 Host 头不是本机, 这条前缀也不许给
+check('/lw-out 同时认 Host 头 (只认 127.0.0.1 / localhost / [::1])',
+  /function lwLocalHost\(req\)/.test(host)
+    && /\|\| !lwLocalHost\(req\)/.test(host)
+    && /\(127\\\.0\\\.0\\\.1\|localhost\|\\\[::1\\\]\)/.test(host))
+check('dsh 的启动 token 不进 logcat (Running.toString 打码)', /override fun toString\(\): String = "Running\(\$\{maskRunningToken\(url\)\}\)"/.test(hostStatus)
+  && /internal fun maskRunningToken\(url: String\): String/.test(hostStatus)
+  && /Regex\("\(token=\)/.test(hostStatus))
 check('非 GET/HEAD 一律 405', /reply\(405, 'only GET and HEAD'/.test(host))
 check('只认 assets/ 下、拒 .. 与反斜杠', /!rel\.startsWith\('assets\/'\) \|\| rel\.includes\('\.\.'\)/.test(host))
 
@@ -276,6 +285,11 @@ check('reportSticker 走统一出口 (不再 overlay op=sticker 只推球)',
   /async function reportSticker\(id\)/.test(host)
     && /sayToConversation\(current, \{ kind: 'sticker', sticker: name \}\)/.test(host)
     && !/call\('overlay', \{ op: 'sticker'/.test(host))
+// 2026-11-28 口径: 四条旁路全撤 (正本 docs/Luwi-推送口径-一个工具-2026-11-28.md)
+check('宿主不再往球那块框推回答 (op=reply 降级那一支已删)',
+  !/op: 'reply'/.test(host) && !/function reportReply\(/.test(host))
+check('lw_notify 工具下线 (通知只有一个来源: lw/out)',
+  !/'lw_notify'/u.test(host) && !/\['lw_notify'/.test(host))
 
 /* ── 九、浮球那侧的正文闸 + persona 的出口 ──────────────────────────────── */
 
@@ -372,11 +386,12 @@ check('朗读走朗读流 (op=read), 新一轮先 op=cancel',
     && /readAloudSegments/.test(host))
 check('她的那几行时间单调不减 (宿主写 at 时取 max(base, 上一行 + 1))',
   /const at = Math\.max\(base, mark\.at \+ 1\)/.test(host) && !/var floorAt = 0/.test(client))
-// 2026-11-10: turn end 补句的 `at` 钉在轮尾 (`event.time`), 不取写盘那一刻 —— 异步补得慢时它
-// 会"比下一条用户消息还新", 门户拼时间轴就把它排到新消息后面
-check('turn end 补的那一句 at 钉在轮尾 (不取写盘那一刻)',
-  /async function lwOutAppend\(sessionId, fields, prepare, atHint\)/.test(host)
-    && /Number\.isFinite\(event\.time\) \? event\.time : undefined/.test(host))
+// 2026-11-28 口径: turn end **不再往 lw/out 补一行** —— 后台正文不是"她说的", 只在日志里留一行读数
+// (旧行为是 `saidLines === 0` 时 `lwOutAppend(..., event.time)`, 见推送口径正本)
+check('turn end 不再补行 (只记一行"这一轮没开口"的读数)',
+  !/the reply had no lw_say line, so it was added/u.test(host)
+    && /noteSilentTurn\(ctx, session\.id/.test(host)
+    && !/turnOutCount/.test(host))
 // 状态点 (2026-11-10 主人: "旧的两处标识 新对话（绿）对话中（蓝）也加在那个点里"):
 // 它贴在头像右下角, 一顆点三态; 旧的两颗/那行都撤了
 check('状态点在头像右下角, 三态 (新对话 / 对话中 / 正在做), 旧标识都撤了',
@@ -430,12 +445,14 @@ check('冷启动按账本的 cwd 认工作区 (dsh 只加载当前工作区, 账
     && /ledger\.workspacePath/.test(client))
 check('同一场再挂一次不许清界面 (否则冷启动每 3 s 在气泡与空态之间跳)',
   /var same = id === sessionId/.test(client) && /if \(!same\) \{/.test(client))
-check('正文泡只在“这一轮没说出”时兜底画 (luwi 档交给宿主补句, 非 luwi 档才兜)',
-  /var assistantFallback = ''/.test(client)
-    && /var allowFallback = !luwiFlow\(\) \|\| outLines\.length === 0/.test(client)
-    && /pinnedTo: assistantOwner/.test(client)
-    && /fallback: true/.test(client)
-    && />= lastUserTime/.test(client))
+// 2026-11-28 口径: 门户**不画正文** —— 没开口的轮只出一行 `who: 'note'` 的说明, 不写盘、不进 carried.
+// 旧行为 (`assistantFallback` / `allowFallback` / `fallback: true`) 整段撤掉, 见推送口径正本 §二 2.2
+check('正文泡整段撤掉: 没开口的轮只出一行 note (不兜底、不写盘)',
+  !/var assistantFallback/u.test(client)
+    && !/allowFallback/u.test(client)
+    && !/fallback: true/u.test(client)
+    && /who: 'note'/u.test(client)
+    && /var outState = 'idle'/u.test(client))
 
 check('assistant 那一支的 assistantSaid 有声明 (少了它整个 renderFlow 抛 ReferenceError)',
   /var assistantSaid = textOf\(blocks\)/.test(client))
@@ -561,6 +578,13 @@ check('图与文件各落自己那一行 (fields 里只有 kind)',
 check('表情那一行只有 kind 与 sticker, 不再带 `[…]` 占位正文',
   /\{ kind: 'sticker', sticker \}\)/.test(sayBlock) && !sayBlock.includes("text: '[…]'"))
 check('工具描述写明"一条气泡只装一样东西" (模型读得到的那一句)', /One bubble holds one thing/.test(sayBlock))
+// 2026-11-28 晚: 「每轮至少一条」的第二个副本在工具说明里 —— 模型每个 step 都会重读它, 比 persona 更近.
+// 同一轮 step 1 说过之后, step 2 会照它再补一句 (真机 `lw/out` 每轮 2 行就是这么来的)
+check('lw_say 的工具说明不再要求「每轮至少一条」', !sayBlock.includes('Every turn says at least one line'))
+check('lw_say 的工具说明写明回执之后那一步仍是同一轮',
+  /the step after this call is the same turn/.test(sayBlock))
+check('lw_say 回执点明「这一轮已经说过」', sayBlock.includes("that is this turn's line"))
+check('persona 不再要求每轮至少一条', !persona.includes('至少一条'))
 check('门户把老行拆成两项 (outItemsOf 存在, nodesOf 走它)',
   /function outItemsOf\(line\) \{/.test(client) && /var parts = outItemsOf\(line\)/.test(client))
 

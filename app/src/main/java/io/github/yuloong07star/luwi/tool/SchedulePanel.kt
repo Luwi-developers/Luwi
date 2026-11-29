@@ -13,8 +13,8 @@ import io.github.yuloong07star.luwi.automation.AutomationStore
  * 这一层留一份, 30 s 之内再来就用这一份, 只在真的重读时打一行日志
  * (`LwSettings: settings schedule panel refreshed …`, 两行 reused 不算刷新)
  *
- * 这一份只是**读**: 排期改由 [ProactiveSchedule.save] 落盘, 规则正文仍归「自动指令」那一段;
- * [read] 的调用方在改完排期后调 [invalidate], 下一眼才看得到新值
+ * 这一份只是**读**: 判断层的下一拍与今日开口数由宿主写在 `router.json` (2026-11-28, R10),
+ * 规则正文仍归「自动指令」那一段; [read] 的调用方在改完排期后调 [invalidate], 下一眼才看得到新值
  *
  * 时间窗口用单调时钟 ([SystemClock.uptimeMillis]) 而不是墙上时间: 主人把手机时间调一下不该让
  * "刚看过"变成"要重读", 也不该反过来
@@ -33,9 +33,18 @@ internal object SchedulePanel {
     data class Reading(
         /** 这一份是什么时候读的 (墙上时间, 只给"30 分钟闸现在开没开"用) */
         val at: Long,
-        val proactive: ProactiveSchedule.Plan,
-        /** 下一次主动对话 (关着 / 没有可用时刻就是 null) */
-        val proactiveNext: Long?,
+        /**
+         * 判断层真实的下一拍 (2026-11-28, R10): 宿主 `router.json` 的 `nextAt`
+         *
+         * 0 = 还没排过 / 没打开. **不再由 `ProactiveSchedule` 算一个"本可以"的时刻** ——
+         * 界面只许显示真的会发生的那一拍
+         */
+        val routerNextAt: Long,
+        /** 今天已经主动开口几次 / 上限 (宿主 `router.json.budget`) */
+        val routerTodaySpoken: Int,
+        val routerCap: Int,
+        /** 上一次开口 (宿主写的 `lastSpokenAt`) */
+        val routerLastSpokeAt: Long,
         /** 30 分钟闸上一笔是多少 (0 = 还没有主动投递) */
         val gateLastAt: Long,
         val gateSource: String?,
@@ -75,8 +84,8 @@ internal object SchedulePanel {
         readAtUptime = now
         Log.i(
             TAG,
-            "settings schedule panel refreshed: proactive nextTrigger=${fresh.proactiveNext}"
-                + " rules=${fresh.rules.size}",
+            "settings schedule panel refreshed: router nextAt=${fresh.routerNextAt}"
+                + " spoken=${fresh.routerTodaySpoken}/${fresh.routerCap} rules=${fresh.rules.size}",
         )
         fresh
     }
@@ -88,15 +97,21 @@ internal object SchedulePanel {
     }
 
     private fun snapshot(context: Context, now: Long): Reading {
-        val proactive = ProactiveSchedule.plan(context)
+        // 判断层那几个读数直接读宿主写的 `router.json` (2026-11-28, R10): 不再拿 ProactiveSchedule
+        // 算一个"本可以"的时刻 —— 那个定时器 2026-11-21 就撤了, 面板显示它就是骗人
+        val root = runCatching {
+            RouterTick.file(context).takeIf { it.isFile }?.readText()?.let { org.json.JSONObject(it) }
+        }.getOrNull()
+        val budget = root?.optJSONObject("budget")
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(now))
+        val sameDay = budget?.optString("day", "") == today
         return Reading(
             at = now,
-            proactive = proactive,
-            proactiveNext = if (proactive.enabled) {
-                ProactiveSchedule.nextAt(proactive.times, now)
-            } else {
-                null
-            },
+            routerNextAt = root?.optLong("nextAt", 0L) ?: 0L,
+            routerTodaySpoken = if (sameDay) budget?.optInt("spoken", 0) ?: 0 else 0,
+            routerCap = runCatching { SimSetting.plan(context).router.dailyCap }
+                .getOrDefault(SimSetting.Default.DAILY_CAP),
+            routerLastSpokeAt = root?.optLong("lastSpokenAt", 0L) ?: 0L,
             gateLastAt = ProactiveGate.lastAt(context),
             gateSource = ProactiveGate.source(context),
             rules = AutomationStore.entries(context).mapNotNull { entry ->

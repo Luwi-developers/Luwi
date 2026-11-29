@@ -1,7 +1,10 @@
 package io.github.yuloong07star.luwi.ui
 
 import android.Manifest
+import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,19 +12,24 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.yuloong07star.luwi.R
 import io.github.yuloong07star.luwi.scaffolds.InputDialog
@@ -614,61 +622,74 @@ fun SimSettingsDialog(
             item {
                 Card {
                     Column {
+                        // 2.8.1 #F12: 改过的那一格右边留一颗圆点 —— 判差异只跟 `Affect()` 这份缺省比,
+                        // 不写死 1 / 0 / 1 / 2 / 1 那几个数 (判据 `check-sim.mjs` 钉着这一条)
+                        val affectDefault = remember { SimSetting.Affect() }
+                        // 五格一起决定"她下一场大概怎么开口": 组合没变就不重算 (纯函数, 见 `affectSample`)
+                        val sample = remember(plan.affect) { SimSetting.affectSample(plan.affect) }
                         // 五格都用下拉档, 不用方案 §9.4 里那个滑块 —— 对 §9.4 的有意偏差:
                         // 五格都是"有名字的档" (冷静 / 温和 / 偏暖), 滑块上只有 0/1/2 说不清是哪一档
-                        OverlayDropdownPreference(
-                            title = stringResource(R.string.settings_sim_affect_baseline),
-                            summary = stringResource(R.string.settings_sim_affect_baseline_summary),
-                            items = listOf(
-                                stringResource(R.string.settings_sim_affect_baseline_l0),
-                                stringResource(R.string.settings_sim_affect_baseline_l1),
-                                stringResource(R.string.settings_sim_affect_baseline_l2),
-                            ),
-                            selectedIndex = plan.affect.baseline,
-                            onSelectedIndexChange = { index ->
-                                commit(plan.copy(affect = plan.affect.copy(baseline = index)))
-                            },
-                        )
-                        OverlayDropdownPreference(
-                            title = stringResource(R.string.settings_sim_affect_empathy),
-                            summary = stringResource(R.string.settings_sim_affect_empathy_summary),
-                            items = listOf(
-                                stringResource(R.string.settings_sim_affect_empathy_l0),
-                                stringResource(R.string.settings_sim_affect_empathy_l1),
-                                stringResource(R.string.settings_sim_affect_empathy_l2),
-                            ),
-                            selectedIndex = plan.affect.empathy,
-                            onSelectedIndexChange = { index ->
-                                commit(plan.copy(affect = plan.affect.copy(empathy = index)))
-                            },
-                        )
-                        OverlayDropdownPreference(
-                            title = stringResource(R.string.settings_sim_affect_boundary),
-                            summary = stringResource(R.string.settings_sim_affect_boundary_summary),
-                            items = listOf(
-                                stringResource(R.string.settings_sim_affect_boundary_l0),
-                                stringResource(R.string.settings_sim_affect_boundary_l1),
-                                stringResource(R.string.settings_sim_affect_boundary_l2),
-                            ),
-                            selectedIndex = plan.affect.boundary,
-                            onSelectedIndexChange = { index ->
-                                commit(plan.copy(affect = plan.affect.copy(boundary = index)))
-                            },
-                        )
-                        OverlayDropdownPreference(
-                            title = stringResource(R.string.settings_sim_affect_recall),
-                            summary = stringResource(R.string.settings_sim_affect_recall_summary),
-                            items = listOf(
-                                stringResource(R.string.settings_sim_affect_recall_l0),
-                                stringResource(R.string.settings_sim_affect_recall_l1),
-                                stringResource(R.string.settings_sim_affect_recall_l2),
-                                stringResource(R.string.settings_sim_affect_recall_l3),
-                            ),
-                            selectedIndex = plan.affect.recall,
-                            onSelectedIndexChange = { index ->
-                                commit(plan.copy(affect = plan.affect.copy(recall = index)))
-                            },
-                        )
+                        ChangedMark(changed = plan.affect.baseline != affectDefault.baseline) {
+                            OverlayDropdownPreference(
+                                title = stringResource(R.string.settings_sim_affect_baseline),
+                                summary = stringResource(R.string.settings_sim_affect_baseline_summary),
+                                items = listOf(
+                                    stringResource(R.string.settings_sim_affect_baseline_l0),
+                                    stringResource(R.string.settings_sim_affect_baseline_l1),
+                                    stringResource(R.string.settings_sim_affect_baseline_l2),
+                                ),
+                                selectedIndex = plan.affect.baseline,
+                                onSelectedIndexChange = { index ->
+                                    commit(plan.copy(affect = plan.affect.copy(baseline = index)))
+                                },
+                            )
+                        }
+                        ChangedMark(changed = plan.affect.empathy != affectDefault.empathy) {
+                            OverlayDropdownPreference(
+                                title = stringResource(R.string.settings_sim_affect_empathy),
+                                summary = stringResource(R.string.settings_sim_affect_empathy_summary),
+                                items = listOf(
+                                    stringResource(R.string.settings_sim_affect_empathy_l0),
+                                    stringResource(R.string.settings_sim_affect_empathy_l1),
+                                    stringResource(R.string.settings_sim_affect_empathy_l2),
+                                ),
+                                selectedIndex = plan.affect.empathy,
+                                onSelectedIndexChange = { index ->
+                                    commit(plan.copy(affect = plan.affect.copy(empathy = index)))
+                                },
+                            )
+                        }
+                        ChangedMark(changed = plan.affect.boundary != affectDefault.boundary) {
+                            OverlayDropdownPreference(
+                                title = stringResource(R.string.settings_sim_affect_boundary),
+                                summary = stringResource(R.string.settings_sim_affect_boundary_summary),
+                                items = listOf(
+                                    stringResource(R.string.settings_sim_affect_boundary_l0),
+                                    stringResource(R.string.settings_sim_affect_boundary_l1),
+                                    stringResource(R.string.settings_sim_affect_boundary_l2),
+                                ),
+                                selectedIndex = plan.affect.boundary,
+                                onSelectedIndexChange = { index ->
+                                    commit(plan.copy(affect = plan.affect.copy(boundary = index)))
+                                },
+                            )
+                        }
+                        ChangedMark(changed = plan.affect.recall != affectDefault.recall) {
+                            OverlayDropdownPreference(
+                                title = stringResource(R.string.settings_sim_affect_recall),
+                                summary = stringResource(R.string.settings_sim_affect_recall_summary),
+                                items = listOf(
+                                    stringResource(R.string.settings_sim_affect_recall_l0),
+                                    stringResource(R.string.settings_sim_affect_recall_l1),
+                                    stringResource(R.string.settings_sim_affect_recall_l2),
+                                    stringResource(R.string.settings_sim_affect_recall_l3),
+                                ),
+                                selectedIndex = plan.affect.recall,
+                                onSelectedIndexChange = { index ->
+                                    commit(plan.copy(affect = plan.affect.copy(recall = index)))
+                                },
+                            )
+                        }
                         // 提旧事关掉了 (recall = 0) 时透明程度这一格没有落点 (主人 2026-11-21 定: 置灰),
                         // 摆一行灰字而不给下拉 —— 拨了不生效的格子比不摆更糟
                         if (plan.affect.recall == 0) {
@@ -677,21 +698,50 @@ fun SimSettingsDialog(
                                 summary = stringResource(R.string.settings_sim_affect_honesty_muted),
                             )
                         } else {
-                            OverlayDropdownPreference(
-                                title = stringResource(R.string.settings_sim_affect_honesty),
-                                summary = stringResource(R.string.settings_sim_affect_honesty_summary),
-                                items = listOf(
-                                    stringResource(R.string.settings_sim_affect_honesty_l0),
-                                    stringResource(R.string.settings_sim_affect_honesty_l1),
-                                    stringResource(R.string.settings_sim_affect_honesty_l2),
-                                ),
-                                selectedIndex = plan.affect.honesty,
-                                onSelectedIndexChange = { index ->
-                                    commit(plan.copy(affect = plan.affect.copy(honesty = index)))
-                                },
-                            )
+                            ChangedMark(changed = plan.affect.honesty != affectDefault.honesty) {
+                                OverlayDropdownPreference(
+                                    title = stringResource(R.string.settings_sim_affect_honesty),
+                                    summary = stringResource(R.string.settings_sim_affect_honesty_summary),
+                                    items = listOf(
+                                        stringResource(R.string.settings_sim_affect_honesty_l0),
+                                        stringResource(R.string.settings_sim_affect_honesty_l1),
+                                        stringResource(R.string.settings_sim_affect_honesty_l2),
+                                    ),
+                                    selectedIndex = plan.affect.honesty,
+                                    onSelectedIndexChange = { index ->
+                                        commit(plan.copy(affect = plan.affect.copy(honesty = index)))
+                                    },
+                                )
+                            }
                         }
+                        // 2.8.1 #F12: 五格下面那一行 —— 拨一下就看见她接下来大概怎么开口
+                        // (前缀与正文合成一行, 组合不变就不重算)
+                        Text(
+                            text = stringResource(R.string.settings_sim_affect_sample_prefix) + sample,
+                            style = textStyles.footnote1,
+                            color = colorScheme.onSurfaceVariantActions,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = UiSpacing.Large, vertical = UiSpacing.Small),
+                        )
                         Note(stringResource(R.string.settings_sim_affect_note))
+                        // 2.8.1 #F12: 五格一次拨回缺省 (1 / 0 / 1 / 2 / 1), 拨完说一句
+                        TextButton(
+                            text = stringResource(R.string.settings_sim_affect_reset),
+                            onClick = {
+                                haptic.contextClick()
+                                commit(plan.copy(affect = SimSetting.Affect()))
+                                Toast.makeText(
+                                    context,
+                                    R.string.settings_sim_affect_reset_done,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = UiSpacing.Large, vertical = UiSpacing.Small),
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                        )
                     }
                 }
             }
@@ -800,6 +850,30 @@ private fun TwoTimes(from: String, to: String, onFrom: () -> Unit, onTo: () -> U
     )
 }
 
+/**
+ * 改过的那一格右边那颗 6dp 圆点 (2.8.1 #F12)
+ *
+ * **叠着画, 不参与排版**: 圆点只在拨动前后出现 / 消失, 行里的标题、档位与箭头一个像素都不动
+ * (塞进 Row 会把有圆点的那几行整行右移 12dp). 圆点本身没有指针输入, 点它照样落到下面那一行上
+ *
+ * `end = 44.dp` 是给右侧那颗箭头让位 —— 与 `OverlayDropdownPreference` 自己的内边距同档
+ */
+@Composable
+private fun ChangedMark(changed: Boolean, row: @Composable () -> Unit) {
+    Box {
+        row()
+        if (changed) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 44.dp)
+                    .size(6.dp)
+                    .background(colorScheme.primary, CircleShape),
+            )
+        }
+    }
+}
+
 /** 一行灰掉的设置 (拨了不生效时用): 只有标题与说明, 不给交互 (2026-11-21, recall=0 时的透明程度) */
 @Composable
 private fun MutedRow(title: String, summary: String) {
@@ -807,6 +881,10 @@ private fun MutedRow(title: String, summary: String) {
         modifier = Modifier
             .fillMaxWidth()
             .alpha(0.4f)
+            // 2.8.1 #F12: 视觉不变, 但读屏要能读出"不可用" —— 置灰行以前是两段各自能被聚焦的普通
+            // 文本, 盲操作时以为它能点; 合成一个节点 (标题 + 说明) 再标 disabled, 读屏才会念
+            // 「提旧事的频率, …, 不可用」
+            .semantics(mergeDescendants = true) { disabled() }
             .padding(horizontal = UiSpacing.Large, vertical = UiSpacing.Small),
     ) {
         Text(text = title, style = textStyles.body1, color = colorScheme.onSurfaceVariantActions)

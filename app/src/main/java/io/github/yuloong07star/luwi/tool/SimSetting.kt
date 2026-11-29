@@ -120,6 +120,8 @@ internal object SimSetting {
         const val CHAT_CHANCE_STEP = 0.2f
         const val CHAT_AFTER_MS = 14_400_000L
         const val IGNORED_COOLDOWN_MS = 86_400_000L
+        /** 一天最多主动开口几次 (2026-11-28, R10): 与宿主 `ROUTER_DAILY_CAP_DEFAULT` 同一个数 */
+        const val DAILY_CAP = 6
         /**
          * 打扰成本那三档 (2.8.1 #29, 与宿主 `ROUTER_DEFAULTS` 是同一套数)
          *
@@ -187,6 +189,8 @@ internal object SimSetting {
         val chatChanceStep: Float = Default.CHAT_CHANCE_STEP,
         val chatAfterMs: Long = Default.CHAT_AFTER_MS,
         val ignoredCooldownMs: Long = Default.IGNORED_COOLDOWN_MS,
+        /** 一天最多主动开口几次 (2026-11-28, R10): 主机侧真的按它拦, 这里只是配置 */
+        val dailyCap: Int = Default.DAILY_CAP,
     )
 
     /**
@@ -241,6 +245,53 @@ internal object SimSetting {
         val recall: Int = Default.AFFECT_RECALL,
         val honesty: Int = Default.AFFECT_HONESTY,
     )
+
+    /**
+     * 五格拨成什么样, 她下一场大概会怎么开口 (2.8.1 #F12, 卡片 `R-AFFECT-SAMPLE`)
+     *
+     * **纯函数**: 不碰 `Context`、不读文件、不看 `sim.json` —— 单测与判据都能直接摆真值表
+     * (`AffectSampleTest`), 页面上也就能"拨一下就看见"。
+     *
+     * 拼四段, 与方案 §9.2 那五格一一对上: 语气 ([Affect.baseline]) / 先陪还是先给办法
+     * ([Affect.empathy]) / 追不追 ([Affect.boundary]) / 提旧事与说来路 ([Affect.recall] +
+     * [Affect.honesty], recall = 0 时后一段整块不出现 —— 页面上那一格正是置灰的)。
+     *
+     * 长度落在 12~40 字 (判据 `check-sim.mjs` 与单测都钉着这一条): 太短读不出口气, 太长一行放不下
+     */
+    fun affectSample(affect: Affect): String {
+        val tone = SAMPLE_TONE[affect.baseline.coerceIn(AFFECT_BASELINE_RANGE)]
+        val temper = SAMPLE_TEMPER[affect.empathy.coerceIn(AFFECT_EMPATHY_RANGE)]
+        val boundary = SAMPLE_BOUNDARY[affect.boundary.coerceIn(AFFECT_BOUNDARY_RANGE)]
+        val recall = affect.recall.coerceIn(AFFECT_RECALL_RANGE)
+        val tail = if (recall == 0) {
+            SAMPLE_RECALL[0]
+        } else {
+            SAMPLE_RECALL[recall] + "，" + SAMPLE_HONESTY[affect.honesty.coerceIn(AFFECT_HONESTY_RANGE)]
+        }
+        // 中文也算标识符字符, 所以这几个孔一律用 `${}` —— `$tone开口` 会被读成一整个名字
+        return "她会${tone}开口，${temper}，${boundary}，${tail}。"
+    }
+
+    /** 语气那一段 (`baseline` 0..2), 与页面上那三档 (冷静 / 温和 / 偏暖) 同一个顺序 */
+    private val SAMPLE_TONE = listOf("冷静地", "轻轻地", "热络地")
+
+    /** 先陪还是先给办法 (`empathy` 0..2), 顺序与页面上的下拉一致 */
+    private val SAMPLE_TEMPER = listOf("先陪着你", "看情况接话", "先说怎么办")
+
+    /**
+     * 追不追 (`boundary` 0..2): **三档逐行照宿主 `affectMoodLines` 的 `edge` 表**
+     *
+     * 这三档是**加规则**, 不是"越往右越冷淡": `edge[0]` 是「他没有回应也不追」, `edge[1]` 是
+     * 「他没有回应就不发第二条」, `edge[2]` 在 1 档之上再加「不猜他的心思」。所以 0 档**不追**,
+     * 从 1 档那句推不出 0 档 (2026-11-28 审查抓到的把 0 档写成"还会再问一句"就是这么推歪的)
+     */
+    private val SAMPLE_BOUNDARY = listOf("不回也不追", "没回不发第二条", "没回就收住也不猜")
+
+    /** 提旧事的频率 (`recall` 0..3): 0 那一条是整句的收尾, 后面不再接说来路 */
+    private val SAMPLE_RECALL = listOf("不提旧事", "偶尔提一句旧事", "常提起旧事", "想起什么说什么")
+
+    /** 说来路 (`honesty` 0..2): 不说 / 点到 / 明说 */
+    private val SAMPLE_HONESTY = listOf("不说是哪来的", "顺带说一句出处", "把来由说清楚")
 
     data class Plan(
         val wake: Wake = Wake(),
@@ -301,6 +352,7 @@ internal object SimSetting {
                     Default.IGNORED_COOLDOWN_MS,
                     60_000L..604_800_000L,
                 ),
+                dailyCap = router.int("dailyCap", Default.DAILY_CAP, 1..12),
             ),
             // 打扰成本那三档 (2.8.1 #29): 越界夹回 [INTERRUPT_COST_RANGE], 缺键取缺省
             interrupt = Interrupt(
@@ -368,6 +420,7 @@ internal object SimSetting {
             put("chatChanceStep", plan.router.chatChanceStep)
             put("chatAfterMs", plan.router.chatAfterMs)
             put("ignoredCooldownMs", plan.router.ignoredCooldownMs)
+            put("dailyCap", plan.router.dailyCap)
         })
         // 打扰成本那三档 (2.8.1 #29): 宿主 `simRouterRules` 读的正是这一段
         put("interrupt", buildJsonObject {

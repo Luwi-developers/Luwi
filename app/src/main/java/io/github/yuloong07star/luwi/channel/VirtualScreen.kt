@@ -447,7 +447,18 @@ object VirtualScreen {
      * 刚 ensure 过, 见 [reconcileWith])
      */
     fun reconcile() {
-        reconcileWith(PrivilegedChannel.current() ?: return)
+        val service = PrivilegedChannel.current()
+        if (service == null) {
+            // 2.8.1 #52 审查 blocker: 通道不在 = 特权进程已经不在了（屏只活在它里面，系统会一起带走），
+            // 名单里还留着的每一位都是死屏 —— 以前这里直接 return，面板照旧列 N 块点不动的屏
+            val gone = synchronized(lock) { screens.toList() }
+            if (gone.isNotEmpty()) {
+                gone.forEach { closeLocal(it, ClosedBy.LOST) }
+                Log.i(TAG, "reconcile: no privileged channel, ${gone.size} screen(s) went with it")
+            }
+            return
+        }
+        reconcileWith(service)
     }
 
     /**
@@ -490,6 +501,17 @@ object VirtualScreen {
                 requireService().releaseDisplay(screen.displayId)
                 lastError = null
             } catch (problem: Throwable) {
+                // 2.8.1 #52 审查 major: 名单先前已经删了，binder 这一趟失败要把这一块放回去 ——
+                // 否则它还在特权侧跑着，面板里再也看不见、也释放不掉，4 块上限被白吃一格
+                val restored = synchronized(lock) {
+                    if (screens.none { it.displayId == screen.displayId }) {
+                        screens = ScreenRoster.withAdded(screens, screen)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (restored) Log.w(TAG, "release: displayId ${screen.displayId} restored after a failed release")
                 report("release", problem)
             } finally {
                 working = false

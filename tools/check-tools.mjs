@@ -29,16 +29,17 @@ const EXTENSIONS = ['.ps1', '.mjs', '.py', '.sh']
  * `lw-` 设备与工作流 / `check-` 静态校验 / 其余是构建与产物那几类 (见 README 的分组)
  */
 const PREFIXES = [
-  'lw-', 'check-', 'pack-', 'zip-', 'push-', 'gen-', 'make-', 'vector-', 'apk-', 'host-',
+  'lw-', 'check-', 'build-', 'pack-', 'zip-', 'push-', 'gen-', 'make-', 'vector-', 'apk-', 'host-',
 ]
 
 /** 子目录里不按前缀管 (它们是同一件事的几半, 放在一起比多一个前缀清楚) */
-const PREFIX_EXEMPT_DIRS = ['lw-device/', 'ocr/']
+const PREFIX_EXEMPT_DIRS = ['lw-device/', 'ocr/', 'lib/']
 
 /**
  * `D:\apk` 根下允许出现的名字
  *
- * 这份表就是工作区 `AGENTS.md` 的目录地图 —— 多出来的名字意味着有个脚本在根下开了新目录
+ * 这份表就是工作区目录地图的正本 —— 多出来的名字意味着有个脚本在根下开了新目录
+ * (文案在 `D:\apk\docs\rules\目录地图.md`, 改表要两边一起对)
  */
 const ALLOWED_ROOT_NAMES = new Set([
   // 工具链 (不要动)

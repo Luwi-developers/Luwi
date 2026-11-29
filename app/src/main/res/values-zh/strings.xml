@@ -295,6 +295,10 @@
     <string name="settings_ocr_mixed">混跑</string>
     <string name="settings_ocr_probe">自检</string>
     <string name="settings_ocr_probe_busy">自检...</string>
+    <string name="settings_ocr_cloud">云 OCR</string>
+    <string name="settings_ocr_cloud_summary">只把 + 挑过的文件送云端</string>
+    <string name="settings_ocr_cloud_on">已开启云 OCR</string>
+    <string name="settings_ocr_cloud_off">已关闭云 OCR</string>
 
     <string name="mode_phone">手机模式</string>
     <string name="mode_video">视频模式</string>
@@ -691,6 +695,9 @@
     <string name="settings_sim_affect_honesty_l2">明说</string>
     <string name="settings_sim_affect_honesty_muted">提旧事关掉了, 这一格暂时不生效</string>
     <string name="settings_sim_affect_note">这五格只改"她怎么陪", 不改她说什么; 拨完下一场主动开口就生效</string>
+    <string name="settings_sim_affect_sample_prefix">"这样她大概会说: "</string>
+    <string name="settings_sim_affect_reset">恢复五格默认</string>
+    <string name="settings_sim_affect_reset_done">五格已恢复默认</string>
     <string name="settings_explore_by_router">由她自己挑时机开</string>
     <string name="settings_explore_running">现在在跑 (到 %1$s 结束)</string>
     <string name="settings_explore_unlock">允许锁屏解锁</string>
@@ -722,6 +729,9 @@
     <string name="settings_router_tick">她自己挑时机开口</string>
     <string name="settings_router_tick_summary">每 25~55 分钟看一眼</string>
     <string name="settings_router_tick_failed">没写进去 (文件不可写), 这一下没生效</string>
+<string name="settings_router_tick_off">她自己挑时机开口关着 —— 打开后最多一分钟排上下一拍</string>
+<string name="settings_router_tick_waiting">还没排下一拍 (宿主刚起来 / 开关刚打开, 一分钟内生效)</string>
+<string name="settings_router_tick_state">今天开口 %1$d/%2$d 次, 下一拍约 %3$s</string>
     <string name="settings_proactive_toggle_summary">到点自己开口</string>
     <string name="settings_proactive_times">每天几点</string>
     <string name="settings_proactive_times_summary">每天 %1$s</string>
@@ -742,7 +752,6 @@
     <string name="settings_proactive_acting_full_dialog">她会自己建虚拟屏并操作手机, 点错就点错了。确定?</string>
     <string name="settings_proactive_acting_note">这一项写 lw/sim.json, 改完 3 秒内生效, 不用重启 host</string>
     <string name="settings_proactive_acting_dialog">选一档: 她能读到的东西三档一样, 不一样的是能不能动手</string>
-    <string name="settings_proactive_next">下一次 %1$s</string>
     <string name="settings_proactive_no_next">还没有下一次 (开着才有)</string>
     <string name="settings_proactive_last_started">在 %1$s 开了一场</string>
     <string name="settings_proactive_last_started_note">在 %1$s 开了一场 · %2$s</string>
@@ -1291,6 +1300,24 @@
     <string name="dev_console_log">构建日志</string>
     <string name="dev_console_current">当前项目</string>
     <string name="dev_console_build">上次构建</string>
+    <!-- 2.8.1 #F11: 开发屏的状态卡 —— 六档徽标 + 按档换的主钮 (徽标是字, 不只靠颜色) -->
+    <string name="dev_state_empty">没有项目</string>
+    <string name="dev_state_idle">还没构建</string>
+    <string name="dev_state_building">正在构建</string>
+    <string name="dev_state_success">构建成功</string>
+    <string name="dev_state_failed">构建失败</string>
+    <string name="dev_state_no_access">没有文件权限</string>
+    <string name="dev_state_stalled">中断了 (进度不会再动)</string>
+    <string name="dev_state_step">step %1$d/%2$d</string>
+    <string name="dev_state_step_none">step -/-</string>
+    <string name="dev_state_reason_none">还没有可报的原因</string>
+    <string name="dev_action_open_settings">打开 设置 → 开发</string>
+    <string name="dev_action_open_settings_sent">已请 Luwi 打开 设置 → 开发</string>
+    <string name="dev_action_pick_root">换个存储位置</string>
+    <string name="dev_action_pick_root_none">没有可移除存储（插卡后重开这一页）</string>
+    <string name="dev_pick_root_empty">各个存储根下都还没有项目</string>
+    <string name="dev_action_grant">授予文件访问</string>
+    <string name="dev_action_log">看日志</string>
     <string name="settings_dev_new_title">新建应用</string>
     <string name="settings_dev_new_summary">建一个项目，并把开发台拉到虚拟屏上</string>
     <string name="dev_panel_title">开发</string>

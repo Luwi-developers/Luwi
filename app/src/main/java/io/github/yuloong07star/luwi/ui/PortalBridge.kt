@@ -1,6 +1,7 @@
 package io.github.yuloong07star.luwi.ui
 
 import android.content.ClipData
+import io.github.yuloong07star.luwi.channel.PrivilegedChannel
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
@@ -190,6 +191,18 @@ internal class PortalBridge(private val context: Context) {
                 put("rules", rules)
                 put("quiet", quiet)
                 put("lastSpokenAt", router.optLong("lastSpokenAt", 0L))
+                // 判断层的节拍与今日开口 (2026-11-28, R10): 宿主写的真读数 —— 面板照它画"下一拍",
+                // 不再自己算一个不会发生的时刻
+                put("nextAt", router.optLong("nextAt", 0L))
+                put("lastTickAt", router.optLong("lastTickAt", 0L))
+                val budget = router.optJSONObject("budget")
+                val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                    .format(java.util.Date())
+                val sameDay = budget?.optString("day", "") == today
+                put("todaySpoken", if (sameDay) budget?.optInt("spoken", 0) ?: 0 else 0)
+                // 上限以设置页那一份为准 (`sim.json.router.dailyCap`), 不改过就是 6
+                put("cap", runCatching { SimSetting.plan(context).router.dailyCap }
+                    .getOrDefault(SimSetting.Default.DAILY_CAP))
                 put("checks", router.optJSONArray("checks") ?: JSONArray())
                 put("tick", JSONObject().apply {
                     // **只有一个来源** (2026-11-20): `router.json` 的 `tick.enabled`。`sim.json` 的
@@ -323,6 +336,23 @@ internal class PortalBridge(private val context: Context) {
      */
     @JavascriptInterface
     fun portalIme(): String = JSONObject().put("px", PortalState.imePx).toString()
+
+    /**
+     * 2.8.1 #F7: 「问这一屏」—— 一次读回那一屏的控件与文字
+     *
+     * 走特权进程那条 `ASK_SCREEN` (只读, 不落探索态), 读数由那一侧用 `LwScreenAsk` 这个 tag 记;
+     * 通道不在时回一份带 `ok:false` 的 JSON, 页面照它说一句人话, 而不是画一个空气泡
+     */
+    @JavascriptInterface
+    fun portalAskScreen(displayId: Int): String {
+        val proxy = PrivilegedChannel.current()
+            ?: return JSONObject().put("ok", false).put("error", "特权通道没连着").toString()
+        return try {
+            proxy.askScreen(displayId)
+        } catch (error: Throwable) {
+            JSONObject().put("ok", false).put("error", error.message ?: "读屏失败").toString()
+        }
+    }
 
     /**
      * 页面报"这张图没发出去" (落实表 #35, 2026-11-12; 四行诊断 2.8.1 #1)
@@ -680,9 +710,11 @@ internal class PortalBridge(private val context: Context) {
      * - `transcribe`: **只答应不干活**: 当场回 `{ok:true, id}`, 认完之后由 [PortalVoice] 经
      *   `window.__LUWI_PORTAL__.voice({ok, id, text})` 回推。**不能同步等** —— 桥回调在 WebView 的
      *   JavaBridge 线程上, 一句话要认几秒, 同步等就是整页卡住
+     * - `voice-chunk` (2.8.1 #F10): 流式那一小块, 同样只答应不干活; 回推带 `kind:"chunk"` 与
+     *   `seq`, 页面据此只追加到实时文字层 (失败块另带 `failed`, 在途太深回 `code:"busy"`)
      * - `cancel`: 作废在途那一趟 (退出语音态 / 又按了一次)
      *
-     * @param payload `{op:"status"|"ask"|"transcribe"|"cancel", id?, data?, language?}`
+     * @param payload `{op:"status"|"ask"|"transcribe"|"voice-chunk"|"cancel", id?, seq?, data?, language?}`
      * @return 一段 JSON (status 的读数 / 答应或拒绝那一句)
      */
     @JavascriptInterface
@@ -705,7 +737,16 @@ internal class PortalBridge(private val context: Context) {
                 data = body.optString("data", ""),
                 language = body.optString("language", "auto"),
             ) { answer -> pushVoice(answer) }.toString()
-            else -> JSONObject().put("ok", false).put("error", "op has to be status, ask, transcribe or cancel, not \"$op\"").toString()
+            "voice-chunk" -> PortalVoice.voiceChunk(
+                context = context,
+                id = body.optInt("id", 0),
+                seq = body.optInt("seq", 0),
+                data = body.optString("data", ""),
+                language = body.optString("language", "auto"),
+            ) { answer -> pushVoice(answer) }.toString()
+            else -> JSONObject().put("ok", false)
+                .put("error", "op has to be status, ask, transcribe, voice-chunk or cancel, not \"$op\"")
+                .toString()
         }
     }
 
@@ -781,7 +822,10 @@ internal class PortalBridge(private val context: Context) {
             ?: return fail("内容解不开")
         // **落在工作区里**: dsh 的读图/读文件工具只认工作区与完全权限那一片, 落在 `$DSH_HOME` 里她
         // 读不动 (2026-11-08 真机: "图我打不开, 这台的看图通道给我报权限错")。`lw-in` 就放在工作区根下
-        val result = LwIn.put(Workspace.resolve(context).directory, rawName, bytes)
+        //
+        // 来源记 [LwIn.Origin.STASH] (2.8.1 #56): 字节来自页面, 而页面由宿主服务 —— 同 uid 的任何代码都
+        // 能让那页 JS 递一张图上来, 所以这一条**不记挑选台账** (附件照旧, 云端 OCR 不走这条路)
+        val result = LwIn.put(Workspace.resolve(context).directory, rawName, bytes, LwIn.Origin.STASH)
         val pick = result.pick ?: return fail(result.error)
         return JSONObject().apply {
             put("ok", true)
@@ -857,7 +901,8 @@ internal class PortalBridge(private val context: Context) {
                 Log.w(LOOK_TAG, "picked $name: $said")
                 continue
             }
-            val result = LwIn.put(root, name, bytes)
+            // 这一份是系统选择器交回来的, 来源记 PICKER —— 于是它记进挑选台账, 云端 OCR 读得到 (2.8.1 #56)
+            val result = LwIn.put(root, name, bytes, LwIn.Origin.PICKER)
             val pick = result.pick
             if (pick == null) {
                 rejected.put(JSONObject().put("name", name).put("reason", result.error))

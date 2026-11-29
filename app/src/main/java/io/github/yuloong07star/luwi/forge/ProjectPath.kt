@@ -24,6 +24,17 @@ internal object ProjectPath {
     /** 一次最多认多长的工作区路径 */
     private const val MAX_PATH = 400
 
+    /**
+     * 可移动卷 `/storage/XXXX-XXXX` (2.8.1 #56)
+     *
+     * 卷 id 是四个十六进制 + 横线 + 四个十六进制, 别的字面量一律不认 —— 放行整个 `/storage/` 等于把
+     * `/storage/emulated/0/Android/data/<别的应用>` 也放进来了
+     */
+    private val VOLUME = Regex("^/storage/[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}(/|$)")
+
+    /** 允许出现在工作区路径里的毛病 (`..` 与相对段一律不认) */
+    private val TRAVERSAL = Regex("(^|/)\\.\\.?(/|$)")
+
     /** slug 合格吗 */
     fun slugProblem(slug: String): String? = when {
         slug.isBlank() -> "project 不能为空 (只用小写字母 / 数字 / 横线, 例如 hello)"
@@ -41,17 +52,31 @@ internal object ProjectPath {
     /**
      * 工作区能不能用
      *
-     * 三个根与 `Workspace.resolve` 那三档一致: 共享存储 / 应用的外部媒体目录 / 沙盒. 别处一律不认
+     * 四个来源与 `Workspace.all` 那四档一致: 共享存储 / 应用的外部媒体目录 / 沙盒 / 可移动卷
+     * (2.8.1 #56). 别处一律不认
      */
     fun workspaceProblem(path: String): String? {
+        workspacePrefixProblem(path)?.let { return it }
+        val dir = File(path)
+        if (!dir.isDirectory) return "workspace 不是一个目录: $path"
+        return null
+    }
+
+    /**
+     * 只看路径字面量那一半 (纯函数, 单测直接摆弄它)
+     *
+     * 与 [workspaceProblem] 拆开是为了让「哪些前缀算数」这条规矩能在 JVM 单测里验, 不必真有一个可移动卷
+     */
+    fun workspacePrefixProblem(path: String): String? {
         if (path.isBlank()) return "workspace 不能为空"
         if (!path.startsWith("/")) return "workspace 要是绝对路径: $path"
         if (path.length > MAX_PATH) return "workspace 太长"
         if (path.any { it == '\u0000' || it == '\n' }) return "workspace 里有控制字符"
+        if (TRAVERSAL.containsMatchIn(path)) return "workspace 里不许有 . 或 .. 段: $path"
         val allowed = listOf("/sdcard/", "/storage/emulated/", "/data/data/", "/data/user/")
-        if (allowed.none { path.startsWith(it) }) return "workspace 只认共享存储或应用自己的目录: $path"
-        val dir = File(path)
-        if (!dir.isDirectory) return "workspace 不是一个目录: $path"
+        if (allowed.none { path.startsWith(it) } && !VOLUME.containsMatchIn(path)) {
+            return "workspace 只认共享存储 / 可移动卷或应用自己的目录: $path"
+        }
         return null
     }
 

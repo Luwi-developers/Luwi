@@ -104,15 +104,15 @@ if (/kind === 'tool'|kind === 'reasoning'|turn-process/.test(client)) {
 } else {
   notes.push('ok   client.js 只取 user / assistant / error')
 }
-// **2026-11-08 起这条断言换成"哪一档才画 assistant"**: 原来只查"有没有 tool / reasoning", 而
-// `nodesOf()` 一旦按档分支, 那条就会变成假绿 (它拦不住"luwi 档又把正文画回来")
-// 2026-11-10: 兜底正文只给非 luwi 档 (luwi 档由宿主 turn end 往 jsonl 补一行, 两边逐字同源),
-// 并且钉在它自己那一轮 (`pinnedTo`) —— 新消息进来不再改嫁到最新那条 user 上
-if (client.includes('var assistantFallback') && client.includes('pinnedTo: assistantOwner')
-  && client.includes('var allowFallback = !luwiFlow() || outLines.length === 0')) {
-  notes.push('ok   正文泡只在这一轮没说出时兜底画 (luwi 档交给宿主补句, 非 luwi 档才兜)')
+// **2026-11-28 口径**: 门户不画正文 —— 没开口的轮只出一行 `who: 'note'` 的说明 (不写盘、不进 carried).
+// 旧的三条 (`assistantFallback` / `allowFallback` / `pinnedTo: assistantOwner`) 整段撤掉;
+// 这一条同时拦"把正文画回来"那种回退 (正本 docs/Luwi-推送口径-一个工具-2026-11-28.md)
+if (!client.includes('var assistantFallback') && !client.includes('allowFallback')
+  && !client.includes('pinnedTo: assistantOwner') && client.includes("who: 'note'")
+  && client.includes('var outState = \'idle\'')) {
+  notes.push('ok   正文泡整段撤掉: 没开口的轮只出一行 note (不兜底、不写盘)')
 } else {
-  failures.push('client.js: nodesOf() 里没有兜底那一段 / 或兜底没有按档收紧')
+  failures.push('client.js: 又出现了正文兜底, 或缺了 note / outState 那两段')
 }
 // 她说的话那份 jsonl: 取增量 / 两段水位 / 触发源 (方案 §3.2–3.4)
 expect('client.js', client, 'function loadOut')
@@ -220,19 +220,19 @@ expect('client.js', client, 'width:120px;height:120px;object-fit:contain')
 expect('client.js', client, 'img.style.aspectRatio')
 expect('client.js', client, 'function settleDecode')
 // **发送那一拍** (2026-11-09 主人: "agent 发的信息会合并在一起, 用户发的消息也合并到最上方")
-// 1) 兜底正文只能在**这一轮结束之后**画: 跑着的那一轮画它, 等于把这一轮的多段正文塞进一个气泡
-if (client.includes("if (assistantFallback !== '' && !phaseThinking())")) {
-  notes.push('ok   兜底正文只在一轮结束之后才画 (发送瞬间不再合并成一条)')
+// 1) 2026-11-28 口径: note 那一行只在一轮结束、且 `lw/out` 确认读到之后才画 —— 跑着的那一轮画它,
+//    等于把"还没回"说成"她只在后台说话"
+if (client.includes("if (outState === 'ready' && !phaseThinking()")) {
+  notes.push('ok   note 那行只在一轮结束、且 lw/out 读到之后才画')
 } else {
-  failures.push('client.js: 兜底正文没受 phaseThinking() 约束 —— 发送瞬间会把这一轮的话合并成一个气泡')
+  failures.push('client.js: note 没受 outState / phaseThinking() 约束')
 }
-// 2026-11-10: 宿主没写 lw_say 时会补一行 jsonl, 它可能还在 gapMs 里排队 —— 已取到就算"她说了",
-// 否则兜底先画一句、随后又冒出一个气泡, 同一句话画两遍
+// 2026-11-28 口径: 已取到、还没放出的行也算"她说了" —— 否则 note 会与真气泡并存
 if (client.includes('Number(outLines[s].at) >= lastUserTime) spoke = true')
   && !client.includes('releasedIds[outLines[s].seq] === true && Number(outLines[s].at) >= lastUserTime')) {
-  notes.push('ok   已取未放的 jsonl 行也算"她说了" (兜底不与真行并存)')
+  notes.push('ok   已取未放的 jsonl 行也算"她说了" (note 不与真气泡并存)')
 } else {
-  failures.push('client.js: 兜底闸还只看已放出的行 —— 宿主补的那一行会让同一句画两遍')
+  failures.push('client.js: note 的闸还只看已放出的行')
 }
 // 2) 排序: 按「轮」排 (orderTimeline) —— 缺时间的 user 沉到最后, 同毫秒算上一轮, 不再用 sortAt
 // running max (那一条会把刚发出去的消息排到她上一句回复上面)
@@ -1053,7 +1053,7 @@ if (pickedSource === ''
   // 源码: 字节只在宿主那一处读、那一处落, 页面不再自己存一遍 (同一次发送只落 1 个文件靠它)
   expect('PortalBridge.kt: 宿主读选择器的结果', portalBridge, 'fun stashPicked(uris: List<Uri>): String')
   expect('PortalBridge.kt: 用 contentResolver 自己读', portalBridge, 'context.contentResolver.openInputStream(uri)?.use { it.readBytes() }')
-  expect('PortalBridge.kt: 落盘仍走 LwIn', portalBridge, 'val result = LwIn.put(root, name, bytes)')
+  expect('PortalBridge.kt: 落盘仍走 LwIn', portalBridge, 'val result = LwIn.put(root, name, bytes, LwIn.Origin.PICKER)')
   expect('PortalBridge.kt: 名字没有扩展名时按 MIME 补', portalBridge, 'MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)')
   expect('HostScreen.kt: 选择器回来先让宿主落盘', screen, 'portal.stashPicked(picked.toList())')
   expect('HostScreen.kt: 落好的那几份交回页面', screen, 'view?.pickedFiles(landed ?: nothingLanded(picked.size))')
@@ -1357,6 +1357,16 @@ if (hostMark !== null && hostMark === clientMark) {
 } else {
   failures.push(`开场记号对不上: host-plugin ${String(hostMark)} / client.js ${String(clientMark)}`)
 }
+// 2026-11-28 (R6): 探索场也要有自己那一行, 两侧逐字相同; 摘要只留文件名, 不许把沙盒绝对路径画进气泡
+const hostExploreMark = grab(hostPlugin, /const EXPLORE_START_MARK = '([^']+)'/)
+const clientExploreMark = grab(client, /var EXPLORE_START_MARK = '([^']+)'/)
+if (hostExploreMark !== null && hostExploreMark === clientExploreMark
+  && /text\.indexOf\(EXPLORE_START_MARK\) === 0/.test(client)
+  && /summaryName = summary === '' \? '' : summary\.split/.test(hostPlugin)) {
+  notes.push(`ok   探索场开工说明也认得出 (${hostExploreMark}), 摘要只留文件名`)
+} else {
+  failures.push(`探索场记号对不上或缺了 basename: host-plugin ${String(hostExploreMark)} / client.js ${String(clientExploreMark)}`)
+}
 expect('client.js', client, 'function isProactiveStart')
 expect('client.js', client, 'function proactiveNew')
 expect('client.js', client, 'function echoItemOf')
@@ -1373,6 +1383,13 @@ if (/switchTo\([^)]*'proactive'/u.test(client) || client.includes('switchTo(run.
 }
 expect('client.js', client, 'loadEcho(true)')
 expect('client.js', client, "call2('portalOut', echoSession, echoNext)")
+// 2026-11-28 (R3): 取过的 seq 不再取 (照 loadOut 的 seenSeq 一套), 换回 A→B→A 是续取不是重取
+if (client.includes('var echoSeen = {}') && client.includes('if (seen[seq] === true) continue')
+  && client.includes('echoFloor[run.session]') && client.includes('echoIds[echoId] === true')) {
+  notes.push('ok   主动场那几句按 seq / id 去重 (A→B→A 不会多一份)')
+} else {
+  failures.push('client.js: 主动场的 echo 又没去重 (R3 回退)')
+}
 // 回前台先补一次全量: 本场与那一场各取一遍
 const visibleSource = takeFunction('onVisible')
 if (visibleSource !== '' && visibleSource.includes('loadOut(true)') && visibleSource.includes('loadEcho(true)')
@@ -1412,13 +1429,18 @@ if (startSource === '') {
     return parts.join('\n')
   }
   const mark = clientMark === null ? '' : clientMark
+  const exploreMark = clientExploreMark === null ? '' : clientExploreMark
   const isProactiveStart = new Function(
-    'textOf', 'PROACTIVE_START_MARK', `${startSource}\nreturn isProactiveStart`,
-  )(textOfBlocks, mark)
+    'textOf', 'PROACTIVE_START_MARK', 'EXPLORE_START_MARK', `${startSource}\nreturn isProactiveStart`,
+  )(textOfBlocks, mark, exploreMark)
   const startText = `${mark}, 不是主人刚说的话.\n\n启动顺序: 最新探索摘要 -> 记着的事 -> 决定要不要开口.`
+  const exploreText = `${exploreMark}\n先看屏再查课: 开场 lw_screen\n\n预算: 30 分钟 / 60 步`
   const cases = [
     ['带 via: proactive 的那一条', { kind: 'user', source: { kind: 'user', via: 'proactive' }, content: [{ type: 'text', text: '看看今天' }] }, true],
     ['老会话 (没有那个记号, 只有开场白本身)', { kind: 'user', source: { kind: 'user', via: 'voice' }, content: [{ type: 'text', text: startText }] }, true],
+    // 2026-11-28 (R6): 探索场的开工说明也不是主人说的
+    ['探索场那一整段开工说明', { kind: 'user', source: { kind: 'user', via: 'explore' }, content: [{ type: 'text', text: exploreText }] }, true],
+    ['老探索场 (没有 via, 只有那一行)', { kind: 'user', source: { kind: 'user', via: 'voice' }, content: [{ type: 'text', text: exploreText }] }, true],
     ['主人自己发的一句', { kind: 'user', source: { kind: 'user', rpcId: 'rpc-1' }, content: [{ type: 'text', text: '在吗' }] }, false],
     ['球上转进来的一句 (via: voice)', { kind: 'user', source: { kind: 'user', via: 'voice' }, content: [{ type: 'text', text: '帮我看看今天的日程' }] }, false],
     ['开场白只是被引用在句子中间', { kind: 'user', content: [{ type: 'text', text: `他说 ${startText}` }] }, false],
@@ -1914,6 +1936,17 @@ expect('client.js', client, "call('portalMenuPick', item.id)")
 expect('client.js', client, 'function portalRow')
 expect('client.js', client, 'function renderScreenDrawer')
 expect('client.js', client, "drawer === 'screen'")
+// **屏清单的签名必须带上 title 与 enabled** (#F10 判据单点名的那一条, 与 F6 同一条线):
+// 签名只拼 id / on 的话, 原生把某一行**改名**或**置灰** (`enabled:false`) 时签名不变 → 抽屉不重画,
+// 屏上停着一份旧清单 (点了没反应 / 灰着的行还亮着). 函数还没并进来时**明确记一句**, 不当作绿
+const panelSignatureSource = sliceFunction('screenPanelSignature')
+if (panelSignatureSource === '') {
+  notes.push('ok   本工位还没有 F6 的 screenPanelSignature (F6 合入后这一条自动盯 title / enabled)')
+} else if (panelSignatureSource.includes('title') && panelSignatureSource.includes('enabled')) {
+  notes.push('ok   screenPanelSignature 同时拼了 title 与 enabled (改名 / 置灰都会换签名)')
+} else {
+  failures.push('client.js: screenPanelSignature 漏了 title 或 enabled —— 那一行改名 / 置灰时抽屉不会重画')
+}
 expect('client.js', client, "drawerRow('判断'")
 expect('client.js', client, "drawerRow('探索'")
 // 2026-11-17 主人: 探索下面多一行「开发」, 点进去是原生开发面板
@@ -2037,12 +2070,15 @@ expect('host-plugin', hostPlugin, 'wakeTopicFor(before, await readWishes()')
 expect('host-plugin', hostPlugin, 'wakeStartLine(chosen.text, chosen)')
 
 // 应声要**排在投第一句之前**: 气泡先到, 模型那一轮后到 —— 反过来就又要等模型
+// 2026-11-28: 开头多了"当天复用"那一支, 所以只看 create 之后的新开路径
 const startAt = hostPlugin.indexOf('async function startProactive(ctx, options = {}) {')
 const startEnd = startAt < 0 ? -1 : hostPlugin.indexOf('\n}\n', startAt)
 const startBody = startAt < 0 || startEnd < 0 ? '' : hostPlugin.slice(startAt, startEnd + 3)
-const openAt = startBody.indexOf('openRow = await lwOutAppend(sessionId')
-const deliverAt = startBody.indexOf('await deliverToBall(')
-if (startBody === '' || openAt < 0 || deliverAt < 0 || openAt > deliverAt) {
+const createdAt = startBody.indexOf('const sessionId = String(created.sessionId)')
+const freshBody = createdAt < 0 ? '' : startBody.slice(createdAt)
+const openAt = freshBody.indexOf('const openRow = await writeOpenLine(sessionId)')
+const deliverAt = freshBody.indexOf('await deliverToBall(')
+if (freshBody === '' || openAt < 0 || deliverAt < 0 || openAt > deliverAt) {
   failures.push('startProactive: 应声没有先落盘 (openLine 那一句要排在 deliverToBall 之前)')
 } else {
   notes.push('ok   应声先落进 lw/out 再开轮 (3 s 内那颗气泡不靠模型)')
@@ -2106,7 +2142,8 @@ expect('client.js', client, 'watchWake()')
 expect('client.js', client, '她这就说')
 // `run` 只有最新一场: 连点三次时中间那一场靠宿主记的 `recent` 补 (2.8.1 #8)
 expect('host-plugin', hostPlugin, 'recent: proactiveRecent.slice(-PROACTIVE_RECENT_MAX)')
-expect('host-plugin', hostPlugin, 'proactiveRecent.push({ session: sessionId, startedAt, via })')
+expect('host-plugin', hostPlugin, 'rememberRecent(sessionId)')
+expect('host-plugin', hostPlugin, 'proactiveRecent.push(one)')
 expect('host-plugin', hostPlugin, 'Array.isArray(record?.recent) ? record.recent : []')
 expect('PortalBridge.kt', portalBridge, 'optJSONArray("recent")')
 expect('client.js', client, 'adoptProactiveRuns(run) === 0')
@@ -2208,10 +2245,11 @@ if (splitSource === '' || itemSource === '') {
 expect('PortalBridge.kt 探索卡读 ExploreTask', portalBridge, 'ExploreTask.read(context)')
 expect('PortalBridge.kt 预算读 ExploreSchedule.plan', portalBridge, 'ExploreSchedule.plan(context)')
 expect('PortalBridge.kt 探索读数带 steps', portalBridge, 'put("steps", plan.steps)')
-if (portalBridge.includes('put("nextAt"') || portalBridge.includes('put("schedule"')) {
-  failures.push('PortalBridge.kt: 还在报 schedule / nextAt (排期已撤, 那是假读数)')
+// 2026-11-28: 假排期撤了, 但 `nextAt` 是判断层写下的**真**读数 (下一拍), 允许报
+if (portalBridge.includes('put("schedule"') || portalBridge.includes('proactive-schedule')) {
+  failures.push('PortalBridge.kt: 还在报排期的假读数 (schedule / proactive-schedule)')
 } else {
-  notes.push('ok   PortalBridge 不再报 schedule / nextAt')
+  notes.push('ok   PortalBridge 不再报假排期 (nextAt 是判断层的真读数)')
 }
 expect('PortalBridge.kt 探索读数带 running', portalBridge, 'put("running", ExploreTask.running(context) != null)')
 expect('PortalBridge.kt 摘要取目录里最新那份', portalBridge, 'lwFile("explore").listFiles()')
@@ -2793,7 +2831,7 @@ expect('client.js', client, "els.recText.setAttribute('aria-live', 'polite')")
 expect('client.js', client, "var REC_HINT = '松手转写，上滑取消'")
 expect('client.js', client, "var REC_HINT_CANCEL = '松开取消'")
 // 位置: 与 `#lwp-dock` 的 `0 12px 12px` 对齐, 正好压住输入卡那一块
-expect('client.js', client, "'#lwp-rec{position:absolute;left:12px;right:12px;bottom:12px;z-index:7;")
+expect('client.js', client, "'#lwp-rec{position:absolute;left:12px;right:12px;bottom:12px;z-index:20;")
 expect('client.js', client, 'pointer-events:none')
 expect('client.js', client, 'function paintRecWave')
 // 高度: 量输入卡 × 1.5 (2026-11-20 主人: "高度改成比输入框高1.5倍即可")
@@ -3376,7 +3414,7 @@ if (refsSource === '' || bubbleSource === '') {
   // 2026-11-22: 卡片那张黑幕**不许吃掉卡片外的点击** —— 终端的出口是头栏那颗「对话」,
   // 少了 `pointer-events:none` 真机上点它纹丝不动 (卡片自己再收回可点)
   expect('client.js', client, 'background:rgba(0,0,0,.72);pointer-events:none}')
-  expect('client.js', client, '.lwp-term-card{width:100%;max-width:360px;border-radius:20px;padding:20px 18px 16px;')
+  expect('client.js', client, '.lwp-term-card{width:100%;max-width:360px;min-height:196px;border-radius:20px;padding:20px 18px 16px;')
   expect('client.js', client, 'color:#e8e8e8;pointer-events:auto;')
   expect('client.js', client, "els.termPair.onclick = function () { call('portalTerminalPair') }")
   // 2026-11-22 (主人: "在没有配对时扫码配对下加一个「去给PC装luwi终端」")
@@ -4015,7 +4053,445 @@ if (inputHeightWrites === 1) {
   failures.push(`client.js: 写输入框高度的地方有 ${String(inputHeightWrites)} 处 (应该只有 autoSizeInput)`)
 }
 
-// ── 第三十一节: 屏可以有多块, 数量与名字都进面板 (2026-11-24, 2.8.1 #52) ────
+// ── 三十一、录音态的实时文字层与波形行显隐开关 (2.8.1 #F10, 第三轮) ──────────────
+//
+// 主人这条要的是"边说边出字": 录音时**波形行下面多一行实时文字** (`aria-live="polite"`, 两行封顶之后
+// 单行滚动), 波形行本身兼作这颗文字层的显隐开关; 「60 秒一到整段作废」那条路要消失, 录到 90 秒也不丢
+// 前面说的话.
+//
+// 第二轮按轮内审查 12 条重写; 第三轮再按 12 条把**兜底生命周期**与**阈值取值**钉进判据
+// (第二轮只钉了符号名: 阈值改 99 / 同义 CSS 规则都能蒙混过关):
+//
+// ① 实时层节点 + `aria-live` + `role=log` 逐格追加 (整段重写会让读屏反复重播) + 显隐真机制
+// ② 显隐钮只切层不动录音, **且命中小录条三兄弟的 auto 行数恰好 1 行、必须带 data-on="on"**
+// ③ `VOICE_CHUNK_MS = 0` 一块都不送: 闸在送块之前 + 切块纯函数真跑 (cursor 严格前进、不越界)
+// ④ 块回来先比 `generation`; 失败块与空串分得开; **两侧背压阈值都钉取值** (页面 2 / 宿主 3);
+//    busy 不记失败、成功清零连败、连败上限钉 3
+// ⑤ 两处上限同值, 且不越过上游 (120 s / 8 MiB), 节拍同值 (1500 ms)
+// ⑥ 超长分支不再回旧拒绝; 草稿只认整段转写, **兜底与迟到的整段不许双写** (voiceLanded + 抬号),
+//    同步被拒也要把实时层那句接住并说出原因
+
+// ① 实时层: 节点 / 无障碍 / 两行封顶 / 挂在录音条里波形行下面 / 显隐的真机制 / 逐格追加 / 预览小字
+expect('client.js', client, "els.recLive = h('div', 'lwp-rec-live')")
+expect('client.js', client, "els.recLive.id = 'lwp-voice-live'")
+expect('client.js', client, "els.recLive.setAttribute('aria-live', 'polite')")
+expect('client.js', client, "els.recLive.setAttribute('role', 'log')")
+expect('client.js', client, "'#lwp-voice-live{position:relative;order:-1;flex:none;width:100%;'")
+expect('client.js', client, 'font-size:15px;line-height:21px;letter-spacing:.01em;color:rgba(255,255,255,.97);')
+expectOrder('实时层挂在波形行下面', client, 'els.rec.appendChild(els.recWaveRow)', 'els.rec.appendChild(els.recLive)')
+expect('client.js', client, 'function paintRecLive')
+expect('client.js', client, 'els.recLive.scrollTop = els.recLive.scrollHeight')
+// 预览那一行小字 (审查 ⑪): 3 s 硬切不带重叠, 不写这句人会逐字比对, 以为丢字
+expect('client.js', client, "var REC_LIVE_NOTE = '实时文字 · 以松手后的整段为准'")
+expect('client.js', client, 'els.recLiveNote = h(\'div\', \'lwp-rec-live-note\', REC_LIVE_NOTE)')
+expect('client.js', client, "'.lwp-rec-live-note{flex:none;font-size:10.5px;line-height:14px;letter-spacing:.02em;'")
+// 两行封顶 = 2 × 18px 行高: 再多也不许把录音条撑高 (只往上滚)
+if (client.includes("'#lwp-voice-live{position:relative;order:-1;")
+  && client.includes('max-height:72px;overflow-y:auto;overscroll-behavior:contain;pointer-events:none;')) {
+  notes.push('ok   实时层排在录音条最上方 (order:-1, 72px 封顶, 只往上滚)')
+} else {
+  failures.push('client.js: 实时层不再排在录音条最上方 (order:-1 + 72px 上限)')
+}
+// 显隐真机制: 记号 (applyRecLive 写 data-live) + CSS 只认它 + 钮只调 applyRecLive —— 三处少一处就红
+const applyLiveSource = sliceFunction('applyRecLive')
+const recLiveToggle = sliceFunction('toggleRecLive')
+if (applyLiveSource === '' || recLiveToggle === '') {
+  failures.push('client.js: 抽不出 applyRecLive / toggleRecLive (显隐机制那一段)')
+} else if (!applyLiveSource.includes("setAttribute('data-live', voiceLiveOn ? 'on' : 'off')")
+  || !client.includes("'#lwp-rec[data-live=\"off\"] #lwp-voice-live{display:none}'")
+  || !recLiveToggle.includes('applyRecLive()')) {
+  failures.push('client.js: 显隐机制链断了 —— data-live 记号 / CSS 藏层的规则 / 钮调 applyRecLive 少一处')
+} else {
+  notes.push('ok   显隐真机制: applyRecLive 写 data-live, CSS 按它藏这一层, 钮只调 applyRecLive')
+}
+// 逐格追加 (审查 ⑩): 每块一格 span, 读屏只念新加的那几个字; 整段那份才整句重画
+const appendLiveSource = sliceFunction('appendRecLive')
+const chunkAnswerSource = sliceFunction('voiceChunkAnswer')
+if (appendLiveSource === '' || chunkAnswerSource === '') {
+  failures.push('client.js: 抽不出 appendRecLive / voiceChunkAnswer (实时层的两条写路)')
+} else if (!appendLiveSource.includes("appendChild(h('span', 'lwp-live-part'")
+  || !appendLiveSource.includes('voiceLiveJoin(voiceLiveText, text)')
+  || !chunkAnswerSource.includes('appendRecLive(')
+  || chunkAnswerSource.includes('paintRecLive(')) {
+  failures.push('client.js: 实时层不是逐格追加 —— 每 1.5 s 整段重写会让读屏反复念同一句')
+} else {
+  notes.push('ok   实时层逐格追加 (role=log 只念增量, 整段那份才整句重画)')
+}
+// 转写中波形让位给三个点, 但实时文字**留着**: 松手那一刻屏上还看得见那句话
+if (client.includes("'#lwp-rec[data-busy=\"on\"] .lwp-rec-wave-row{display:none}'")
+  && !client.includes('#lwp-rec[data-busy="on"] #lwp-voice-live{display:none}')) {
+  notes.push('ok   转写中实时层仍留着 (波形那一行让位, 文字不闪掉)')
+} else {
+  failures.push('client.js: 转写中把实时层藏了 —— 松手那一刻屏上就看不到那句话了')
+}
+
+// ② 显隐钮: 波形行右侧一颗 24px, 点波形本身也是同一件事; **只切那一层, 录音一动不动**
+const recLiveWire = sliceFunction('wireRecLiveToggle')
+if (recLiveWire === '') {
+  failures.push('client.js: 抽不出 wireRecLiveToggle (显隐开关的接线)')
+} else if (/stopRecording|releaseVoiceCapture|voiceState\s*=|voiceStream\s*=/u.test(recLiveToggle)) {
+  failures.push('client.js: 显隐钮碰到了录音态 —— 它只许切那一层文字, 不许停录 / 释放采集')
+} else {
+  notes.push('ok   显隐钮只切文字层 (toggleRecLive 不碰录音 / 不释放采集 / 不改 voiceState)')
+}
+expect('client.js', client, "els.recLiveBtn = h('button', 'lwp-rec-live-btn')")
+if (client.includes("'.lwp-rec-live-btn{display:grid;place-items:center;flex:none;align-self:center;width:24px;height:24px;'")) {
+  notes.push('ok   显隐钮是 24px 的圆钮 (贴波形行右侧)')
+} else {
+  failures.push('client.js: 显隐钮的尺寸不是 24px')
+}
+expectOrder('波形行与那颗钮共用一个 handler', recLiveWire, 'var onTapLive = function', "els.recWave.addEventListener('pointerup', onTapLive)")
+expect('client.js', client, "els.recWave.addEventListener('pointerup', onTapLive)")
+expect('client.js', client, "els.recLiveBtn.addEventListener('click', onTapLive)")
+expectOrder('那颗钮的 handler 里真的切了层', recLiveWire, 'var onTapLive = function', 'toggleRecLive()')
+// **收起态不许收事件** (审查 ①): 条子收起只是 opacity:0, 命中区还在输入卡顶上就点不进输入框 ——
+// 钮与波形默认 `pointer-events:none`, 只有 `[data-on="on"]` (条子升起来) 才 auto.
+// 第三轮补反向断言 (审查 B2): 光查"有没有那两条 auto 行"挡不住有人在别处补一条同义规则
+// (specificity 更高、pointer-events 又是继承属性, 收起态命中区原样回来)
+// **#F10 判据单第四轮: 不数行, 数规则.** 数行有两处躲得过 —— 同义规则写在**同一行**上行数不变;
+// 就算抽成规则, 往那条规则的选择器表里**加一条不带闸的选择器**也是全绿 (选择器表命中任意一条就生效).
+// 所以从 client.js 里抽出所有 CSS 规则, 要求: 命中小录条三兄弟且声明 `pointer-events:auto` 的规则
+// **恰好 1 条**, 而且它的**每一条**选择器都从 `#lwp-rec[data-on="on"]` 起头
+const waveRule = grab(client, /'\.lwp-rec-wave\{([^']*)'/u) ?? ''
+const waveRowRule = grab(client, /'\.lwp-rec-wave-row\{([^']*)'/u) ?? ''
+const liveBtnRule = /'\.lwp-rec-live-btn\{[\s\S]{0,240}?pointer-events:none/u.test(client)
+// 规则抽法: 先把 CSS 数组那些 `',\n      '` 的拼接缝抹平 (数组是 join('') 进去的), 再去掉注释,
+// 剩下的 `选择器{声明}` 就是真规则
+const flatCss = client
+  .replace(/\/\*[\s\S]*?\*\//gu, '')
+  .replace(/^\s*\/\/.*$/gmu, '')
+  .replace(/',\s*\n\s*'/gu, '')
+const cssRules = []
+{
+  const rulePattern = /([^{}]*)\{([^{}]*)\}/gu
+  for (;;) {
+    const one = rulePattern.exec(flatCss)
+    if (one === null) break
+    cssRules.push({ selector: one[1], body: one[2] })
+  }
+}
+const REC_HIT_CLASSES = ['.lwp-rec-wave-row', '.lwp-rec-wave', '.lwp-rec-live-btn']
+const autoRules = cssRules.filter((rule) => /pointer-events\s*:\s*auto/u.test(rule.body)
+  && REC_HIT_CLASSES.some((one) => rule.selector.includes(one)))
+const autoParts = autoRules.length === 1
+  ? autoRules[0].selector.split(',').map((one) => one.trim()).filter((one) => one !== '')
+  : []
+const autoGated = autoParts.length > 0 && autoParts.every((one) => one.startsWith('#lwp-rec[data-on="on"]'))
+const autoCovers = autoRules.length === 1 && REC_HIT_CLASSES.every((one) => autoRules[0].selector.includes(one))
+if (waveRule.includes('pointer-events:none') && liveBtnRule && waveRowRule.includes('pointer-events:none')
+  && autoRules.length === 1 && autoGated && autoCovers) {
+  notes.push(`ok   收起态不收事件: 三兄弟默认 none, 命中它们的 pointer-events:auto 规则恰好 1 条`
+    + ` (${String(autoParts.length)} 条选择器, 每条都带 data-on="on" 的闸)`)
+} else {
+  const why = autoRules.length !== 1
+    ? `命中三兄弟的 auto 规则有 ${String(autoRules.length)} 条`
+    : `那 1 条的选择器表里 ${autoGated ? '漏了' : '混进了不带闸的'}选择器: ${JSON.stringify(autoParts.join(' , '))}`
+  failures.push(`client.js: 收起态命中区挡不住 —— ${why}`
+    + ' (必须恰好 1 条规则, 且每条选择器都从 #lwp-rec[data-on="on"] 起头)')
+}
+
+// ③ `VOICE_CHUNK_MS = 0` 一块都不送 (回到整段转写): 节拍那条纯函数真跑 + 闸的次序与位置
+const dueSource = sliceFunction('voiceChunkDue')
+const pumpChunkSource = sliceFunction('pumpVoiceChunk')
+const sendChunkSource = sliceFunction('sendVoiceChunk')
+const joinSource = sliceFunction('voiceLiveJoin')
+const draftTextSource = sliceFunction('voiceDraftText')
+if (dueSource === '' || pumpChunkSource === '' || sendChunkSource === '' || joinSource === '' || draftTextSource === '') {
+  failures.push('client.js: 抽不出 voiceChunkDue / pumpVoiceChunk / sendVoiceChunk / voiceLiveJoin / voiceDraftText')
+} else {
+  const due = new Function(`${dueSource}\nreturn voiceChunkDue`)()
+  const dueCases = [
+    ['关掉流式 (0) → 一块都不送', due(0, 9e9, 0), false],
+    ['节拍没到 → 不送', due(1000, 2400, 1500), false],
+    ['节拍到了 → 送', due(1000, 2500, 1500), true],
+    ['这一趟还没送过 → 立刻送第一块', due(0, 5000, 1500), true],
+  ]
+  const wrongDue = dueCases.filter((one) => one[1] !== one[2]).map((one) => one[0])
+  if (wrongDue.length === 0) {
+    notes.push('ok   voiceChunkDue: 节拍 1500 ms 到点才送, VOICE_CHUNK_MS=0 时一块都不送')
+  } else {
+    failures.push(`voiceChunkDue: ${wrongDue.join(' / ')}`)
+  }
+  // 次序: 0 档的闸 → 背压 → 节拍 → 送块. 少一道或放错位置就等于没闸
+  expectOrder('0 档的闸在送块之前', pumpChunkSource, 'if (!(VOICE_CHUNK_MS > 0)) return', 'sendVoiceChunk()')
+  expectOrder('节拍闸也在送块之前', pumpChunkSource, 'if (!voiceChunkDue(', 'sendVoiceChunk()')
+  expectOrder('背压在节拍之前', pumpChunkSource, 'VOICE_CHUNK_INFLIGHT_MAX) return', 'if (!voiceChunkDue(')
+  // 采样一块都不剪: 剪了的话整段兜底就只剩尾巴 (审查 ⑥)
+  if (/chunks\.splice\(/u.test(client) || /voiceChunks\.splice\(/u.test(client)) {
+    failures.push('client.js: 还在剪采样 —— 整段那条路只剩尾巴, 前面几十秒的字会一起丢')
+  } else {
+    notes.push('ok   采样一块都不剪 (整段兜底拿得到从头到尾的声音)')
+  }
+  // 送块那条腿挂在 200 ms 的 ticker 上, 不只挂 rAF (切后台 rAF 会停而采样照走)
+  if (client.includes('voiceTicker = setInterval(function () { paintRecTime(); pumpVoiceChunk() }, 200)')) {
+    notes.push('ok   送块挂在 voiceTicker 的 200 ms 一拍上 (rAF 停了也照送)')
+  } else {
+    failures.push('client.js: 送块只挂 rAF —— 切后台就不出字了')
+  }
+  // 一块最多 3 s: 后台回来别把半分钟封成一个几十 MB 的 base64
+  if ((Number(grab(client, /var VOICE_CHUNK_SLICE_MS = (\d+)/u)) || 0) === 3000
+    && sendChunkSource.includes('VOICE_CHUNK_SLICE_MS / 1000')) {
+    notes.push('ok   一块最多 3 s 的声音 (切片有上限, 后台回来按 3 s 一段追)')
+  } else {
+    failures.push('client.js: 送块没有切片上限 (后台回来会封一坨过桥)')
+  }
+  // 切块那条纯函数真跑 (审查 ⑫): cursor 必须**严格前进**且不超过已采到的样本 ——
+  // 把推进量改成 `+= 0` 时同一段会被每 1.5 s 反复送, 只有真跑才拦得住
+  const cutSource = sliceFunction('chunkCut')
+  if (cutSource === '') {
+    failures.push('client.js: 抽不出 chunkCut (切块与 cursor 推进那条纯函数)')
+  } else {
+    const chunkCut = new Function(`${cutSource}\nreturn chunkCut`)()
+    const lengths = [4096, 4096, 4096, 4096]
+    const first = chunkCut(lengths, 0, 6000)
+    const rest = chunkCut(lengths, first.count, 6000)
+    const over = chunkCut(lengths, lengths.length, 6000)
+    const atEnd = first.count > 0 && first.count <= lengths.length
+      && rest.count === lengths.length - first.count
+      && over.count === 0 && over.samples === 0
+      && chunkCut([], 0, 6000).count === 0
+    if (atEnd && sendChunkSource.includes('chunkCut(lengths, voiceChunkCursor, want)')
+      && sendChunkSource.includes('voiceChunkCursor += cut.count')) {
+      notes.push(`ok   chunkCut: 每次推进 ${String(first.count)} 块 (${String(first.samples)} 样本), 到末尾回 0; 送块只用它推进 cursor`)
+    } else {
+      failures.push('client.js: 切块 / cursor 推进不对 (同一段会被反复送, 或者越界)')
+    }
+  }
+  // **cursor 那一行右值必须真的往前推** (#F10 判据单): `includes()` 挡不住
+  // `voiceChunkCursor += cut.count * 0` —— 字面一模一样, 同一段每 1.5 s 被重送一遍
+  const cursorRhs = (grab(sendChunkSource, /voiceChunkCursor \+= ([^;\n]+)/u) ?? '').trim()
+  const cursorStill = cursorRhs === ''
+    || /^0+(?:\.0+)?$/u.test(cursorRhs)
+    || /\*\s*0(?:\.0+)?$/u.test(cursorRhs)
+  if (!cursorStill) {
+    notes.push(`ok   cursor 每次送块都往前推 (${cursorRhs}), 同一段不会被反复送`)
+  } else {
+    failures.push(`client.js: 送块之后的 cursor 推进量是 ${JSON.stringify(cursorRhs)} —— 没有前进, 同一段会被每 1.5 s 重送`)
+  }
+  const join = new Function(`${joinSource}\nreturn voiceLiveJoin`)()
+  const joinCases = [
+    ['第一块', join('', '你好'), '你好'],
+    ['接着接', join('你好', '世界'), '你好世界'],
+    ['空块不动已有的字', join('你好', '  '), '你好'],
+    ['两边都有空白就收掉', join('你好 ', ' 世界'), '你好世界'],
+    ['英文两个词之间补一格', join('hello', 'world'), 'hello world'],
+  ]
+  const wrongJoin = joinCases.filter((one) => one[1] !== one[2]).map((one) => one[0])
+  if (wrongJoin.length === 0) {
+    notes.push('ok   voiceLiveJoin: 只往后接字, 空块不写, 空白收掉')
+  } else {
+    failures.push(`voiceLiveJoin: ${wrongJoin.join(' / ')}`)
+  }
+  const draftText = new Function(`${draftTextSource}\nreturn voiceDraftText`)()
+  if (draftText('先说的那几个字', '整段那一句') === '整段那一句'
+    && draftText('先说的那几个字', '  ') === '先说的那几个字'
+    && draftText('', '') === '') {
+    notes.push('ok   voiceDraftText: 整段那份最准, 它空了才退回实时层那份')
+  } else {
+    failures.push('voiceDraftText: 草稿取哪一份不对')
+  }
+}
+
+// ④ 块的几条硬约束: 认 generation / 不抬 generation / 失败块分得开 / 两侧都有背压
+const chunkFn = /fun voiceChunk\([\s\S]*?\n    \}\n/u.exec(portalVoice)?.[0] ?? ''
+if (chunkFn === '') {
+  failures.push('PortalVoice.kt: 抽不出 fun voiceChunk (流式那一块)')
+} else {
+  if (!chunkFn.includes('val token = generation.get()') || !chunkFn.includes('token != generation.get()')) {
+    failures.push('PortalVoice.kt: voiceChunk 没有比 generation —— 取消之后旧块还会回写实时层')
+  } else {
+    notes.push('ok   PortalVoice.kt: 块回来先比 generation, 对不上就丢')
+  }
+  if (chunkFn.includes('incrementAndGet')) {
+    failures.push('PortalVoice.kt: voiceChunk 抬了 generation —— 在途的下一块全成"过时", 实时层会缺字')
+  } else {
+    notes.push('ok   PortalVoice.kt: 块不抬 generation (抬只有 transcribe / cancel 两处)')
+  }
+  expectOrder('先比 generation 再回推', chunkFn, 'token != generation.get()', 'done(')
+  if (chunkFn.includes('"chunk=" + seq')) {
+    notes.push('ok   PortalVoice.kt: 每块落一行 Log.i chunk=N (真机读数认它, 90 s 应到 N ≥ 40)')
+  } else {
+    failures.push('PortalVoice.kt: 块没有落 chunk=N 那行日志')
+  }
+  // 宿主侧的背压: 在途的块判重 (同一块重发只认一次), 太深就回 busy —— 页面据此这一拍不送
+  if (chunkFn.includes('pendingChunks') && chunkFn.includes('"busy"') && chunkFn.includes('MAX_PENDING_CHUNKS')) {
+    notes.push('ok   PortalVoice.kt: 块有 pending 判重, 太深回 busy (不往单线程队列里继续压)')
+  } else {
+    failures.push('PortalVoice.kt: 块没有 pending 判重 / busy 回执 —— 一串块会排队排到松手之后')
+  }
+  // **阈值要钉取值** (审查 B4): 只查符号名的话 3 改成 99 也全绿, 那道闸等于不存在
+  // #F10 判据单: 换成**读常量那一行**再取值 —— 全文正则会连注释里举的例子一起抓, 注释写 `= 3`、
+  // 代码写 `= 99` 时那种抓法照样绿
+  const hostPendingLine = (portalVoice.split('\n').find((line) => /const val MAX_PENDING_CHUNKS\b/u.test(line)) ?? '').trim()
+  const jsInflightLine = (client.split('\n').find((line) => /var VOICE_CHUNK_INFLIGHT_MAX\s*=/u.test(line)) ?? '').trim()
+  const hostPending = Number(grab(hostPendingLine, /const val MAX_PENDING_CHUNKS\s*(?::\s*Int)?\s*=\s*(\d+);?$/u))
+  const jsInflight = Number(grab(jsInflightLine, /var VOICE_CHUNK_INFLIGHT_MAX\s*=\s*(\d+);?$/u))
+  if (hostPending === 3 && jsInflight === 2 && jsInflight < hostPending) {
+    notes.push('ok   背压阈值钉住取值: 页面在途 2 / 宿主在途 3 (页面先停, 宿主那一侧才有余量)')
+  } else {
+    failures.push(`背压阈值不对: 页面=${String(jsInflight)} 宿主=${String(hostPending)}`
+      + ` (应当 2 / 3, 且页面 < 宿主; 读的是 ${JSON.stringify(jsInflightLine)} / ${JSON.stringify(hostPendingLine)})`)
+  }
+  // **调用点必须用这个常量** (#F10 判据单): 常量对了但闸上写死 `>= 2`, 改常量等于没改
+  const inflightAtCallSite = /voiceChunkSeq\s*-\s*voiceChunkSeen\s*>=\s*VOICE_CHUNK_INFLIGHT_MAX/u.test(pumpChunkSource)
+  const inflightLiteral = /voiceChunkSeq\s*-\s*voiceChunkSeen\s*>=\s*\d/u.test(pumpChunkSource)
+  if (inflightAtCallSite && !inflightLiteral) {
+    notes.push('ok   背压那道闸读的是 VOICE_CHUNK_INFLIGHT_MAX 这个常量 (不是写死的数字)')
+  } else {
+    failures.push('client.js: 背压的调用点用了字面量 (或者压根没有这道闸) —— 改 VOICE_CHUNK_INFLIGHT_MAX 等于没改')
+  }
+  // 宿主那条单测: **取值**要用 assertEquals 钉着; `assertTrue(x >= 2)` 那种改成 99 也全绿
+  const voiceTest = read('app/src/test/java/io/github/yuloong07star/luwi/ui/PortalVoiceTest.kt')
+  const pendingPinned = /assertEquals\(\s*3\s*,\s*PortalVoice\.MAX_PENDING_CHUNKS\s*\)/u.test(voiceTest)
+  const pendingLoose = /MAX_PENDING_CHUNKS\s*>=\s*\d/u.test(voiceTest)
+  if (pendingPinned && !pendingLoose) {
+    notes.push('ok   PortalVoiceTest 用 assertEquals 钉住 MAX_PENDING_CHUNKS 的取值 (不是 >= 2 那种)')
+  } else {
+    failures.push('PortalVoiceTest.kt: MAX_PENDING_CHUNKS 没有用 assertEquals 钉取值 —— 改成 99 也全绿')
+  }
+  // 失败块带 `failed`: 与"认出空串"不再同形 (审查 ⑤)
+  if (chunkFn.includes('put("failed", true)')) {
+    notes.push('ok   PortalVoice.kt: 失败块带 failed 标记 (与空串分得开)')
+  } else {
+    failures.push('PortalVoice.kt: 失败块没带 failed 标记 —— 页面分不清"认失败"与"没说话"')
+  }
+}
+// 页面对这几格回执的处理: busy 只跳过一拍, failed 只记一笔, 都不许关流式之外乱写
+if (pumpChunkSource === '' || sendChunkSource === '' || sliceFunction('voiceChunkAnswer') === '') {
+  failures.push('client.js: 抽不出 pumpVoiceChunk / sendVoiceChunk / voiceChunkAnswer')
+} else {
+  const chunkAnswerSource = sliceFunction('voiceChunkAnswer')
+  if (sendChunkSource.includes("answer.code === 'busy'")) {
+    notes.push('ok   client.js: 宿主回 busy 时这一拍不送, 也不算失败')
+  } else {
+    failures.push('client.js: 没认宿主的 busy 回执 —— 忙时会被当成"宿主不支持"而关掉流式')
+  }
+  // busy 支**不许记失败** (审查 ⑦): 宿主稍慢就连着三次 busy, 记了失败就把流式关了
+  // (只截 busy 那一支: 后面那段"宿主不认这一块"本来就该关流式)
+  const busyAt = sendChunkSource.indexOf("answer.code === 'busy'")
+  const busyEnd = busyAt < 0 ? -1 : sendChunkSource.indexOf('\n        }', busyAt)
+  const busySlice = busyAt < 0 || busyEnd < 0 ? '' : sendChunkSource.slice(busyAt, busyEnd)
+  if (busySlice !== '' && busySlice.includes('return false')
+    && !busySlice.includes('voiceChunkFails') && !busySlice.includes('voiceStreamOff')) {
+    notes.push('ok   busy 支只跳过一拍: 不记失败, 也不关流式')
+  } else {
+    failures.push('client.js: busy 支记了失败 / 关了流式 —— 宿主慢一点实时层就没了')
+  }
+  // busy 支**一个字都不许给连败记账** (#F10 判据单点名的那一下): 宿主稍慢就连着三次 busy,
+  // 记了失败就把流式关了 —— 这里单独认 `voiceChunkFails +=` 这个形态, 别只靠上面那条复合条件
+  const busyBumpsFails = /voiceChunkFails\s*\+=/u.test(busySlice)
+  if (busySlice !== '' && !busyBumpsFails) {
+    notes.push('ok   busy 支没有 `voiceChunkFails +=` (宿主慢不折成连败)')
+  } else {
+    failures.push('client.js: busy 支给连败记账了 —— 宿主慢一点就把流式关掉')
+  }
+  // 连败那条: 阈值钉 3、比较式是 >=、成功一块要清零 (审查 ⑧: 注释写"连着", 实际是累计)
+  // #F10: 取值改成读常量那一行 (全文正则抓不到"注释里 3 / 代码里 99"这种)
+  const failMaxLine = (client.split('\n').find((line) => /var VOICE_CHUNK_FAIL_MAX\s*=/u.test(line)) ?? '').trim()
+  const failMax = Number(grab(failMaxLine, /var VOICE_CHUNK_FAIL_MAX\s*=\s*(\d+);?$/u))
+  const failAt = chunkAnswerSource.indexOf('voiceChunkFails += 1')
+  const failSlice = failAt < 0 ? '' : chunkAnswerSource.slice(failAt, failAt + 160)
+  const okResetAt = chunkAnswerSource.lastIndexOf('voiceChunkFails = 0')
+  if (failMax === 3 && failSlice.includes('>= VOICE_CHUNK_FAIL_MAX')
+    && okResetAt > chunkAnswerSource.indexOf('payload.failed === true')) {
+    notes.push('ok   连败上限钉 3, 比较式 >=, 成功一块就把连败清零')
+  } else {
+    failures.push(`连败兜底不对: 上限=${String(failMax)} 比较式/清零有一处不对 (改了也全绿等于没这条)`)
+  }
+  if (pumpChunkSource.includes('voiceChunkSeq - voiceChunkSeen >= VOICE_CHUNK_INFLIGHT_MAX')) {
+    notes.push('ok   页面这侧的背压在送块之前 (在途超过 2 块不再送)')
+  } else {
+    failures.push('client.js: 页面没有背压 —— 块比认得快就会一路排队')
+  }
+}
+expect('PortalBridge.kt 认流式那一块', portalBridge, '"voice-chunk" -> PortalVoice.voiceChunk(')
+expect('PortalBridge.kt 块也走同一条回推', portalBridge, '{ answer -> pushVoice(answer) }')
+
+// ⑤ 上限: 两侧同值, 而且**不越过上游** (LwDeepseekAsr 的 120 s / 8 MiB); 节拍也同值
+const deepAsr = read('app/src/main/java/io/github/yuloong07star/luwi/tool/LwDeepseekAsr.kt')
+const jsVoiceMaxS = Number(grab(client, /var VOICE_MAX_MS = (\d+) \* 1000/u))
+const ktVoiceMaxS = Number(grab(portalVoice, /const val MAX_SECONDS = (\d+)/u))
+const upVoiceMaxS = Number(grab(deepAsr, /const val MAX_SECONDS = (\d+)/u))
+const jsChunkMs = Number(grab(client, /var VOICE_CHUNK_MS = (\d+)/u))
+const ktChunkMs = Number(grab(portalVoice, /const val VOICE_CHUNK_MS = (\d+)/u))
+if (jsVoiceMaxS === ktVoiceMaxS && ktVoiceMaxS === upVoiceMaxS && upVoiceMaxS === 120) {
+  notes.push('ok   语音上限三处同一个数 (120 s: client / PortalVoice / LwDeepseekAsr)')
+} else {
+  failures.push(`语音上限对不上: 页面=${String(jsVoiceMaxS)}s 宿主=${String(ktVoiceMaxS)}s 上游=${String(upVoiceMaxS)}s`)
+}
+const ktMaxBytes = (Number(grab(portalVoice, /const val MAX_BYTES = (\d+) \* 1024 \* 1024/u)) || 0) * 1024 * 1024
+const upMaxBytes = (Number(grab(deepAsr, /const val MAX_BYTES = (\d+) \* 1024 \* 1024/u)) || 0) * 1024 * 1024
+if (ktMaxBytes > 0 && ktMaxBytes === upMaxBytes && upMaxBytes === 8 * 1024 * 1024) {
+  notes.push('ok   字节上限与上游同档 (8 MiB): 120 s 的合成音频 3.84 MB 落在里面')
+} else {
+  failures.push(`字节上限越过上游: 宿主=${String(ktMaxBytes)} 上游=${String(upMaxBytes)}`)
+}
+if (jsChunkMs === ktChunkMs && jsChunkMs === 1500) {
+  notes.push('ok   流式节拍两侧同一个数 (1500 ms)')
+} else {
+  failures.push(`流式节拍对不上: 页面=${String(jsChunkMs)}ms 宿主=${String(ktChunkMs)}ms`)
+}
+
+// ⑥ 草稿只认整段转写; 「60 秒以内再说」与滚段那一路都不许回来
+if (!client.includes('60 秒以内再说') && !portalVoice.includes('60 秒以内再说')) {
+  notes.push('ok   两侧都不再有「60 秒以内再说」那句拒绝')
+} else {
+  failures.push('还留着「60 秒以内再说」—— 说 90 秒不该被一句拒绝打回去')
+}
+for (const gone of ['VOICE_SEGMENT_MS', 'commitVoiceSegment', 'commitVoiceLive', 'pumpVoiceSegment']) {
+  if (client.includes(gone)) {
+    failures.push(`client.js: 还留着滚段那一路 ${JSON.stringify(gone)} —— 它会把草稿改成切片拼接`)
+  } else {
+    notes.push(`ok   滚段那一路已经撤干净 (${gone})`)
+  }
+}
+const stopSource = sliceFunction('stopRecording')
+if (stopSource.includes("op: 'transcribe'") && !stopSource.includes("op: 'voice-chunk'")) {
+  notes.push('ok   松手只走整段转写 (op=transcribe), 流式开没开都是这一条')
+} else {
+  failures.push('client.js: 松手那条路被流式改过 —— 草稿必须来自整段那次转写')
+}
+const watchSource = sliceFunction('armVoiceWatch')
+if (watchSource.includes('take !== voiceId') && watchSource.includes('toast(')) {
+  notes.push('ok   看门狗只认这一趟, 兜底落草稿时明说"这是实时层那句"')
+} else {
+  failures.push('client.js: 看门狗跨趟能动手 / 或者在兜底时静默落草稿')
+}
+// **兜底与迟到的整段不许双写** (审查 B1): 兜底那一支落完就抬号 + 记 voiceLanded,
+// 整段分支进来先看 voiceLanded —— 少一处, 45 s 之后同一句会进草稿两遍
+const answerSource = sliceFunction('voiceAnswer')
+const bumpAt = watchSource.indexOf('voiceId += 1')
+const landedAt = watchSource.indexOf('voiceLanded =')
+const hideAt = watchSource.indexOf('hideRecPanel()')
+if (bumpAt < 0 || landedAt < 0 || hideAt < 0 || bumpAt > hideAt || landedAt > hideAt
+  || !answerSource.includes('if (voiceLanded)')) {
+  failures.push('client.js: 兜底那一支没有作废这一趟 —— 迟到的整段会在草稿里把同一句写两遍')
+} else {
+  notes.push('ok   兜底落草稿即作废这一趟 (抬号 + voiceLanded), 迟到的整段一个字都不写')
+}
+// 同步被拒 (桥抛错 / 录音解不开 / 太长) 也要把刚认出来的字接住, 并说出宿主那句原因 (审查 ⑤)
+if (stopSource.includes('answer.error') && stopSource.includes('voiceDraftText(voiceLiveText')
+  && /answer === null \|\| answer\.ok !== true[\s\S]{0,700}?insertDraft\(held\)/u.test(stopSource)) {
+  notes.push('ok   同步被拒: 实时层那句先落草稿, 原因照宿主那一句说出来')
+} else {
+  failures.push('client.js: 同步被拒时把实时层丢了 / 吞了 answer.error —— 屏上刚认出来的字全没了')
+}
+// 计时那条 (审查遗留清单里点过): 90 s 要写 1:30, 不许写 0:90
+const clockSource = sliceFunction('clockOf')
+if (clockSource === '') {
+  failures.push('client.js: 抽不出 clockOf (计时胶囊的换算)')
+} else {
+  const clockOf = new Function(`${clockSource}\nreturn clockOf`)()
+  const clocks = [[0, '0:00'], [3, '0:03'], [59, '0:59'], [90, '1:30'], [120, '2:00']]
+  const wrongClocks = clocks.filter((one) => clockOf(one[0]) !== one[1]).map((one) => `${one[0]}s→${clockOf(one[0])}`)
+  if (wrongClocks.length === 0 && sliceFunction('paintRecTime').includes('clockOf(seconds)')) {
+    notes.push('ok   clockOf: 90 s 写 1:30 (计时胶囊不再出 0:90), paintRecTime 走它')
+  } else {
+    failures.push(`计时换算不对: ${wrongClocks.join(' / ')}`)
+  }
+}
+
+// ── 第三十二节: 屏可以有多块, 数量与名字都进面板 (2026-11-24, 2.8.1 #52) ────
 //
 // 主人: "允许 luwi 使用多个虚拟屏, 虚拟屏数量和名称要显示在虚拟屏面板上"。这条单子要的三件事都
 // 落成可量的事实:
@@ -4074,6 +4550,15 @@ expect(
   rosterKt.replace(/\s+/gu, ' '),
   'fun withAdded(current: List<ScreenState>, added: ScreenState): List<ScreenState> = current + added',
 )
+// 审查 blocker ②: 算式对了不够 —— 调用点 `withAdded(...).dropLast(1)` 以前仍全绿
+// 建两块时把第二块丢了, 面板照样只显示一块; 这里钉住调用点**原样整体赋值**, 不许再接截断
+const addCallIntact = /screens\s*=\s*ScreenRoster\.withAdded\(screens,\s*screen\)/u.test(virtualKt)
+const addCallTruncated = /ScreenRoster\.withAdded\([^)]*\)\s*\.\s*(drop|take|dropLast|takeLast)\(/u.test(virtualKt)
+if (addCallIntact && !addCallTruncated) {
+  notes.push('ok   建屏调用点把 withAdded 的结果原样整体赋回 (没有 dropLast 之类的截断)')
+} else {
+  failures.push('client 建屏调用点截断了 withAdded 的结果 (建两块只剩一块)')
+}
 expect(
   'ScreenRoster: 去掉一块就是 filterNot displayId (改坏就红)',
   rosterKt.replace(/\s+/gu, ' '),
@@ -4123,7 +4608,15 @@ if (snapshotAt < 0 || askAt < 0) {
 }
 expect('对账只判"拍之前就在"的那些', virtualKt.replace(/\s+/gu, ' '),
   'before.filterNot { id -> hosted.contains(id) } .mapNotNull { id -> screens.firstOrNull { it.displayId == id } }')
-expect('对账不负责起进程', virtualKt, 'reconcileWith(PrivilegedChannel.current() ?: return)')
+// 2.8.1 #52 审查 blocker: 通道不在时以前直接 return, 面板照列 N 块死屏 —— 现在名单要当场清成 LOST
+expect('对账不负责起进程 (只拿现成通道)', virtualKt, 'val service = PrivilegedChannel.current()')
+expect('通道不在时把死屏清成 LOST', virtualKt, 'gone.forEach { closeLocal(it, ClosedBy.LOST) }')
+expect('通道不在那一条有日志', virtualKt, 'reconcile: no privileged channel, ${gone.size} screen(s) went with it')
+// 审查 major: transact 判返回值这条修复没有判据 (删掉整块仍全绿) —— 钉住"不认命令就抛"
+expect('transact 判返回值并抛', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwServiceProtocol.kt'),
+  'if (!remote.transact(code, data, reply, 0)) {')
+expect('transact 失败的口径写明旧版本', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwServiceProtocol.kt'),
+  'did not answer transaction')
 expect('不 spawn 的那条通道在', read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedChannel.kt'),
   'fun current(): LwServiceProxy? = live()')
 expect('特权侧报名单也上锁', read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwVirtualDisplay.kt'),
@@ -4237,7 +4730,47 @@ if (panelSource === '') {
   }
 }
 
-// ── 第三十二节: 虚拟屏面板的缩略与状态 (2.8.1 #F6) ────────────────────────────
+
+// ── 第三十三节: 指代带图守则落进人格卡 (2.8.1 #53) ─────────────────────────────
+//
+// 主人: 用户说「这个」一类词要自动带图, 无意义的图片忽略. 这一节只钉三件事:
+// 认哪些词 / 带哪张图 / 无图时怎么办 —— 少一条这句话就答不成.
+const cardMd = read('presets/luwi/persona/card.md')
+expect('人格卡有「指代带图守则」一节', cardMd, '## 指代带图守则')
+expect('守则认得指代词', cardMd, '这个 / 这张 / 刚才那张')
+expect('守则指向最近一张用户发来的图', cardMd, '最近一张用户发来的图')
+expect('无图时先说没有, 不带空图', cardMd, '不带空图')
+
+// ── 第三十四节: 终端那张卡的状态与动作层次 (2.8.1 #F9) ─────────────────────────
+//
+// 每一档有自己的 data-state; 只有「配对过了但没应答」那档给重试, 探测中置灰; 读屏靠两个 aria id.
+expect('终端卡按档写 data-state', client, "els.termGate.setAttribute('data-state'")
+expect('在线那一档记 online', client, "said.state === '' ? 'online' : said.state")
+expect('没应答那一档才给重试', client, "els.termRetry.hidden = !(said.state === 'offline' && said.probe === true)")
+expect('探测中重试置灰', client, 'els.termRetry.disabled = said.probe === true')
+expect('读屏标题 id', client, "aria-labelledby', 'lwp-term-title'")
+expect('读屏正文 id', client, "aria-describedby', 'lwp-term-body'")
+expect('卡的固定最小高 (换档不跳)', client, 'min-height:196px')
+
+// ── 第三十五节: 「问这一屏」一次答完, 不落探索态 (2.8.1 #F7) ───────────────────
+//
+// 点这一行只读那一屏: 答案当场回来, 不开探索、不写探索账本.
+expect('抽屉里有「问这一屏」', client, "drawerRow('问这一屏'")
+expect('只读宿主那条只读路由', client, "fetch('/lw-ask-screen?displayId=0'")
+expect('答案落成一句话', client, "'：' + body")
+expect('先走应用内那条', client, "call('portalAskScreen', 0)")
+expect('读屏不碰探索账本', String(!/askThisScreen[\s\S]{0,400}?advance/u.test(client)), 'true')
+
+// ── 第三十六节: 气泡宽度跟着句子走 (2026-11-29) ────────────────────────────────
+//
+// 主人: "气泡的宽度应与句子宽度一致". `.lwp-row` 是列 flex 且只有 user 行写了 align-items, 于是
+// assistant / error 那一侧的气泡被交叉轴 stretch 到 max-width (86%), 短句也顶满一整条 —— 截图里
+// 「你说装哪个, 我这就下」「早呀」就是那样. width:fit-content 让气泡自己定宽, 86% 退回去只当长句的封顶.
+expect('气泡宽度跟着内容 (不再被 stretch 到 86%)', client, '.lwp-bubble{width:fit-content;max-width:86%')
+expect('user 那一侧仍贴右', client, '.lwp-row[data-who="user"]{align-items:flex-end}')
+expect('失败那一行的宽度口径不变', client, '.lwp-fail .lwp-bubble{max-width:78%}')
+expect('没有规则再把行拉满', String(!/\.lwp-row\{[^}]*align-items:stretch/u.test(client)), 'true')
+// ── 第三十七节: 虚拟屏面板的缩略与状态 (2.8.1 #F6) ────────────────────────────
 //
 // 卡片要的两件事: 0 块时那一行是**可点**的「建一块虚拟屏」, 有屏时每块屏**选中那一行**带 32 dp 缩略
 // 与「使用中 / 空闲」徽标. 页面这一侧的三处算术都真跑 (空态行的取舍 / 一行的投影 / 建屏后比签名),
@@ -4255,10 +4788,10 @@ const screenRowLook = rowLookSource === '' || selectRegex === '' || createRowId 
     new RegExp(`^${releaseRegex}$`, 'u'),
     createRowId,
   )
-const panelSignatureSource = sliceFunction('screenPanelSignature')
-const screenPanelSignature = panelSignatureSource === ''
+const panelSignatureSourceF6 = sliceFunction('screenPanelSignature')
+const screenPanelSignature = panelSignatureSourceF6 === ''
   ? null
-  : new Function(`${panelSignatureSource}\nreturn screenPanelSignature`)()
+  : new Function(`${panelSignatureSourceF6}\nreturn screenPanelSignature`)()
 
 // 0 块 ①: 空态那一行是建屏行 (块数 0, 顶上不写数字), 动作那几行照旧; 它只占"选中行"那一格之外的两样
 const emptyPanel = screenPanelModel === null
@@ -4414,5 +4947,9 @@ if (failures.length > 0) {
   process.exit(1)
 }
 console.log(`\ncheck-luwi-portal: 全部通过 (${String(notes.length)} 条)`)
+
+
+
+
 
 

@@ -296,6 +296,10 @@
     <string name="settings_ocr_mixed">mixed</string>
     <string name="settings_ocr_probe">Self check</string>
     <string name="settings_ocr_probe_busy">Checking...</string>
+    <string name="settings_ocr_cloud">Cloud OCR</string>
+    <string name="settings_ocr_cloud_summary">Reads the files you picked with + in the cloud</string>
+    <string name="settings_ocr_cloud_on">Cloud OCR is on</string>
+    <string name="settings_ocr_cloud_off">Cloud OCR is off</string>
 
     <string name="mode_phone">phone mode</string>
     <string name="mode_video">video mode</string>
@@ -692,6 +696,9 @@
     <string name="settings_sim_affect_honesty_l2">Says it plainly</string>
     <string name="settings_sim_affect_honesty_muted">Old things are off right now, so this one has no effect</string>
     <string name="settings_sim_affect_note">These five only change how she keeps him company, not what she says; the next proactive opener picks them up</string>
+    <string name="settings_sim_affect_sample_prefix">"She would probably say: "</string>
+    <string name="settings_sim_affect_reset">Restore the five defaults</string>
+    <string name="settings_sim_affect_reset_done">All five are back to normal</string>
     <string name="settings_explore_by_router">She picks her own moment to start</string>
     <string name="settings_explore_running">running now (until %1$s)</string>
     <string name="settings_explore_unlock">Allow unlocking the lock screen</string>
@@ -723,6 +730,9 @@
     <string name="settings_router_tick">She picks the moment herself</string>
     <string name="settings_router_tick_summary">Looks every 25-55 minutes</string>
     <string name="settings_router_tick_failed">It was not written (the file is not writable), so this did not take effect</string>
+<string name="settings_router_tick_off">Picking her own moments is off - the next beat is armed within a minute after you turn it on</string>
+<string name="settings_router_tick_waiting">No beat is armed yet (the host just started, or the switch was just turned on)</string>
+<string name="settings_router_tick_state">Spoke %1$d/%2$d times today, next beat around %3$s</string>
     <string name="settings_proactive_toggle_summary">Speaks up on schedule</string>
     <string name="settings_proactive_times">Times of day</string>
     <string name="settings_proactive_times_summary">Every day at %1$s</string>
@@ -743,7 +753,6 @@
     <string name="settings_proactive_acting_full_dialog">She will create virtual screens and drive this phone herself, and a wrong tap is a wrong tap. Continue?</string>
     <string name="settings_proactive_acting_note">Stored in lw/sim.json, applied within 3 s, no host restart</string>
     <string name="settings_proactive_acting_dialog">Pick a tier: she reads the same either way; what changes is what she may do</string>
-    <string name="settings_proactive_next">next %1$s</string>
     <string name="settings_proactive_no_next">no next run (it has to be on)</string>
     <string name="settings_proactive_last_started">Started one at %1$s</string>
     <string name="settings_proactive_last_started_note">Started one at %1$s · %2$s</string>
@@ -1292,6 +1301,24 @@
     <string name="dev_console_log">Build log</string>
     <string name="dev_console_current">Current project</string>
     <string name="dev_console_build">Last build</string>
+    <!-- 2.8.1 #F11: 开发屏的状态卡 —— 六档徽标 + 按档换的主钮 (徽标是字, 不只靠颜色) -->
+    <string name="dev_state_empty">No project</string>
+    <string name="dev_state_idle">Not built yet</string>
+    <string name="dev_state_building">Building</string>
+    <string name="dev_state_success">Build ok</string>
+    <string name="dev_state_failed">Build failed</string>
+    <string name="dev_state_no_access">No file access</string>
+    <string name="dev_state_stalled">interrupted (progress stopped)</string>
+    <string name="dev_state_step">step %1$d/%2$d</string>
+    <string name="dev_state_step_none">step -/-</string>
+    <string name="dev_state_reason_none">Nothing to report yet</string>
+    <string name="dev_action_open_settings">Open Settings → Development</string>
+    <string name="dev_action_open_settings_sent">Asked Luwi to open Settings → Development</string>
+    <string name="dev_action_pick_root">Choose another storage location</string>
+    <string name="dev_action_pick_root_none">No removable storage (insert a card, then reopen this page)</string>
+    <string name="dev_pick_root_empty">No projects on any storage root yet</string>
+    <string name="dev_action_grant">Grant file access</string>
+    <string name="dev_action_log">See the log</string>
     <string name="settings_dev_new_title">New app</string>
     <string name="settings_dev_new_summary">Create a project and open the dev console on a virtual screen</string>
     <string name="dev_panel_title">Development</string>

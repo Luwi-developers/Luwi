@@ -6,6 +6,7 @@ import android.os.Parcel
 import android.os.Process
 import android.util.Log
 import io.github.yuloong07star.luwi.lock.LockSteps
+import kotlinx.coroutines.runBlocking
 
 /**
  * The service the privileged process hosts
@@ -44,6 +45,31 @@ class LwPrivilegedService(private val context: Context?) : Binder() {
      * 里已经走完的笔画", 而手指还按着的那一条留在手里 —— 于是按 2 秒一拍取也不会把一条上滑切成两半
      */
     private val touchRecord = LwTouchRecord()
+
+    /**
+     * 主人亲手挑过的那几份 (2.8.1 #55, 评审 B1)
+     *
+     * **进程内存, 不落盘**: 重启之后表是空的, 想用云端就再挑一次 —— 这是方案 3.1 接受的代价。记账口
+     * 2026-11-29 收窄到只有系统选择器那两条 (`LwIn.Origin.PICKER`), 页面递上来的字节落盘不记账
+     * (2.8.1 #56): 光把表搬进内存挡不住同 uid —— 它能让应用那条 JS 桥替它报一句
+     */
+    private val ledger = PickLedger()
+
+    /**
+     * 云端那一档的开关, **由这边持有** (2.8.1 #56)
+     *
+     * 以前它是 `OCR_ADMIT` 报文里的一格, 谁说开着就开着。现在两条写路推过来: 通道连上时与设置里翻那一格时;
+     * 进程重启之后就是 [cloudKnown] = false (等于关), 下一次连接会把它推回来
+     */
+    @Volatile
+    private var cloudOn = false
+
+    /** 这一趟进程里有没有被推过开关 (`false` = 没推过, 按关处理) */
+    @Volatile
+    private var cloudKnown = false
+
+    /** 出网的准入 (台账 + 开关 + 每小时预算 + 一次性票), 与 [ledger] 同一份内存 */
+    private val admission = OcrAdmission(ledger, cloud = { cloudKnown && cloudOn })
 
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean =
         when (code) {
@@ -95,6 +121,12 @@ class LwPrivilegedService(private val context: Context?) : Binder() {
                 val hosted = display.ids()
                 writeInt(hosted.size)
                 hosted.forEach { writeInt(it) }
+            }
+
+            // 2.8.1 #F7: 问这一屏 (只读; 拼 JSON 回来, 用 LwScreenAsk 这个 tag 记读数)
+            LwServiceProtocol.ASK_SCREEN -> answering(data, reply) {
+                val displayId = data.readInt()
+                writeString(runBlocking { PrivilegedBridge.askScreen(displayId) })
             }
 
             LwServiceProtocol.INPUT_TAP -> answering(data, reply) {
@@ -280,6 +312,48 @@ class LwPrivilegedService(private val context: Context?) : Binder() {
                 writeString(result.output)
             }
 
+            // 挑选台账与云端 OCR 的准入 (2.8.1 #55 / #56): 两样都只活在这个进程的内存里, 重启即清空。
+            // 记账口只认系统选择器那两条 (`LwIn.Origin.PICKER`), 开关由这边持 (见 [cloudOn])
+            LwServiceProtocol.PICK_REMEMBER -> answering(data, reply) {
+                val sha = data.readString().orEmpty()
+                val path = data.readString().orEmpty()
+                writeInt(if (ledger.remember(sha, path)) 1 else 0)
+            }
+
+            LwServiceProtocol.PICK_QUERY -> answering(data, reply) {
+                val sha = data.readString().orEmpty()
+                writeInt(if (ledger.holds(sha)) 1 else 0)
+            }
+
+            // 开关: 应用推过来的那一格 (连接建立 / 设置里翻一下), 之后判准入只听它
+            LwServiceProtocol.OCR_SWITCH -> answering(data, reply) {
+                val on = data.readInt() == 1
+                cloudOn = on
+                cloudKnown = true
+                writeInt(if (cloudOn) 1 else 0)
+            }
+
+            LwServiceProtocol.OCR_ADMIT -> answering(data, reply) {
+                val sha = data.readString().orEmpty()
+                // 老报文里还带着一格"开关" (旧应用 / 旧进程混搭时才会走到这里): **读掉但不认它** ——
+                // 认了就等于"谁说开着就开着" (2.8.1 #56)。它说开而这边没推过, 落一行, 真机上看得出是谁
+                val claimed = if (data.dataAvail() > 0) data.readInt() == 1 else false
+                if (claimed && !(cloudKnown && cloudOn)) {
+                    Log.w(TAG, "a caller claimed the cloud switch was on; this process holds it instead: ignoring")
+                }
+                val grant = admission.admit(sha)
+                if (!grant.admitted) Log.w(TAG, "a cloud OCR was refused: ${grant.reason}")
+                writeInt(if (grant.admitted) 1 else 0)
+                writeString(grant.ticket)
+                writeString(grant.reason)
+            }
+
+            LwServiceProtocol.OCR_SPEND -> answering(data, reply) {
+                val ticket = data.readString().orEmpty()
+                val sha = data.readString().orEmpty()
+                writeInt(if (admission.spend(ticket, sha)) 1 else 0)
+            }
+
             else -> super.onTransact(code, data, reply, flags)
         }
 
@@ -326,7 +400,7 @@ class LwPrivilegedService(private val context: Context?) : Binder() {
         const val TAG = "LwService"
 
         /** Bumped whenever the protocol changes in a way the app has to know about */
-        const val VERSION = "14"
+        const val VERSION = "15"
 
         /** Long enough for the reply to leave the process, short enough to look immediate */
         const val EXIT_DELAY_MS = 100L

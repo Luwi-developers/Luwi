@@ -539,6 +539,161 @@ check('那一页没有"手写一条检测项"的入口 (检测项只由探索加
   ], [true])
 }
 
+/* ── 六之三、五格的实时示例与改动标记 (2.8.1 #F12) ─────────────────────── */
+
+/*
+ * 卡片 `R-AFFECT-SAMPLE`: 五格下面多一行"她接下来大概怎么开口", 改过的那一格右边留一颗圆点,
+ * 底部一颗「恢复五格默认」。这一节钉八件:
+ *   ① `affectSample` 是纯函数 (不碰 `LocalContext` / `findViewById` / 文件)
+ *   ② 六组真值里至少四组示例句不同 (拨了就变)
+ *   ③ 全部组合的示例句都落在 12~40 字
+ *   ④ `boundary` 三档与宿主 `edge` 三行逐档对表 (0 不追 / 1 第二条 / 2 不猜)
+ *   ⑤ 圆点按 `Affect()` 逐格判差异, 不写死某个常量
+ *   ⑥ 那一行示例句真的接在页面上 (前缀键 + `remember(plan.affect)`), 原来那句注没被顶掉
+ *   ⑦ 「恢复五格默认」写回 `Affect()`, 三个键两份 strings 都在
+ *   ⑧ `recall = 0` 那一行灰字带 `semantics` + `disabled` (读屏念「不可用」)
+ *
+ * 示例句这一侧是**逐字复算**: 从 `SimSetting.kt` 里取出那五张词表, 按同一条模板拼一遍 ——
+ * 只断言"函数存在"的话, 把词表写歪成 60 个字这里也照样绿
+ */
+
+/** 从 `SimSetting.kt` 里取出一张示例词表 (`private val SAMPLE_X = listOf("…", …)`) */
+function sampleWords(name) {
+  const at = sim.indexOf(`private val ${name} = listOf(`)
+  if (at < 0) return []
+  const body = sim.slice(at, sim.indexOf(')\n', at))
+  return [...body.matchAll(/"([^"]*)"/gu)].map((match) => match[1])
+}
+
+const toneWords = sampleWords('SAMPLE_TONE')
+const temperWords = sampleWords('SAMPLE_TEMPER')
+const boundaryWords = sampleWords('SAMPLE_BOUNDARY')
+const recallWords = sampleWords('SAMPLE_RECALL')
+const honestyWords = sampleWords('SAMPLE_HONESTY')
+
+/** Kotlin 那句 `"她会${tone}开口，${temper}，${boundary}，${tail}。"` 的复算 (缺省就是 1 / 0 / 1 / 2 / 1) */
+function sampleOf({ baseline = 1, empathy = 0, boundary = 1, recall = 2, honesty = 1 } = {}) {
+  const tail = recall === 0
+    ? recallWords[0]
+    : `${recallWords[recall]}，${honestyWords[honesty]}`
+  return `她会${toneWords[baseline]}开口，${temperWords[empathy]}，${boundaryWords[boundary]}，${tail}。`
+}
+
+{
+  const at = sim.indexOf('fun affectSample(')
+  const body = at < 0 ? '' : sim.slice(at, sim.indexOf('\n    }', at))
+  check('affectSample 是纯函数 (不碰 LocalContext / findViewById, 不读文件)', [
+    at >= 0,
+    !/LocalContext|findViewById|readText|File\(/u.test(body),
+    /return "她会\$\{tone\}开口，\$\{temper\}，\$\{boundary\}，\$\{tail\}。"/u.test(body),
+  ], [true, true, true])
+}
+
+{
+  const groups = [
+    sampleOf(),
+    sampleOf({ baseline: 2 }),
+    sampleOf({ empathy: 2 }),
+    sampleOf({ recall: 0 }),
+    sampleOf({ honesty: 2 }),
+    sampleOf({ baseline: 2, empathy: 2, boundary: 0, recall: 1 }),
+  ]
+  check('六组真值里至少四组示例句不同 (拨一下就变)', [
+    new Set(groups).size >= 4,
+    new Set(groups).size === 6,
+    sampleOf() !== sampleOf({ empathy: 2 }),
+    sampleOf() !== sampleOf({ recall: 0 }),
+  ], [true, true, true, true])
+}
+
+{
+  const all = []
+  for (let baseline = 0; baseline <= 2; baseline += 1) {
+    for (let empathy = 0; empathy <= 2; empathy += 1) {
+      for (let boundary = 0; boundary <= 2; boundary += 1) {
+        for (let recall = 0; recall <= 3; recall += 1) {
+          for (let honesty = 0; honesty <= 2; honesty += 1) {
+            all.push(sampleOf({ baseline, empathy, boundary, recall, honesty }))
+          }
+        }
+      }
+    }
+  }
+  const lengths = all.map((text) => text.length)
+  check('324 种组合的示例句都落在 12~40 字 (太短没语气, 太长那一行放不下)', [
+    all.length,
+    lengths.every((n) => n >= 12 && n <= 40),
+    Math.min(...lengths) >= 12 && Math.max(...lengths) <= 40,
+  ], [324, true, true])
+}
+
+/*
+ * 2026-11-28 审查 (major): 上一版把 0 档写成「还会再问一句」, 而宿主 `affectMoodLines` 的
+ * `edge[0]` 是「他没有回应也不追」—— 三档是**加规则** (0 不追 / 1 不发第二条 / 2 再不猜心思),
+ * 不是"越往右越冷淡", 从 1 档那句推不出 0 档。所以这里把 `edge` 三行抠出来, 按 `clampInt` 同一套
+ * 索引**逐档对表**: 0 档同向「不追」, 1 档带「第二条」, 2 档带「不猜」。上一版那条只拿宿主全文
+ * `includes` 一句, 等于没有档位, 0 档从没被判据看过
+ */
+{
+  const hostState = await read('host-plugin/emotion/state.mjs')
+  const edgeAt = hostState.indexOf('const edge = [')
+  const edgeBlock = edgeAt < 0 ? '' : hostState.slice(edgeAt, hostState.indexOf('][clampInt(', edgeAt))
+  const edgeRows = [...edgeBlock.matchAll(/\[([^\[\]]*)\]/gu)].map(
+    (match) => [...match[1].matchAll(/'([^']*)'|"([^"]*)"/gu)].map((word) => word[1] ?? word[2]),
+  )
+  const rowText = (index) => (edgeRows[index] ?? []).join(' / ')
+  check('boundary 三档与宿主 edge 三行逐档对表 (0 不追 / 1 第二条 / 2 不猜)', [
+    edgeRows.map((row) => row.length),
+    /不追/u.test(rowText(0)) && !/第二条/u.test(rowText(0)),
+    /第二条/u.test(rowText(1)) && !/不猜/u.test(rowText(1)),
+    /不猜/u.test(rowText(2)),
+    /不追/u.test(boundaryWords[0]) && !/再问/u.test(boundaryWords[0]),
+    /第二条/u.test(boundaryWords[1]),
+    /不猜/u.test(boundaryWords[2]),
+    boundaryWords.length,
+  ], [[2, 3, 4], true, true, true, true, true, true, 3])
+}
+
+{
+  const affects = ['baseline', 'empathy', 'boundary', 'recall', 'honesty']
+  check('圆点按 Affect() 逐格判差异 (不写死 1 / 0 / 1 / 2 / 1)', [
+    /val affectDefault = remember \{ SimSetting\.Affect\(\) \}/u.test(page),
+    affects.every((key) => new RegExp(`plan\\.affect\\.${key} != affectDefault\\.${key}`, 'u').test(page)),
+    (page.match(/ChangedMark\(changed = plan\.affect\./gu) ?? []).length,
+    /\.align\(Alignment\.CenterEnd\)[\s\S]{0,160}\.size\(6\.dp\)[\s\S]{0,60}\.background\(colorScheme\.primary, CircleShape\)/u
+      .test(page),
+    !/plan\.affect\.(?:baseline|empathy|boundary|recall|honesty) != \d/u.test(page),
+  ], [true, true, 5, true, true])
+}
+
+check('五格下面那一行示例句接在页面上 (前缀键 + remember(plan.affect))', [
+  /val sample = remember\(plan\.affect\) \{ SimSetting\.affectSample\(plan\.affect\) \}/u.test(page),
+  /text = stringResource\(R\.string\.settings_sim_affect_sample_prefix\) \+ sample/u.test(page),
+  // 原来那句静态说明还在, 而且排在示例句下面
+  /Note\(stringResource\(R\.string\.settings_sim_affect_note\)\)/u.test(page),
+  page.indexOf('settings_sim_affect_sample_prefix') < page.indexOf('settings_sim_affect_note'),
+], [true, true, true, true])
+
+check('「恢复五格默认」写回 Affect() 缺省, 三个键两份 strings 都在', [
+  /R\.string\.settings_sim_affect_reset\b/u.test(page),
+  /commit\(plan\.copy\(affect = SimSetting\.Affect\(\)\)\)/u.test(page),
+  /R\.string\.settings_sim_affect_reset_done/u.test(page),
+  ['settings_sim_affect_sample_prefix', 'settings_sim_affect_reset', 'settings_sim_affect_reset_done']
+    .every((key) => zh.includes(`name="${key}"`) && en.includes(`name="${key}"`)),
+], [true, true, true, true])
+
+{
+  const at = page.indexOf('private fun MutedRow(')
+  const body = at < 0 ? '' : page.slice(at, page.indexOf('\n}', at))
+  check('recall=0 那一行灰字带 semantics + disabled (读屏念「不可用」), 视觉仍是 0.4 alpha', [
+    /\.alpha\(0\.4f\)/u.test(body),
+    // 整行合成一个节点再标 disabled, 否则两个 Text 各自可聚焦, 那个"不可用"念不出来
+    /\.semantics\(mergeDescendants = true\) \{ disabled\(\) \}/u.test(body),
+    /import androidx\.compose\.ui\.semantics\.disabled/u.test(page),
+    /import androidx\.compose\.ui\.semantics\.semantics/u.test(page),
+  ], [true, true, true, true])
+}
+
 /* ── 七、两份 strings.xml ───────────────────────────────────────────────── */
 
 const keys = [
@@ -606,6 +761,10 @@ const keys = [
   'settings_sim_affect_honesty_l2',
   'settings_sim_affect_honesty_muted',
   'settings_sim_affect_note',
+  // 2.8.1 #F12: 五格下面那一行示例句与底部那颗「恢复五格默认」, 紧跟在注之后 (两份同址)
+  'settings_sim_affect_sample_prefix',
+  'settings_sim_affect_reset',
+  'settings_sim_affect_reset_done',
 ]
 
 check(`${keys.length} 个关键文案两份都在, 而且顺序一致`, [

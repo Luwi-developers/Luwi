@@ -121,7 +121,10 @@ check(
 /* ── 三、接线 ───────────────────────────────────────────────────────────── */
 
 check('startReadAloud 里调了 ballReplyPolicy', host.includes('ballReplyPolicy(session, spoken)'), true)
-check('推给球用的是 policy.text', host.includes('reportReply(replyChannelText(speakable), session.id)'), true)
+check('推给球那一路已撤 (2026-11-28: 她的话只走 lw/out, 球自己读)', [
+  host.includes('reportReply('),
+  host.includes('op: \'reply\''),
+], [false, false])
 // 2026-11-10 起朗读走朗读流: `lwSpeakLine` 把这一句按 6 句一段排进应用的队列 (op=read),
 // 念的仍然是 policy.text 那一份 —— 不再直连 op=speak
 check('念出来用的也是 policy.text', host.includes('lwSpeakLine(speakable, 0)'), true)
@@ -137,21 +140,11 @@ check(
 // 球与门户读同一份 jsonl; turn end 只在"这一轮一条 lw_say 都没有"时补一行, 而且补进 jsonl,
 // 不再另开一条 op=reply 的显示通道。回复区本身必须是换行多行的 (TYPE_NULL 会把它压成单行)
 
-check('这一轮说过话就不再推 op=reply (球上不再多一句)', [
-  host.includes('const saidLines = turnOutCount.get(session.id) ?? 0'),
+check('turn end 不再补行 (2026-11-28 口径: 正文不是她说的)', [
+  host.includes('const turnOutCount'),
   host.includes('if (saidLines === 0) {'),
-  // 宿主那一行拆成了多行 (2026-11-10 加 `atHint` 之后), 所以按形状认, 不按单行字面量认
-  /lwOutAppend\(\s*session\.id,\s*\{ kind: 'text', text: replyChannelText\(speakable\) \}/.test(host),
-  !/const speakable = policy\.text\s*\n\s*reportReply\(/u.test(host),
-], [true, true, true, true])
-check('lw_say 落行记一笔, 新一轮清零', [
-  host.includes('noteTurnOut(session, written.length)'),
-  host.includes('const turnOutCount = new Map()'),
-  host.includes('turnOutCount.delete(session.id)'),
-], [true, true, true])
-check('落不了盘才退回球那条老通道', [
-  /\.catch\(\(error\) => \{[\s\S]{0,400}?reportReply\(replyChannelText\(speakable\), session\.id\)/.test(host),
-], [true])
+  host.includes('noteSilentTurn('),
+], [false, false, true])
 check('球换场先清框 (框里只回一场的话)', [
   overlay.includes('session != outboxSession'),
   overlay.includes('boxView?.clearReplies()'),
