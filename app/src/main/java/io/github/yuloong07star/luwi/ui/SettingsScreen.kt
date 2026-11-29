@@ -85,6 +85,7 @@ import io.github.yuloong07star.luwi.channel.Funnel
 import io.github.yuloong07star.luwi.channel.LwOcr
 import io.github.yuloong07star.luwi.channel.NotificationSetting
 import io.github.yuloong07star.luwi.channel.OcrConfig
+import io.github.yuloong07star.luwi.channel.PrivilegedChannel
 import io.github.yuloong07star.luwi.channel.RemoteBackend
 import io.github.yuloong07star.luwi.channel.RouteState
 import io.github.yuloong07star.luwi.channel.ScreenshotBudget
@@ -7233,6 +7234,12 @@ private fun OcrRows() {
             checked = cloud,
             onCheckedChange = { on ->
                 cloud = OcrConfig.choose(context, on).cloud
+                // 开关同时推给特权进程 (2.8.1 #56): 那边自己持这一格, 不推过去就一直是关。只推已经连着的
+                // 那一份 (`current`, 不 `ensure`) —— 翻一下设置不该顺手起一个特权进程; 起不来也不吵,
+                // 下一次连接建立时 `PrivilegedChannel` 会再推一次
+                PrivilegedChannel.current()?.let { service ->
+                    runCatching { service.setCloudSwitch(cloud) }
+                }
                 Toast.makeText(
                     context,
                     context.getString(

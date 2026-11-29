@@ -98,18 +98,20 @@ object OcrBackend {
     /**
      * 问特权进程要一次准入
      *
+     * **开关不在这条报文里** (2.8.1 #56): 它由 `setCloudSwitch` 推过去, 特权进程按自己那一格判 —— 以前
+     * 这一格是随请求带的, 同 uid 的调用方传 `true` 就过了
+     *
      * @param sha256 这一趟要发出去的内容
-     * @param cloudSwitch 设置里那颗开关 (由应用传进去: 特权进程自己不读那份文件)
      * @return 一次性票
      */
-    private fun admit(sha256: String, cloudSwitch: Boolean): String {
+    private fun admit(sha256: String): String {
         val service = PrivilegedChannel.current()
             ?: throw CloudUnavailable(
                 "the privileged channel is not up, so nothing can be admitted for the cloud",
                 kind = "no channel",
             )
         val grant = try {
-            service.ocrAdmit(sha256, cloudSwitch)
+            service.ocrAdmit(sha256)
         } catch (error: Throwable) {
             throw CloudUnavailable("asking the privileged side failed: ${error.message}", kind = "no channel")
         }
@@ -129,7 +131,6 @@ object OcrBackend {
         bytes: ByteArray,
         name: String,
         mime: String,
-        cloudSwitch: Boolean,
         width: Int,
         height: Int,
     ): CloudAnswer {
@@ -141,13 +142,13 @@ object OcrBackend {
             )
         }
         val hash = sha256Of(bytes)
-        val ticket = admit(hash, cloudSwitch)
+        val ticket = admit(hash)
         return post(bytes, name, mime, hash, ticket, width, height)
     }
 
     /** 一张图: 先压 JPEG, 再走 [read] 那一支 */
-    fun read(bitmap: Bitmap, cloudSwitch: Boolean): CloudAnswer =
-        read(encode(bitmap), "upload.jpg", "image/jpeg", cloudSwitch, bitmap.width, bitmap.height)
+    fun read(bitmap: Bitmap): CloudAnswer =
+        read(encode(bitmap), "upload.jpg", "image/jpeg", bitmap.width, bitmap.height)
 
     /** 真正的那一跳 (准入已经过了) */
     private fun post(

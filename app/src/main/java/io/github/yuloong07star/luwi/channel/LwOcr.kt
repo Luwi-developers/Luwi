@@ -586,7 +586,7 @@ object LwOcr {
             return Result(outcome.lines, confidenceOf(outcome.lines), OcrGate.ENGINE_LOCAL, false, false, outcome)
         }
         return try {
-            val answer = OcrBackend.read(bitmap, switch)
+            val answer = OcrBackend.read(bitmap)
             val kept = answer.lines.take(options.maxLines.coerceAtLeast(1))
             if (kept.isEmpty()) {
                 throw OcrBackend.CloudUnavailable("the cloud read returned no lines", kind = "empty answer")
@@ -672,7 +672,6 @@ object LwOcr {
                 file.readBytes(),
                 file.name,
                 kind.mime,
-                true,
                 frame?.width ?: OcrBackend.PAGE_UNITS,
                 frame?.height ?: OcrBackend.PAGE_UNITS,
             )

@@ -19,6 +19,7 @@
  *   - B4 `cloudAllowed` 是纯函数, `ocr()` / `ocrFile()` 都只调它, 各自一条读数
  *   - B5 台账往返有单测 (`PickLedgerTest`), 而且 `holds` 不是恒真
  *   - B6 两条分支的读数各断言一次 (`where=ocr` / `where=ocrFile`)
+ *   - B7 记账只认系统选择器那两条 (`Origin.PICKER`), 开关由特权进程自己持 (2026-11-29)
  *
  * 这些都不需要设备: 代码形状错了就是错了, 真机只负责量数字
  *
@@ -42,6 +43,9 @@ const protocol = await read('app/src/main/java/io/github/yuloong07star/luwi/chan
 const service = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwPrivilegedService.kt')
 const lwIn = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/LwIn.kt')
 const picker = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PickMediaActivity.kt')
+const portalBridge = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PortalBridge.kt')
+const channel = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedChannel.kt')
+const picks = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/OcrPicks.kt')
 const privacy = await read('docs/privacy.md')
 const batchTest = await read('app/src/test/java/io/github/yuloong07star/luwi/channel/OcrBatchTest.kt')
 const gateTest = await read('app/src/test/java/io/github/yuloong07star/luwi/channel/OcrGateTest.kt')
@@ -186,7 +190,7 @@ check('B6 读数带 where 与 fallback 两格', [
 
 check('B1 台账只在特权进程内存: 服务里 private val ledger = PickLedger()', [
   /private val ledger = PickLedger\(\)/u.test(service),
-  /private val admission = OcrAdmission\(ledger\)/u.test(service),
+  /private val admission = OcrAdmission\(ledger, cloud = /u.test(service),
   /rows\.containsKey\(/u.test(ledger),
   // 旧做法: 落盘一行就有凭证
   /picked\.jsonl/u.test(lwIn + ledger + service + bridge),
@@ -194,13 +198,44 @@ check('B1 台账只在特权进程内存: 服务里 private val ledger = PickLed
 ], [true, true, true, false, false])
 
 check('B1 挑完那一句经 binder 报过去 (LwIn → OcrPicks → pickRemember)', [
-  /OcrPicks\.remember\(target\)/u.test(lwIn),
-  /PrivilegedChannel/.test(await read('app/src/main/java/io/github/yuloong07star/luwi/channel/OcrPicks.kt')),
+  // **有且只有一处**记账, 而且被来源挡住 (2.8.1 #56; 以前那一处是无条件的)
+  [...lwIn.matchAll(/OcrPicks\.remember\(target\)/gu)].length,
+  /if \(origin == Origin\.PICKER\) \{/u.test(lwIn),
+  /fun put\(root: File, rawName: String, bytes: ByteArray, origin: Origin\): Result/u.test(lwIn),
+  /enum class Origin \{ PICKER, STASH \}/u.test(lwIn),
+  /PrivilegedChannel/.test(picks),
   /PICK_REMEMBER = IBinder\.FIRST_CALL_TRANSACTION \+ 29/u.test(protocol),
-  /val told = runCatching \{ service\.pickRemember\(sha, path\) \}/u.test(
-    await read('app/src/main/java/io/github/yuloong07star/luwi/channel/OcrPicks.kt'),
-  ),
-], [true, true, true, true])
+  /val told = runCatching \{ service\.pickRemember\(sha, path\) \}/u.test(picks),
+], [1, true, true, true, true, true, true])
+
+check('B7 挑图记账只认系统选择器那两条 (2.8.1 #56)', [
+  // 门户 `+`: 选择器交回来的那几个 Uri → 宿主读、宿主落 → PICKER
+  /LwIn\.put\(root, name, bytes, LwIn\.Origin\.PICKER\)/u.test(portalBridge),
+  // 页面递上来的 base64 (拖放 / 兜底 / 表情): 落盘照旧, **不记账**
+  /LwIn\.put\(Workspace\.resolve\(context\)\.directory, rawName, bytes, LwIn\.Origin\.STASH\)/u.test(portalBridge),
+  // 球那侧 `+`
+  /LwIn\.put\(root, name, bytes, LwIn\.Origin\.PICKER\)/u.test(picker),
+  // 三处调用点都必须表态: 三条 `LwIn.put(` 就有三个 `Origin.xxx)`, 没有一处是"少给一个参数"的老写法
+  [...(portalBridge + picker).matchAll(/LwIn\.put\(/gu)].length,
+  [...(portalBridge + picker).matchAll(/Origin\.(PICKER|STASH)\)/gu)].length,
+], [true, true, true, 3, 3])
+
+check('B7 开关由特权进程自己持, 调用方说什么不算 (2.8.1 #56)', [
+  /OCR_SWITCH = IBinder\.FIRST_CALL_TRANSACTION \+ 33/u.test(protocol),
+  /fun setCloudSwitch\(on: Boolean\): Boolean/u.test(protocol),
+  /fun ocrAdmit\(sha256: String\): OcrAdmission\.Grant/u.test(protocol),
+  /private var cloudOn/u.test(service),
+  /private var cloudKnown/u.test(service),
+  /OcrAdmission\(ledger, cloud = \{ cloudKnown && cloudOn \}\)/u.test(service),
+  /admission\.admit\(sha\)/u.test(service),
+  // 旧写法: 报文里那一格决定放行 / 准入的形参收开关
+  /admission\.admit\(sha, /u.test(service),
+  /cloudSwitch = data\.readInt\(\) == 1/u.test(service),
+  /fun admit\(sha: String, cloudSwitch/u.test(ledger),
+  // 两条写路: 连接建成就推 + 设置里翻那一格时推
+  /pushCloudSwitch\(connected\)/u.test(channel),
+  /setCloudSwitch\(cloud\)/u.test(settings),
+], [true, true, true, true, true, true, true, false, false, false, true, true])
 
 check('B5 台账往返有单测, 而且 `holds` 不是恒真', [
   /fun holds\(sha: String\): Boolean = rows\.containsKey\(sha\.trim\(\)\.lowercase\(\)\)/u.test(ledger),
