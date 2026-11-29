@@ -32,7 +32,7 @@ function check(name, got, want) {
 
 const OPS = [
   'init', 'meta', 'icon', 'status', 'logs', 'toolchain', 'create',
-  'build', 'install', 'screen', 'preview', 'back',
+  'build', 'install', 'screen', 'preview', 'back', 'roots',
 ]
 
 const host = await read('host-plugin/index.mjs')
@@ -42,6 +42,9 @@ const build = await read('app/src/main/java/io/github/yuloong07star/luwi/channel
 const exec = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwForgeExec.kt')
 const bridge = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt')
 const path = await read('app/src/main/java/io/github/yuloong07star/luwi/forge/ProjectPath.kt')
+const workspace = await read('app/src/main/java/io/github/yuloong07star/luwi/workspace/Workspace.kt')
+const pathTest = await read('app/src/test/java/io/github/yuloong07star/luwi/forge/ProjectPathTest.kt')
+const devConsole = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/DevConsoleActivity.kt')
 /**
  * 文档 23 (`23-2.8.1-开发台与工坊.md`) 那一份
  *
@@ -461,6 +464,73 @@ check(
     /writeLastBuild\(\s*forge,\s*ok = true/.test(successTail),
   ],
   [true, ['Progress', 'LastBuild'], true, true],
+)
+
+/* ── 2.8.1 #56: 四个根与可移动卷 ─────────────────────────────────────── */
+
+check(
+  'Workspace 有四档, 可移动卷单列一档',
+  [
+    /External,\n\s+\}/.test(workspace),
+    /Kind\.External/.test(workspace),
+  ],
+  [true, true],
+)
+check(
+  'Workspace.all 枚举 storageVolumes 并把主卷折掉',
+  [
+    /fun all\(context: Context\): List<Root>/.test(workspace),
+    /storageVolumes/.test(workspace),
+    /volume\.isPrimary/.test(workspace),
+    /putIfAbsent/.test(workspace),
+  ],
+  [true, true, true, true],
+)
+check(
+  'ProjectPath 认 4+4 的卷 id, 且拒 . 与 .. 段',
+  [
+    /\^\/storage\/\[0-9A-Fa-f\]\{4\}-\[0-9A-Fa-f\]\{4\}/.test(path),
+    /TRAVERSAL/.test(path),
+    /workspacePrefixProblem/.test(path),
+    /workspacePrefixProblem\(path\)\?\.let \{ return it \}/.test(path),
+  ],
+  [true, true, true, true],
+)
+check(
+  'LwForge 的 roots 出三格读数',
+  [
+    /"roots" -> roots\(context\)/.test(forgeDispatch),
+    /put\("kind", root\.kind\.name\.lowercase\(\)\)/.test(forgeDispatch),
+    /put\("writable", writable\)/.test(forgeDispatch),
+    /put\("projects", projects\)/.test(forgeDispatch),
+  ],
+  [true, true, true, true],
+)
+check(
+  '四种前缀各有一条单测钉着',
+  [
+    'removableVolumeIsAcceptedAsAWorkspacePrefix',
+    'volumeIdThatIsNotFourPlusFourIsRefused',
+    'traversalSegmentsAreRefusedBeforeAnyFilesystemLookup',
+    'otherPrefixesStillHaveNoWayIn',
+  ].every((name) => pathTest.includes(name)),
+  true,
+)
+check(
+  '开发台空态那颗「换个存储位置」在, 且按可移除卷决定能不能点',
+  [
+    /dev_action_pick_root/.test(devConsole),
+    /pickRoot\.isEnabled = removable > 0/.test(devConsole),
+    /fun chooseRoot\(\)/.test(devConsole),
+    /\.current"\)\.writeText\(dir\.absolutePath\)/.test(devConsole),
+  ],
+  [true, true, true, true],
+)
+check(
+  '三个新字符串两种语言都在',
+  ['dev_action_pick_root', 'dev_action_pick_root_none', 'dev_pick_root_empty']
+    .every((key) => stringsEn.includes(`name="${key}"`) && stringsZh.includes(`name="${key}"`)),
+  true,
 )
 
 console.log(`\n${failures === 0 ? 'PASS' : 'FAIL'}: ${checks - failures}/${checks}`)

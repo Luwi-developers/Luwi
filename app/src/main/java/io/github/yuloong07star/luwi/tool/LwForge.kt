@@ -12,14 +12,15 @@ import io.github.yuloong07star.luwi.forge.ProjectPath
 import io.github.yuloong07star.luwi.host.DshHost
 import io.github.yuloong07star.luwi.plugin.CompanionApk
 import io.github.yuloong07star.luwi.workspace.Workspace
+import java.io.File
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 
 /**
  * 手机应用工坊的那一层 (2.8.1): 模型能调的十几个动作, 一个都不碰命令行
@@ -107,10 +108,51 @@ internal object LwForge {
         "screen" -> screen(context, request)
         "preview" -> preview(context, request)
         "back" -> back(context)
+        // 2.8.1 #56: 这台机器上能放工坊项目的四个根 (共享存储 / 媒体目录 / 沙盒 / 可移动卷)
+        "roots" -> roots(context)
         else -> throw IllegalArgumentException(
             "op has to be one of init, meta, icon, status, logs, toolchain, create, build, install, screen," +
-                " preview, back, not \"$op\"",
+                " preview, back, roots, not \"$op\"",
         )
+    }
+
+    /**
+     * 2.8.1 #56: 列出所有可用的工坊根, 每个带 kind / writable / projects
+     *
+     * 与 `Workspace.all` 同一份顺序; 可移动卷没有插卡时就一个都没有, 不会凭空造一个
+     */
+    private fun roots(context: Context): JsonObject {
+        val rows = Workspace.all(context).map { root ->
+            val writable = try {
+                Workspace.writableNow(root)
+            } catch (_: Exception) {
+                false
+            }
+            val projects = File(root.directory, ProjectPath.PARENT)
+                .listFiles()
+                ?.count { it.isDirectory } ?: 0
+            Triple(root, writable, projects)
+        }
+        val lines = rows.map { (root, writable, projects) ->
+            "${root.directory.absolutePath} · ${root.kind.name.lowercase()} · " +
+                "writable=$writable · projects=$projects"
+        }
+        return buildJsonObject {
+            put("count", rows.size)
+            put("roots", buildJsonArray {
+                rows.forEach { (root, writable, projects) ->
+                    add(
+                        buildJsonObject {
+                            put("path", root.directory.absolutePath)
+                            put("kind", root.kind.name.lowercase())
+                            put("writable", writable)
+                            put("projects", projects)
+                        },
+                    )
+                }
+            })
+            put("text", lines.joinToString("\n"))
+        }
     }
 
     // ---- 项目面 -------------------------------------------------------------------------------

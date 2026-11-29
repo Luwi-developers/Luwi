@@ -1306,6 +1306,9 @@
     <string name="dev_state_reason_none">Nothing to report yet</string>
     <string name="dev_action_open_settings">Open Settings → Development</string>
     <string name="dev_action_open_settings_sent">Asked Luwi to open Settings → Development</string>
+    <string name="dev_action_pick_root">Choose another storage location</string>
+    <string name="dev_action_pick_root_none">No removable storage (insert a card, then reopen this page)</string>
+    <string name="dev_pick_root_empty">No projects on any storage root yet</string>
     <string name="dev_action_grant">Grant file access</string>
     <string name="dev_action_log">See the log</string>
     <string name="settings_dev_new_title">New app</string>

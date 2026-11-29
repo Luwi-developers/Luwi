@@ -1,6 +1,7 @@
 package io.github.yuloong07star.luwi.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -22,7 +23,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.github.yuloong07star.luwi.R
+import io.github.yuloong07star.luwi.forge.ProjectPath
 import io.github.yuloong07star.luwi.tool.ForgeConsole
+import io.github.yuloong07star.luwi.workspace.Workspace
 import java.io.File
 
 /**
@@ -61,6 +64,9 @@ class DevConsoleActivity : Activity() {
     private lateinit var stepLabel: TextView
     private lateinit var reason: TextView
     private lateinit var actionRow: LinearLayout
+
+    /** 2.8.1 #56: 空态那颗「换个存储位置」—— 可移动卷上的项目也能选 */
+    private lateinit var pickRoot: Button
     private lateinit var primary: Button
     private lateinit var logTitle: TextView
     private lateinit var log: TextView
@@ -113,8 +119,16 @@ class DevConsoleActivity : Activity() {
             isAllCaps = false
             textSize = 14f
         }
+        pickRoot = Button(this).apply {
+            isAllCaps = false
+            textSize = 14f
+            visibility = View.GONE
+            setOnClickListener { chooseRoot() }
+        }
         actionRow = card(Gravity.CENTER_VERTICAL).apply {
+            orientation = LinearLayout.VERTICAL
             addView(primary, block(0, dp(52)))
+            addView(pickRoot, block(dp(6), dp(44)))
         }
 
         logTitle = label(12f, Typeface.NORMAL).apply {
@@ -214,6 +228,17 @@ class DevConsoleActivity : Activity() {
             nameLine,
             metaText,
         ).joinToString("|")
+        // 2.8.1 #56: 空态那颗「换个存储位置」只在这一档出现; 没有可移动卷时置灰并说清原因
+        if (state.phase == DevPhase.EMPTY) {
+            val removable = Workspace.all(this).count { it.kind == Workspace.Kind.External }
+            pickRoot.visibility = View.VISIBLE
+            pickRoot.isEnabled = removable > 0
+            pickRoot.text = getString(
+                if (removable > 0) R.string.dev_action_pick_root else R.string.dev_action_pick_root_none,
+            )
+        } else {
+            pickRoot.visibility = View.GONE
+        }
         if (signature == lastSignature) return
         lastSignature = signature
         Log.i(TAG, "state ${state.phase.id} ${state.step}/${state.total}")
@@ -288,6 +313,37 @@ class DevConsoleActivity : Activity() {
         android.os.Environment.isExternalStorageManager()
 
     /**
+     * 2.8.1 #56: 把「换个存储位置」画成一张根/项目清单
+     *
+     * 选中哪个项目就写 `<那一层的 app-projects>/.current` —— 与 `lw_forge op=screen` 写的是同一份文件,
+     * 于是下一次构建 / 开发台读到的就是它; 一个项目都没有时说一句, 不弹空面板
+     */
+    private fun chooseRoot() {
+        val roots = Workspace.all(this)
+        val projects = roots.flatMap { root ->
+            val parent = File(root.directory, ProjectPath.PARENT)
+            parent.listFiles()?.filter { it.isDirectory }?.map { root to it }.orEmpty()
+        }
+        if (projects.isEmpty()) {
+            Toast.makeText(this, R.string.dev_pick_root_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = projects.map { (root, dir) ->
+            root.kind.name.lowercase() + " · " + dir.name
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.dev_action_pick_root)
+            .setItems(labels) { _, which ->
+                val (_, dir) = projects[which]
+                runCatching { File(dir.parentFile, ".current").writeText(dir.absolutePath) }
+                lastSignature = ""
+                render()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /**
      * 空态那颗钮: 开发台是虚拟屏上单独一页, 自己没有回设置的路
      *
      * 于是请门户推到 设置 → 开发 那一页 ([PortalAsk] 只落一个掷标, 由 `HostScreen` 消费),
@@ -298,8 +354,7 @@ class DevConsoleActivity : Activity() {
         Toast.makeText(this, R.string.dev_action_open_settings_sent, Toast.LENGTH_SHORT).show()
     }
 
-    private fun openAllFilesPage() {
-        val app = Intent(
+    private fun openAllFilesPage() {        val app = Intent(
             Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
             Uri.parse("package:$packageName"),
         )
