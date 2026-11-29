@@ -1,0 +1,323 @@
+{
+  "generatedAt": "2026-11-29",
+  "tool": "pipeline/tools/agents-map-split.mjs",
+  "source": {
+    "path": "archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md",
+    "sha256": "a6e4fcb754a442b81ad7ab2c1185f3c43077920e186dfffca3c2a12378641c84",
+    "lines": 873,
+    "bytes": 97847
+  },
+  "targets": [
+    {
+      "path": "Luwi/docs/rules/发布账.md",
+      "title": "发布账（冻结包 / 签名 / 发版闸）",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 发布",
+      "sha256": "93bb162ec1982ce6ed9fdc62e291570eda606cee5255fb8d51d52351a9457a6d",
+      "bytes": 3266,
+      "lines": 33,
+      "parts": [
+        {
+          "label": "## 发布",
+          "range": [
+            8,
+            41
+          ],
+          "sha256": "93bb162ec1982ce6ed9fdc62e291570eda606cee5255fb8d51d52351a9457a6d",
+          "bytes": 3266
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/仓库与架构.md",
+      "title": "仓库形态与架构",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 仓库形态 + ## 架构",
+      "sha256": "38ea81232cc5e9e9bfe761acdaea691100c68f0c3196d4bb650332dc07f367d3",
+      "bytes": 1771,
+      "lines": 23,
+      "parts": [
+        {
+          "label": "## 仓库形态",
+          "range": [
+            42,
+            54
+          ],
+          "sha256": "dab6d77f5f74e59a82dec87167ba672aa910a5ff075a2849a03a7df07b387c59",
+          "bytes": 1056
+        },
+        {
+          "label": "## 架构",
+          "range": [
+            55,
+            65
+          ],
+          "sha256": "a8eb4097ffa1c0b9812155a9b7a6ecdf13c37847c4b52869b6183497e7d09043",
+          "bytes": 713
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/真机测试.md",
+      "title": "测试设备与真机测试",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 测试设备 + ## 真机测试",
+      "sha256": "b53d04e371335a5581924f6cff308cc76724174cfe1f79bc4af0b029df3cda97",
+      "bytes": 2542,
+      "lines": 31,
+      "parts": [
+        {
+          "label": "## 测试设备",
+          "range": [
+            66,
+            72
+          ],
+          "sha256": "fd4e5be06c29cfec3495bc05d21562f83bac849102075c81ef22560b7623bd65",
+          "bytes": 386
+        },
+        {
+          "label": "## 真机测试",
+          "range": [
+            73,
+            97
+          ],
+          "sha256": "d74f6bb66c8047d6cb96698e837dcc2191a4eb92887c9c567d72b540d6ec242f",
+          "bytes": 2154
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/界面.md",
+      "title": "界面（门户 / 引导 / 设置 / 浮球 / 通知 / 终端 / 图标 / 媒体）",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 界面",
+      "sha256": "03e4da212cb921c10d0321d8662079a34c27bacd35f76683d09aceb1c977fd11",
+      "bytes": 55048,
+      "lines": 425,
+      "parts": [
+        {
+          "label": "## 界面",
+          "range": [
+            107,
+            532
+          ],
+          "sha256": "03e4da212cb921c10d0321d8662079a34c27bacd35f76683d09aceb1c977fd11",
+          "bytes": 55048
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/特权与虚拟屏.md",
+      "title": "特权通道与虚拟屏",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 特权通道 + ## 虚拟屏",
+      "sha256": "33831b26967e3d666fbd9af6793f0c36121cf3e086f3b2322b813e3f64f89aa7",
+      "bytes": 4362,
+      "lines": 42,
+      "parts": [
+        {
+          "label": "## 特权通道",
+          "range": [
+            544,
+            557
+          ],
+          "sha256": "68c798447f556314ce5dba3c467d2c2894e892cc920b651c36e7997796238825",
+          "bytes": 1221
+        },
+        {
+          "label": "## 虚拟屏",
+          "range": [
+            558,
+            586
+          ],
+          "sha256": "9f9885cd86dfe346b3d52ccacb4f1e074eeec79436e7ff8cea4eb5f24dea772f",
+          "bytes": 3139
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/dsh工具与人格.md",
+      "title": "dsh 工具 · 人格 · 记忆 · 情感",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## dsh 工具",
+      "sha256": "eacacef23b39e95e78aaaf976541ed916e75b6914cc017438e6b232e256f9728",
+      "bytes": 4803,
+      "lines": 43,
+      "parts": [
+        {
+          "label": "## dsh 工具",
+          "range": [
+            587,
+            630
+          ],
+          "sha256": "eacacef23b39e95e78aaaf976541ed916e75b6914cc017438e6b232e256f9728",
+          "bytes": 4803
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/手机应用工坊.md",
+      "title": "手机应用工坊（lw_forge）",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 手机应用工坊",
+      "sha256": "d8efecc2c689583dae6a4096925193b89af9be0d4f5cc3ad160c00839a0a9429",
+      "bytes": 2093,
+      "lines": 20,
+      "parts": [
+        {
+          "label": "## 手机应用工坊",
+          "range": [
+            631,
+            651
+          ],
+          "sha256": "d8efecc2c689583dae6a4096925193b89af9be0d4f5cc3ad160c00839a0a9429",
+          "bytes": 2093
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/语音与无障碍.md",
+      "title": "主屏 / 语音 / 无障碍",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 主屏 / 语音 / 无障碍",
+      "sha256": "8636c1584bd4a6658e18d76022945f8ca4e827c29beb3dfbf335e2b4d13f358a",
+      "bytes": 3930,
+      "lines": 39,
+      "parts": [
+        {
+          "label": "## 主屏 / 语音 / 无障碍",
+          "range": [
+            652,
+            691
+          ],
+          "sha256": "8636c1584bd4a6658e18d76022945f8ca4e827c29beb3dfbf335e2b4d13f358a",
+          "bytes": 3930
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/端侧OCR.md",
+      "title": "端侧 OCR",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 端侧 OCR",
+      "sha256": "014426701e0098ca3b740d0ef7893c5a8a903b0c0346356d8906bc452affa455",
+      "bytes": 933,
+      "lines": 12,
+      "parts": [
+        {
+          "label": "## 端侧 OCR",
+          "range": [
+            692,
+            704
+          ],
+          "sha256": "014426701e0098ca3b740d0ef7893c5a8a903b0c0346356d8906bc452affa455",
+          "bytes": 933
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/权限与审批.md",
+      "title": "权限与审批",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 权限与审批",
+      "sha256": "d74771b7119d7975aa8adb88c534a074b7012686545b79c453e2512b43aa03cd",
+      "bytes": 574,
+      "lines": 7,
+      "parts": [
+        {
+          "label": "## 权限与审批",
+          "range": [
+            705,
+            712
+          ],
+          "sha256": "d74771b7119d7975aa8adb88c534a074b7012686545b79c453e2512b43aa03cd",
+          "bytes": 574
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/技能与探索.md",
+      "title": "技能 / 自动指令 / 探索 / 判断层",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 技能 / 自动指令 / 探索",
+      "sha256": "0b5f7696de1ecdd924cf9909ac69fc4906d42479e55c9e87e2f4b003429f36b6",
+      "bytes": 7499,
+      "lines": 62,
+      "parts": [
+        {
+          "label": "## 技能 / 自动指令 / 探索",
+          "range": [
+            713,
+            775
+          ],
+          "sha256": "0b5f7696de1ecdd924cf9909ac69fc4906d42479e55c9e87e2f4b003429f36b6",
+          "bytes": 7499
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/插件.md",
+      "title": "随包插件与 LW 插件",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 随包插件 + ## LW 插件",
+      "sha256": "fb77a38cdcc5294b349c7eba6e21084e8adb89a052cd236c5e0cdfb18fba66cc",
+      "bytes": 2987,
+      "lines": 33,
+      "parts": [
+        {
+          "label": "## 随包插件",
+          "range": [
+            776,
+            792
+          ],
+          "sha256": "92ff0ef87ed3fe8e6b7eba35faeae70e9ac49e7b211f0dbd13167c61dd77fea1",
+          "bytes": 1624
+        },
+        {
+          "label": "## LW 插件",
+          "range": [
+            793,
+            809
+          ],
+          "sha256": "8218b541b8321e04b33d3de8ae3402a5184b8dc3ec8bca3f46ca9e6a3c222a32",
+          "bytes": 1361
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/存储与沙盒.md",
+      "title": "工作区与存储 / Linux 沙盒",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 工作区与存储 + ## Linux 沙盒",
+      "sha256": "21fe48634ac3390809802f1e0ed7641642649a8be5ead1782461bb75b9330e8b",
+      "bytes": 814,
+      "lines": 12,
+      "parts": [
+        {
+          "label": "## 工作区与存储",
+          "range": [
+            810,
+            817
+          ],
+          "sha256": "b15807f4badd782a1957835ee073d58dee60b9c2fd25034e0b7b3bd10078c393",
+          "bytes": 531
+        },
+        {
+          "label": "## Linux 沙盒",
+          "range": [
+            818,
+            822
+          ],
+          "sha256": "3002fd5e9c61e4f89b6122059d9ea097a264538ca096599609bddbcae42b56ca",
+          "bytes": 281
+        }
+      ]
+    },
+    {
+      "path": "Luwi/docs/rules/构建与推送.md",
+      "title": "构建与验证（含推送 / 工位 / 后台 job）",
+      "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 构建与验证",
+      "sha256": "d627cf433b2f74864c71f6ab418714dc2da9d46ee49c9270ddcca30fef3d933f",
+      "bytes": 5542,
+      "lines": 51,
+      "parts": [
+        {
+          "label": "## 构建与验证",
+          "range": [
+            823,
+            873
+          ],
+          "sha256": "d627cf433b2f74864c71f6ab418714dc2da9d46ee49c9270ddcca30fef3d933f",
+          "bytes": 5542
+        }
+      ]
+    }
+  ]
+}
