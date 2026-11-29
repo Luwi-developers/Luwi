@@ -7,18 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- **The reverse repair runs on an adaptive cadence (2026-11-29, owner: "有没有一劳永逸的办法, 每次都要手动连接").**
-  The desktop host hardcodes `--port 0`, so every restart picks a new loopback port, and the old fixed
-  60 s re-check meant the mount tick usually ran before `webServer.port` existed (it returned 0) — the
-  phone then sat on "电脑没连上" for up to a minute and the owner ran `lw-peer-reverse.ps1` by hand.
-  Now the tick picks its own delay: 2 s while the port is still unknown, after a repair (to confirm it
-  stuck), or after a failure; `peer.reverseCheckSeconds` (default **10 s**, was 60 s, floor 2 s) once the
-  entry is correct. Repeated identical failures log once instead of every tick. Worst case after a
-  restart is therefore a 2 s re-point, and a cable replug rebuilds the entry the same way.
-  Check: `tools/check-terminal.mjs` (adaptive cadence + fast tick before the port exists).
-
 ## [0.4.7] - 2026-11-22
 
 ### Added

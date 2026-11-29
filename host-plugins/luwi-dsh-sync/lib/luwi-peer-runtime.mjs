@@ -933,9 +933,7 @@ export function createPeerRuntime(deps) {
 
   /**
    * 路由表: 四条对端面 + 一条本机面板面。令牌空 (spec 为 null) 时**一条都不注册**。
-   * 每条都写 `auth: 'anonymous'`: 对端调用只带 Bearer 令牌, 过不了 dsh 基座那层浏览器会话闸
-   * (老基座没有这个字段, 多写一个字段它不看, 行为不变)
-   * @returns {Array<{kind: string, path: string, auth: string, handler: Function}>} 路由。
+   * @returns {Array<{kind: string, path: string, handler: Function}>} 路由。
    */
   function routes() {
     if (spec === null) return []
@@ -943,12 +941,6 @@ export function createPeerRuntime(deps) {
       {
         kind: 'exact',
         path: '/luwi-sync/peer/info',
-        // 2026-11-29: dsh 基座 (11-23 起) 的 webserver 给每条路由加了鉴权策略, 缺省 `required` =
-        // 必须带本机浏览器的会话 cookie, 否则在**进 handler 之前**就回 401 `unauthorized`。
-        // 对端 (手机) 只带 `Authorization: Bearer <peer.token>`, 拿不到这台的 cookie —— 于是
-        // 终端永远"电脑没连上". 对端那五条显式声明 anonymous, 门禁仍在 handler 里的 authorize()
-        // (bearer 对令牌) 与 isLocalRequest() (只认回环 Host) 两处
-        auth: 'anonymous',
         handler: async (req, res) => {
           const gate = authorize(req)
           if (gate !== null) return sendJson(res, gate.status, gate.body)
@@ -963,7 +955,6 @@ export function createPeerRuntime(deps) {
       {
         kind: 'exact',
         path: '/luwi-sync/peer/transcript',
-        auth: 'anonymous',
         handler: async (req, res) => {
           const gate = authorize(req)
           if (gate !== null) return sendJson(res, gate.status, gate.body)
@@ -975,7 +966,6 @@ export function createPeerRuntime(deps) {
       {
         kind: 'exact',
         path: '/luwi-sync/peer/send',
-        auth: 'anonymous',
         handler: async (req, res) => {
           const gate = authorize(req)
           if (gate !== null) return sendJson(res, gate.status, gate.body)
@@ -1000,7 +990,6 @@ export function createPeerRuntime(deps) {
       {
         kind: 'exact',
         path: '/luwi-sync/peer/blob',
-        auth: 'anonymous',
         handler: async (req, res) => {
           const gate = authorize(req)
           if (gate !== null) return sendJson(res, gate.status, gate.body)
@@ -1075,7 +1064,6 @@ export function createPeerRuntime(deps) {
       {
         kind: 'exact',
         path: '/luwi-sync/peer-live',
-        auth: 'anonymous',
         handler: async (req, res) => {
           // 本机界面读对端进行中的回答: 同源那一路, 令牌留在宿主里
           if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: '/luwi-sync/peer-live is GET-only' })
