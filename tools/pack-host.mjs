@@ -407,6 +407,11 @@ function readBuildLock(lock) {
 /**
  * 取锁, 抢不到就当场拒绝, 并且登记 `process.exit` 上的释放
  *
+ * **"拿到没拿到"由文件系统说了算, 不由读-判-写决定**: 创建用 `writeFileSync(lock, data, { flag: 'wx' })`
+ * —— 锁在就 EEXIST, 于是同一毫秒起跑的两份里只有一份真的写进去, 另一份被挡回来再重读去判"拦我的是谁"。
+ * 早先那版是普通写入: 两份都能读成"没人持锁", 后写的那份把前一份的 pid 盖掉, 前一份在 exit 里又把自己
+ * 的锁删掉 —— 于是两份同时动 `lib/`, 正是这把锁要防的那件事
+ *
  * 三条出路写在拒绝文案里: 等那一份跑完 / 确认无人在构建后删掉锁文件 / 加 `--force-lock` 硬闯。最后
  * 那条是给"pid 被复用成别人的活进程, 于是永远报 another build holds"那种死局留的 —— 判定只看 pid 活
  * 不活, 看不出那个 pid 是不是当初的 pack-host
@@ -417,23 +422,41 @@ function readBuildLock(lock) {
  */
 function acquireBuildLock(dsh, out, force) {
   const lock = join(dsh, '.dsh-build', 'pack-host.lock')
-  const holder = readBuildLock(lock)
-  const holderLine = holder === null
+  const payload = `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), out }, null, 2)}\n`
+  const describe = (holder) => holder === null
     ? ''
     : ` (pid ${String(holder.pid)}, started ${String(holder.startedAt)}, out ${String(holder.out)})`
-  if (holder !== null && isProcessAlive(holder.pid) && !force) {
-    throw new Error(
-      `pack-host: another build holds ${lock}${holderLine}; two pack-host runs delete each other's lib/ outputs.`
-        + ' Wait for it to finish, or - when nobody is really building - delete that file or rerun with --force-lock',
-    )
-  }
-  if (holder !== null && force) {
-    console.warn(`pack-host: taking the lock by --force-lock ${lock}${holderLine}`)
-  } else if (holder !== null) {
-    console.warn(`pack-host: taking over the stale lock ${lock}${holderLine} (that pid is gone)`)
+  /** 只在第一次看到某个持锁者时打一行: 抢锁循环里会反复读到同一个 pid */
+  let announced = null
+  const announce = (holder) => {
+    if (holder === null || holder.pid === announced) return
+    announced = holder.pid
+    if (force) console.warn(`pack-host: taking the lock by --force-lock ${lock}${describe(holder)}`)
+    else if (!isProcessAlive(holder.pid)) console.warn(`pack-host: taking over the stale lock ${lock}${describe(holder)} (that pid is gone)`)
   }
   mkdirSync(dirname(lock), { recursive: true })
-  writeFileSync(lock, `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), out }, null, 2)}\n`)
+  announce(readBuildLock(lock))
+  // 8 次够用了: 每次重试都意味着有人在这几毫秒里又把锁放回去, 一直抢不到就是现场有别的东西在打架
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      writeFileSync(lock, payload, { flag: 'wx' })
+      break
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error
+      const holder = readBuildLock(lock)
+      if (holder !== null && isProcessAlive(holder.pid) && !force) {
+        throw new Error(
+          `pack-host: another build holds ${lock}${describe(holder)}; two pack-host runs delete each other's lib/ outputs.`
+            + ' Wait for it to finish, or - when nobody is really building - delete that file or rerun with --force-lock',
+        )
+      }
+      if (attempt >= 8) {
+        throw new Error(`pack-host: could not take ${lock} after ${String(attempt)} attempts; some other run keeps recreating it`)
+      }
+      announce(holder)
+      rmSync(lock, { force: true })
+    }
+  }
   process.on('exit', () => {
     const current = readBuildLock(lock)
     // 别人接手了 (只可能发生在我们已经死掉、pid 被复用时): 不是我们的锁, 别删
