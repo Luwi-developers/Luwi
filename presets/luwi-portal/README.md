@@ -150,6 +150,10 @@ nextTask + router 的 checks) 摆在同一屏上
 - **玻璃**: 气泡 / 抽屉 / 菜单都用 PC 上 dsh 那一组 token —— `--dsw-menu-surface-fill`
   (`#fcfdfeb3`) + `--dsw-menu-backdrop-filter` (`blur(40px) saturate(150%)`) + `--dsw-elevation-panel`,
   只写变量、后面跟同值字面量兜底。输入卡不玻璃 (dsh 的输入卡本来就不是)
+- **气泡跟着句子收窄** (2026-11-29, 主人: "气泡的宽度应与句子宽度一致"): `.lwp-row` 是列 flex 而只有
+  user 行写了 `align-items:flex-end`, 所以只写 `max-width:86%` 时 assistant / error 的气泡会被交叉轴
+  stretch 到 86% —— 短句也顶满一整条。`.lwp-bubble` 自己加 `width:fit-content` 定宽, 86% 退回只当长句
+  的封顶; `.lwp-fail` 那一行是 flex row, 这个 width 对它是空操作。判据 `check-luwi-portal` 第三十六节
 - **顶条不显示会话标题** (2026-11-08 主人): 只剩 `Luwi` + 账本那一句 (`球的场 剩 N 分`)
 
 
