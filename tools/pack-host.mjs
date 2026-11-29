@@ -13,7 +13,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
@@ -368,6 +368,72 @@ function cleanBuildOutputs(root) {
   console.log(`pack-host: removed ${String(removed)} stale build output(s) under ${root}`)
 }
 
+/**
+ * 构建锁: 同一个 `--out` 上只许有一份 pack-host 在跑 (2026-11-29, 2.8.1 #57)
+ *
+ * 病根不在源码: 每一份 pack-host 都先 `cleanBuildOutputs(dsh)` 把 dsh 检出里每个 `lib/` 删掉, 再跑
+ * `scripts/build.ts`。两份同时跑时, 后起的那份把先起那份正在读的 `lib/` 删掉, 先起那份的 aggregate
+ * check 就报 TS6305 / TS2307, 客户端那一趟还缺 `brand-font.css` —— 那不是红, 是两份在互相清产物
+ */
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    // 信号 0 什么也不送, 只问"这个 pid 还在不在"
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // Windows 上对别人的进程会抛 EPERM, 那也是"还在"; 只有 ESRCH 才是真的没了
+    return error?.code !== 'ESRCH'
+  }
+}
+
+/** 读锁的主人; 没有锁、或者锁写坏了 (写到一半被杀) 都返回 null */
+function readBuildLock(lock) {
+  if (!existsSync(lock)) return null
+  try {
+    const holder = JSON.parse(readFileSync(lock, 'utf8'))
+    return typeof holder?.pid === 'number' ? holder : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 取锁, 抢不到就当场拒绝, 并且登记 `process.exit` 上的释放
+ *
+ * 锁落在 `--out` 旁边 (`join(dirname(out), 'pack-host.lock')`) 而不是 dsh 检出里: 检出是 submodule
+ * junction, 全机只有一份, 往里写东西等于改别人的树; 而"谁在写这棵树"的判断按 `--out` 就够 —— 同一个
+ * out 上第二份 pack-host 本来就会把第一份的树 `rmSync` 掉
+ *
+ * 注意它的范围: 两个**工位**共用同一棵 dsh 检出时, 各自的 out 不同, 这把锁只在工位内生效 —— 那种并发
+ * 仍要编排侧自己错开 (工位是临时的, 锁放进检出里反而会留在别人的树上)
+ */
+function acquireBuildLock(out) {
+  const lock = join(dirname(out), 'pack-host.lock')
+  const holder = readBuildLock(lock)
+  if (holder !== null && isProcessAlive(holder.pid)) {
+    throw new Error(
+      `pack-host: another build holds ${lock} (pid ${String(holder.pid)}, started ${String(holder.startedAt)},`
+        + ` out ${String(holder.out)}); two pack-host runs delete each other's lib/ outputs, so wait for it`,
+    )
+  }
+  if (holder !== null) {
+    console.warn(`pack-host: taking over the stale lock ${lock} (pid ${String(holder.pid)} is gone)`)
+  }
+  mkdirSync(dirname(out), { recursive: true })
+  writeFileSync(lock, `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), out }, null, 2)}\n`)
+  process.on('exit', () => {
+    const current = readBuildLock(lock)
+    // 别人接手了 (只可能发生在我们已经死掉、pid 被复用时): 不是我们的锁, 别删
+    if (current !== null && current.pid !== process.pid) return
+    try {
+      rmSync(lock, { force: true })
+    } catch {
+      // 锁只是提醒: 删不掉时下一趟会把它当残留锁接手, 不该因此把这一趟判红
+    }
+  })
+}
+
 /** Every tarball under one directory, keyed by the package name it declares, plus the exact
  * dependency pins those manifests repeat. The pins let the install reuse one hoisted copy where
  * npm would otherwise nest a copy under every dependent (see the zod note below). */
@@ -495,6 +561,9 @@ if (values['tavern-root'] !== undefined && !withTavern) {
   throw new Error(`--tavern-root ${tavernRoot} is not a directory`)
 }
 if (!existsSync(join(dsh, 'pnpm-workspace.yaml'))) throw new Error(`${dsh} is not a dsh checkout`)
+// 取锁放在最前面 (见 [acquireBuildLock]): 抢不到就在几毫秒内报出来, 不用等十分钟的 install / build
+// 才发现"另一份 pack-host 正在清同一棵树的 lib/"
+acquireBuildLock(out)
 // patch.md 第 5/6/7/8 组是安卓能跑的前提 (2026-11-10: 0.2.2 换基座冲掉过一次, 症状是 `spawn bash
 // EACCES`)。放在 install/build 之前: 几毫秒就能红, 不用等十分钟的构建
 run(process.execPath, [patchGate, '--dsh', dsh], dsh)
@@ -510,11 +579,25 @@ if (values.install) {
 
 // The pack step refuses artifacts that were not produced by an official client build, so the
 // build profile is not optional here even though a plain `pnpm run build` would boot locally
+//
+// **拆两趟 (2026-11-29, 2.8.1 #57)**: 以前是完整 scope 一趟跑完 —— artifacts 与 host/client 两个
+// aggregate check 在同一张图里并行, 而 check 的 `tsc -p` 读的是同一趟正在写的 `lib/`; 另一份 pack-host
+// 只要在这时候 `cleanBuildOutputs(dsh)`, check 就报 TS6305 / TS2307, 客户端那一趟还缺 `brand-font.css`
+// (读数见 [acquireBuildLock])。拆成 artifacts → check 两趟之后, check 读的是**已经跑完的**那一棵, 再有
+// 第二份 pack-host 也由锁挡在门外
+//
+// `--scope check` **不能带 `--profile`** (`parseBuildArguments` 会 throw); `client-build record` 由
+// artifacts 那趟写, check 那趟既不删也不改 (见 dsh 的 scripts/build.ts 里那两个 return 之前的分支)
 if (!values['skip-build']) {
   cleanBuildOutputs(dsh)
   dropOrphanPackages(dsh)
   // 原生 bundler 偶发崩溃时补跑一次 (见 [runRetryOnNativeCrash]): 这一趟不重试, 一次失败就白等十分钟
-  runRetryOnNativeCrash(process.execPath, ['--import', 'tsx/esm', 'scripts/build.ts', '--profile', 'official'], dsh)
+  runRetryOnNativeCrash(
+    process.execPath,
+    ['--import', 'tsx/esm', 'scripts/build.ts', '--profile', 'official', '--scope', 'artifacts'],
+    dsh,
+  )
+  runRetryOnNativeCrash(process.execPath, ['--import', 'tsx/esm', 'scripts/build.ts', '--scope', 'check'], dsh)
 }
 
 const packs = {}
