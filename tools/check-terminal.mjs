@@ -71,7 +71,11 @@ function check(name, got, want) {
     peerRuntime.includes('/luwi-sync/send'),
     /spec\.acceptSend !== true/u.test(peerRuntime),
     /acceptSend: mode === 'queue'/u.test(peerSource),
-  ], [true, true, true, false, true, true])
+    // 2026-11-29: dsh 基座 (11-23 起) 的路由鉴权缺省 required = 要浏览器会话 cookie,
+    // 对端 (手机) 只有 Bearer 令牌, 于是每条 peer 路由在进 handler 前就 401. 五条都得显式 anonymous
+    // 只数路由对象里那一行 (注释与 JSDoc 里出现的同名字样不算)
+    (peerRuntime.match(/^        auth: 'anonymous',$/gmu) ?? []).length,
+  ], [true, true, true, false, true, true, 5])
 
   check('那份行为断言真能跑 (terminal-direction 六个用例)', [
     (directionTest.match(/^test\(/gmu) ?? []).length,
@@ -244,6 +248,22 @@ function check(name, got, want) {
     askTest.includes('parseAskReply'),
     askTest.includes('normalizeAskAction'),
   ], [true, true, true, true])
+}
+
+/* ── 对端口子自愈: 重启后不用人跑脚本 (2026-11-29) ────────────────────── */
+
+{
+  const host = await read('host-plugins/luwi-dsh-sync/index.mjs')
+  // 桌面宿主写死 `--port 0`, 每趟随机; 老节拍固定 60 s + 首拍常拿不到端口 = 要等一分钟, 人就手动了
+  check('对端口子自愈用自适应节拍: 快拍 2 s + 稳态 10 s, 修完立刻复核', [
+    /const REVERSE_FAST_SECONDS = 2\b/u.test(host),
+    /reverseCheckSeconds\s*>=\s*REVERSE_FAST_SECONDS[\s\S]{0,160}?:\s*10\b/u.test(host),
+    /schedule\(result\.ok && result\.attempts === 0 \? checkSeconds : REVERSE_FAST_SECONDS\)/u.test(host),
+    // 端口还没 listen 时也要快拍重问, 而不是干等一整拍
+    /if \(pcPort <= 0\) \{\n\s+schedule\(REVERSE_FAST_SECONDS\)/u.test(host),
+    // 快拍下同一句只记一次, 不刷日志
+    /const logOnce = /u.test(host),
+  ], [true, true, true, true, true])
 }
 
 /* ── 结果 ─────────────────────────────────────────────────────────────── */
