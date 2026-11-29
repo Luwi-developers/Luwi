@@ -8,7 +8,8 @@
  * what `scripts/release/verify-packed-install.ts` exercises in upstream CI - so this script
  * drives exactly that and leaves a plain, symlink-free `node_modules` behind
  *
- * usage: node tools/pack-host.mjs --dsh <checkout> --out <dir> [--install] [--skip-build] [--tavern-root <dir>]
+ * usage: node tools/pack-host.mjs --dsh <checkout> --out <dir> [--install] [--skip-build] [--force-lock]
+ *        [--tavern-root <dir>]
  */
 
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -369,11 +370,16 @@ function cleanBuildOutputs(root) {
 }
 
 /**
- * 构建锁: 同一个 `--out` 上只许有一份 pack-host 在跑 (2026-11-29, 2.8.1 #57)
+ * 构建锁: 同一棵 dsh 检出上只许有一份 pack-host 在跑 (2026-11-29, 2.8.1 #57)
  *
  * 病根不在源码: 每一份 pack-host 都先 `cleanBuildOutputs(dsh)` 把 dsh 检出里每个 `lib/` 删掉, 再跑
  * `scripts/build.ts`。两份同时跑时, 后起的那份把先起那份正在读的 `lib/` 删掉, 先起那份的 aggregate
  * check 就报 TS6305 / TS2307, 客户端那一趟还缺 `brand-font.css` —— 那不是红, 是两份在互相清产物
+ *
+ * **锁的键是检出, 不是 `--out`**: 抢的是检出里那棵 `lib/`, 而同一棵检出会被几个工位同时用 (工位里的
+ * `third_party/deepseek-harness` 是指向主检出的 Junction, 实测如此) —— 按 out 去锁的话, 两份 out 不同的
+ * pack-host 照样互清。锁文件落在 `<dsh>/.dsh-build/pack-host.lock`: 那是检出自己的忽略目录
+ * (`.gitignore` 第 41 行, 已经放着 `client-build-environment.json`), 写进去不脏树
  */
 function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false
@@ -401,26 +407,32 @@ function readBuildLock(lock) {
 /**
  * 取锁, 抢不到就当场拒绝, 并且登记 `process.exit` 上的释放
  *
- * 锁落在 `--out` 旁边 (`join(dirname(out), 'pack-host.lock')`) 而不是 dsh 检出里: 检出是 submodule
- * junction, 全机只有一份, 往里写东西等于改别人的树; 而"谁在写这棵树"的判断按 `--out` 就够 —— 同一个
- * out 上第二份 pack-host 本来就会把第一份的树 `rmSync` 掉
+ * 三条出路写在拒绝文案里: 等那一份跑完 / 确认无人在构建后删掉锁文件 / 加 `--force-lock` 硬闯。最后
+ * 那条是给"pid 被复用成别人的活进程, 于是永远报 another build holds"那种死局留的 —— 判定只看 pid 活
+ * 不活, 看不出那个 pid 是不是当初的 pack-host
  *
- * 注意它的范围: 两个**工位**共用同一棵 dsh 检出时, 各自的 out 不同, 这把锁只在工位内生效 —— 那种并发
- * 仍要编排侧自己错开 (工位是临时的, 锁放进检出里反而会留在别人的树上)
+ * @param dsh - dsh 检出, 锁就压在它自己的 `.dsh-build/` 下
+ * @param out - 这一份要写的 host 树, 只记进锁里给人看
+ * @param force - `--force-lock`: 有人持锁也照闯 (会打一行 warn 把持锁者点名)
  */
-function acquireBuildLock(out) {
-  const lock = join(dirname(out), 'pack-host.lock')
+function acquireBuildLock(dsh, out, force) {
+  const lock = join(dsh, '.dsh-build', 'pack-host.lock')
   const holder = readBuildLock(lock)
-  if (holder !== null && isProcessAlive(holder.pid)) {
+  const holderLine = holder === null
+    ? ''
+    : ` (pid ${String(holder.pid)}, started ${String(holder.startedAt)}, out ${String(holder.out)})`
+  if (holder !== null && isProcessAlive(holder.pid) && !force) {
     throw new Error(
-      `pack-host: another build holds ${lock} (pid ${String(holder.pid)}, started ${String(holder.startedAt)},`
-        + ` out ${String(holder.out)}); two pack-host runs delete each other's lib/ outputs, so wait for it`,
+      `pack-host: another build holds ${lock}${holderLine}; two pack-host runs delete each other's lib/ outputs.`
+        + ' Wait for it to finish, or - when nobody is really building - delete that file or rerun with --force-lock',
     )
   }
-  if (holder !== null) {
-    console.warn(`pack-host: taking over the stale lock ${lock} (pid ${String(holder.pid)} is gone)`)
+  if (holder !== null && force) {
+    console.warn(`pack-host: taking the lock by --force-lock ${lock}${holderLine}`)
+  } else if (holder !== null) {
+    console.warn(`pack-host: taking over the stale lock ${lock}${holderLine} (that pid is gone)`)
   }
-  mkdirSync(dirname(out), { recursive: true })
+  mkdirSync(dirname(lock), { recursive: true })
   writeFileSync(lock, `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), out }, null, 2)}\n`)
   process.on('exit', () => {
     const current = readBuildLock(lock)
@@ -544,12 +556,14 @@ const { values } = parseArgs({
     out: { type: 'string' },
     install: { type: 'boolean', default: false },
     'skip-build': { type: 'boolean', default: false },
+    // 有人在持锁也照闯: 只给"pid 被复用成别人的活进程"那种死局用, 见 [acquireBuildLock]
+    'force-lock': { type: 'boolean', default: false },
     'tavern-root': { type: 'string' },
   },
   allowPositionals: false,
 })
 if (values.dsh === undefined || values.out === undefined) {
-  throw new Error('usage: node tools/pack-host.mjs --dsh <checkout> --out <dir> [--install] [--skip-build]')
+  throw new Error('usage: node tools/pack-host.mjs --dsh <checkout> --out <dir> [--install] [--skip-build] [--force-lock]')
 }
 
 const dsh = resolve(values.dsh)
@@ -562,8 +576,8 @@ if (values['tavern-root'] !== undefined && !withTavern) {
 }
 if (!existsSync(join(dsh, 'pnpm-workspace.yaml'))) throw new Error(`${dsh} is not a dsh checkout`)
 // 取锁放在最前面 (见 [acquireBuildLock]): 抢不到就在几毫秒内报出来, 不用等十分钟的 install / build
-// 才发现"另一份 pack-host 正在清同一棵树的 lib/"
-acquireBuildLock(out)
+// 才发现"另一份 pack-host 正在清同一棵树的 lib/"。锁压在检出自己身上, 所以 --out 不同的那一份也挡得住
+acquireBuildLock(dsh, out, values['force-lock'])
 // patch.md 第 5/6/7/8 组是安卓能跑的前提 (2026-11-10: 0.2.2 换基座冲掉过一次, 症状是 `spawn bash
 // EACCES`)。放在 install/build 之前: 几毫秒就能红, 不用等十分钟的构建
 run(process.execPath, [patchGate, '--dsh', dsh], dsh)
