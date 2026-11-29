@@ -29,11 +29,11 @@ const EXTENSIONS = ['.ps1', '.mjs', '.py', '.sh']
  * `lw-` 设备与工作流 / `check-` 静态校验 / 其余是构建与产物那几类 (见 README 的分组)
  */
 const PREFIXES = [
-  'lw-', 'check-', 'pack-', 'zip-', 'push-', 'gen-', 'make-', 'vector-', 'apk-', 'host-',
+  'lw-', 'check-', 'build-', 'pack-', 'zip-', 'push-', 'gen-', 'make-', 'vector-', 'apk-', 'host-',
 ]
 
 /** 子目录里不按前缀管 (它们是同一件事的几半, 放在一起比多一个前缀清楚) */
-const PREFIX_EXEMPT_DIRS = ['lw-device/', 'ocr/']
+const PREFIX_EXEMPT_DIRS = ['lw-device/', 'ocr/', 'lib/']
 
 /**
  * `D:\apk` 根下允许出现的名字

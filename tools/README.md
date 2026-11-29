@@ -6,7 +6,8 @@
 ## 三条约定
 
 1. **命名**: 面向设备与工作流的用 `lw-<动作>.ps1|mjs|sh|py`; 静态校验的用 `check-<对象>.mjs|py`;
-   构建产物类的用 `pack-` / `zip-` / `push-` / `gen-` / `make-` / `vector-` / `apk-` / `host-` 开头
+   构建产物类的用 `pack-` / `zip-` / `push-` / `gen-` / `make-` / `vector-` / `apk-` / `host-` / `build-` 开头;
+   `lib/` 是 tools 自己的共享模块目录, 里面不按前缀管 (`lib/version.mjs` 被 `check-version-reader.mjs` import)
 2. **用法段**: 每个脚本开头都要有一段能看懂怎么调的字 (中文写 `用法:`, 英文写 `usage:`);
    PowerShell 的还要支持 `-Help` (打一遍用法就退出, 不干活)
 3. **落位**: 日志进 `logs\build\` 或 `logs\device\`, 截图进 `shots\`, 临时产物进 `.lwtmp\`。
