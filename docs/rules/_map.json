@@ -304,9 +304,9 @@
       "path": "Luwi/docs/rules/构建与推送.md",
       "title": "构建与验证（含推送 / 工位 / 后台 job）",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 构建与验证",
-      "sha256": "d627cf433b2f74864c71f6ab418714dc2da9d46ee49c9270ddcca30fef3d933f",
-      "bytes": 5542,
-      "lines": 51,
+      "sha256": "05146f2d7fc03890b1e533ae55ea2663dc458605feced09c290b681ae85cf0f5",
+      "bytes": 6675,
+      "lines": 60,
       "parts": [
         {
           "label": "## 构建与验证",

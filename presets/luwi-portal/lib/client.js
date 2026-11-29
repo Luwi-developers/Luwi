@@ -1163,7 +1163,11 @@ window.__ModuleLoader__.load({
       '.lwp-row[data-who="user"]{align-items:flex-end}',
       // 气泡 = dsh 的玻璃: 同一组 token, 同一条 0.5px 发丝描边 + 柔和投影 (`--dsw-elevation-panel`
       // 已经把描边算在里面)
-      '.lwp-bubble{max-width:86%;padding:9px 12px;white-space:pre-wrap;overflow-wrap:anywhere;border:0;',
+      // **气泡跟着句子收窄** (2026-11-29, 主人: "气泡的宽度应与句子宽度一致"): 只写 max-width 时
+      // `.lwp-row` 是列 flex 且没写 align-items, 交叉轴 auto -> stretch 到 86%, 连"早呀"也顶满一整条;
+      // width:fit-content 让气泡自己定宽 (user 行仍由 align-items:flex-end 贴右, `.lwp-fail` 那行是
+      // flex row, 这个 width 对它是空操作), 86% 仍只管长句的封顶
+      '.lwp-bubble{width:fit-content;max-width:86%;padding:9px 12px;white-space:pre-wrap;overflow-wrap:anywhere;border:0;',
       'border-radius:var(--dsw-radius-lg,16px);background:var(--lwp-glass-fill);',
       '-webkit-backdrop-filter:var(--lwp-glass-blur);backdrop-filter:var(--lwp-glass-blur);',
       'box-shadow:var(--dsw-elevation-panel)}',
@@ -1245,9 +1249,14 @@ window.__ModuleLoader__.load({
       'background:var(--dsw-alias-button-contrast-fill,rgba(15,23,42,.62));color:#fff;cursor:pointer}',
       '.lwp-attach-thumb[data-state="reading"] .lwp-attach-x{opacity:.5}',
       // 非图片文件: 一颗 chip (名字 + 大小 + 状态), 点一下撤掉
-      '#lwp-attach{font-size:12px;line-height:18px;padding:2px 10px;border-radius:999px;max-width:70vw;',
-      'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;',
+      '#lwp-attach{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:18px;',
+      'padding:2px 6px 2px 10px;border-radius:999px;max-width:70vw;cursor:pointer;',
       'color:var(--dsw-alias-label-secondary,#6b7280);background:rgba(15,23,42,.06)}',
+      '#lwp-attach .lwp-attach-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '#lwp-attach .lwp-attach-remove{flex:none;display:grid;place-items:center;width:16px;height:16px;',
+      'border:0;border-radius:50%;padding:0;background:transparent;color:inherit;opacity:.7;',
+      'font:inherit;font-size:13px;line-height:1}',
+      '@media (hover:hover){#lwp-attach .lwp-attach-remove:hover{opacity:1;background:rgba(15,23,42,.1)}}',
       '#lwp-attach[data-state="ready"]{color:var(--dsw-alias-state-business-primary,#3964fe);',
       'background:rgba(57,100,254,.12)}',
       '#lwp-attach[data-state="error"]{color:var(--dsw-alias-state-error-primary,#b91c1c);',
@@ -1326,9 +1335,15 @@ window.__ModuleLoader__.load({
       '@media (hover:hover){#lwp-preview .lwp-preview-close:hover{background:var(--dsw-alias-interactive-bg-hover)}}',
       '#lwp-preview .lwp-preview-body{flex:1;min-height:0;overflow:auto;padding:0 18px 16px}',
       // 图: 窗是固定大小的, 图就在那一块里居中 (不贴顶、也不把窗撑高)
-      '#lwp-preview .lwp-preview-body[data-kind="image"]{display:flex;align-items:center;',
-      'justify-content:center;padding:0 18px 18px}',
+      // **下面再跟一行详情** (2026-11-29 主人: 点待发里那张图要"图片详细弹窗"): 尺寸 · 大小,
+      // 于是改成竖排 —— figure 吃掉剩余高度, 图在 figure 里居中, 详情钉在底下
+      '#lwp-preview .lwp-preview-body[data-kind="image"]{display:flex;flex-direction:column;',
+      'align-items:stretch;gap:10px;padding:0 18px 18px}',
+      '#lwp-preview .lwp-preview-figure{flex:1;min-height:0;display:flex;align-items:center;',
+      'justify-content:center}',
+      '#lwp-preview .lwp-preview-body[data-kind="image"] .lwp-preview-note{flex:none;text-align:center}',
       '#lwp-preview .lwp-preview-body img{display:block;max-width:100%;max-height:100%;margin:0 auto;border-radius:12px}',
+      '#lwp-preview .lwp-preview-figure img{max-height:100%}',
       '#lwp-preview .lwp-preview-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;',
       'font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--dsw-alias-label-primary)}',
       '#lwp-preview .lwp-preview-note{font-size:12px;line-height:1.7;color:var(--dsw-alias-label-caption)}',
@@ -3682,6 +3697,41 @@ window.__ModuleLoader__.load({
       /* ── 预览窗 (2026-11-09 主人: "点击文件名后弹出预览窗口, 和权限选择窗口一样大小") ─── */
 
       /**
+       * 预览窗里那张图 + 底下一行详情 (2026-11-29 主人: 点待发里那张图要"图片详细弹窗")
+       *
+       * 详情取**真读数**: 尺寸等 `onload` 读到 `naturalWidth` / `naturalHeight` 才写, 大小取宿主交回来
+       * 的字节数 (`sizeText`); 两样都取不到就留空行, 不编一个数字
+       * @param src 已经能直接塞进 `img.src` 的那串 (data URL 或 `/lw-out/...`)
+       * @param bytes 这一份的字节数 (0 = 不知道)
+       */
+      function showPreviewImage(src, bytes) {
+        var figure = h('div', 'lwp-preview-figure')
+        var shown = document.createElement('img')
+        shown.alt = ''
+        var note = h('div', 'lwp-preview-note', sizeText(bytes) === '' ? '正在取…' : sizeText(bytes))
+        shown.onload = function () {
+          var bits = []
+          if (shown.naturalWidth > 0) bits.push(shown.naturalWidth + '×' + shown.naturalHeight)
+          var size = sizeText(bytes)
+          if (size !== '') bits.push(size)
+          note.textContent = bits.join(' · ')
+        }
+        shown.onerror = function () {
+          els.previewBody.textContent = ''
+          els.previewBody.removeAttribute('data-kind')
+          els.previewBody.appendChild(h('div', 'lwp-preview-note', '这张图现在取不到'))
+        }
+        shown.src = src
+        figure.appendChild(shown)
+        els.previewBody.textContent = ''
+        els.previewBody.removeAttribute('data-kind')
+        els.previewBody.appendChild(figure)
+        els.previewBody.appendChild(note)
+        // 图在固定大小的窗里居中, 详情钉在底下 (样式见 data-kind="image" 那几条)
+        els.previewBody.setAttribute('data-kind', 'image')
+      }
+
+      /**
        * 打开预览
        *
        * 尺寸照 `ReadyPermissionsDialog` 那一窗: 居中 / 左右各留 20dp / 高封 78% / 遮罩 40% 黑,
@@ -3701,28 +3751,11 @@ window.__ModuleLoader__.load({
         // 上一份可能是 Office (那一档会改内边距); 换一档就把它摘掉
         els.previewBody.removeAttribute('data-kind')
         if (src !== '') {
-          var shown = document.createElement('img')
-          shown.alt = ''
-          shown.src = src
-          shown.onerror = function () {
-            els.previewBody.textContent = ''
-            els.previewBody.appendChild(h('div', 'lwp-preview-note', '这张图现在取不到'))
-          }
-          els.previewBody.appendChild(shown)
-          els.previewBody.setAttribute('data-kind', 'image')
+          showPreviewImage(src, bytes)
         } else if (rel === '') {
           els.previewBody.appendChild(h('div', 'lwp-preview-note', '这一份没有留下路径, 打不开'))
         } else if (isImageName(name)) {
-          var img = document.createElement('img')
-          img.alt = ''
-          img.src = '/lw-out/' + rel
-          img.onerror = function () {
-            els.previewBody.textContent = ''
-            els.previewBody.appendChild(h('div', 'lwp-preview-note', '这个文件现在取不到'))
-          }
-          els.previewBody.appendChild(img)
-          // 图在固定大小的窗里居中 (样式见 data-kind="image" 那一条)
-          els.previewBody.setAttribute('data-kind', 'image')
+          showPreviewImage('/lw-out/' + rel, bytes)
         } else if (isTextName(name)) {
           var note = h('div', 'lwp-preview-note', '正在取…')
           els.previewBody.appendChild(note)
@@ -7539,11 +7572,16 @@ window.__ModuleLoader__.load({
           showNote('先开一场对话', true)
           return
         }
-        // 这一趟是普通附件 (2.8.1 #13): 宿主读、宿主落进 `lw-in/`, 落好的那几份再经 [picked] 交回来
-        call('portalPickMode', 'file')
+        // 一行读数: "点了 `+` 没弹选择器" 得能分清是没进 JS、还是 WebView 没回调 (2026-11-29 真机)
+        console.log('[luwi-portal] pick request, file')
         // 这一下以前是静默的: WebView 不回调就没有任何反应 (落实表 #35)
         armPickWatch()
+        // **先点再报模式** (2026-11-29 真机修): `call` 是同步 JsInterface 往返, host 正在回话 / 正在
+        // 流式输出时它会把这一拍拖到几百毫秒之后, 而 Chromium 只认"用户手势"那几秒 —— click 晚了
+        // 选择器就不弹 (主人报的「点图片没有弹窗」). `+` 这一档的模式本来就是 file ([PICK_MODE_FILE]),
+        // `onShowFileChooser` 取到的还是它; 这一报只是显式写回去, 于是"点贴纸之前报 sticker"照样覆盖
         els.file.click()
+        call('portalPickMode', 'file')
       }
 
       /** 一个文件多少大, 说人话 */
@@ -7835,6 +7873,11 @@ window.__ModuleLoader__.load({
           attachTap(one)
         }
         box.appendChild(x)
+        // 点缩略图主体 = 打开图片详情窗 (2026-11-29 主人); 撤掉只认角上那颗 `×`
+        box.onclick = function (event) {
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+          previewAttach(one)
+        }
         return box
       }
 
@@ -7854,19 +7897,60 @@ window.__ModuleLoader__.load({
         return ''
       }
 
-      /** 非图片文件那一颗 chip (名字 + 大小 + 状态), 点一下撤掉 */
+      /** 非图片文件那一颗 chip (名字 + 大小 + 状态), 点主体看预览, 点角上 `×` 撤掉 */
       function attachChip(one) {
         var size = sizeText(one.bytes)
         var label = one.name + (size === '' ? '' : ' · ' + size)
         if (one.status === 'reading') label += ' · 读着…'
-        else if (one.status === 'error') label += ' · 没成, 点一下撤掉'
-        else label += ' ×'
-        var chip = h('span', null, label)
+        else if (one.status === 'error') label += ' · 没成'
+        var chip = h('span')
         chip.id = 'lwp-attach'
         chip.setAttribute('data-state', one.status)
         chip.title = one.status === 'error' ? one.error : (one.path === '' ? one.name : one.path)
-        chip.onclick = function () { attachTap(one) }
+        chip.appendChild(h('span', 'lwp-attach-name', label))
+        var x = h('button', 'lwp-attach-remove', '×')
+        x.type = 'button'
+        x.setAttribute('aria-label', '撤掉 ' + String(one.name || '附件'))
+        x.onclick = function (event) {
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+          attachTap(one)
+        }
+        chip.appendChild(x)
+        // 点主体 = 打开预览窗 (2026-11-29 主人: "其它文件也一样") —— 以前这一颗是"点一下就撤掉",
+        // 撤掉的入口现在统一成角上那颗 `×` (与缩略图同一处)
+        chip.onclick = function (event) {
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+          previewAttach(one)
+        }
         return chip
+      }
+
+      /**
+       * 点一下待发那一份: 打开预览窗 (2026-11-29 主人: "点击输入框里已选择的图片要能够有图片详细弹窗",
+       * 非图片也一样)
+       *
+       * 图那一档直接拿缩略图用过的 `src` (落过盘走 `/lw-out/in/<名字>`, 还在读的走 data URL) ——
+       * 预览与缩略图一定是同一份字节; 别的档照文件名交给 [openPreview] 分四路
+       * @param one `attach` 数组里那一条
+       */
+      function previewAttach(one) {
+        if (!one || typeof one !== 'object') return
+        var name = String(one.name || baseNameOf(one.path || '') || '这一份')
+        var bytes = Number(one.bytes) || 0
+        if (one.kind === 'image') {
+          console.log('[luwi-portal] preview attach ' + name + ' (' + one.status + ')')
+          openPreview({ name: name, bytes: bytes, src: attachSrc(one), rel: '' })
+          return
+        }
+        if (one.status === 'ready' && typeof one.path === 'string' && one.path !== '') {
+          console.log('[luwi-portal] preview attach ' + name + ' (' + one.status + ')')
+          openPreview({ name: name, bytes: bytes, rel: 'in/' + encodeURIComponent(name) })
+          return
+        }
+        // 还在读 / 没落盘: 没有可打开的东西, 照实说一句 (不静默)
+        showNote(one.status === 'error'
+          ? (one.error === '' ? '这一份没进来' : one.error)
+          : '这一份还在读, 等一下', true)
       }
 
       /** 点一颗读数: 撤掉这个文件 */

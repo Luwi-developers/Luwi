@@ -496,7 +496,9 @@ check('文件字节给页面走拦截器 (页面 fetch /file, 不塞大字符串
 check('外壳与门户那一窗同尺寸 (78% 屏高 / 圆角 28 / 左右 20dp)',
   /HEIGHT_PERCENT = 78/.test(preview) && /CARD_CORNER_DP = 28/.test(preview) && /MARGIN_DP = 20/.test(preview))
 check('球的 `+` 与门户同一个落盘 (LwIn.put), 且是多选', /OpenMultipleDocuments/.test(pickActivity)
-  && /LwIn\.put\(root, name, bytes\)/.test(pickActivity) && /LwIn\.put\(Workspace\.resolve\(context\)\.directory/.test(bridge))
+  // #56 起 `LwIn.put` 的来源是必填 `Origin`: 球这条走 PICKER (也进挑选台账, 云 OCR 读得到)
+  && /LwIn\.put\(root, name, bytes, LwIn\.Origin\.PICKER\)/.test(pickActivity)
+  && /LwIn\.put\(Workspace\.resolve\(context\)\.directory/.test(bridge))
 check('附件从那个透明 Activity 交回服务 (一份内存队列)', /object BallPicks/.test(picks) && /BallPicks\.bind/.test(overlay))
 check('发出去那一句带附件段 (与门户逐字相同), 桌面对话那一格去掉它',
   /BallAttach\.block\(picks\.map \{ it\.path \}\)/.test(overlay) && /BallAttach\.strip\(outgoing\)/.test(overlay))

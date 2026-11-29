@@ -121,6 +121,11 @@ nextTask + router 的 checks) 摆在同一屏上
   `ComposerAttachments`: 圆角 16 / `object-fit:cover` / `pointer:coarse` 时常显), 非图片文件是一颗
   「名字 · 大小 · 状态」chip; 顺序就是挑选 / 点的顺序, `reading` 有扫光、`error` 红描边, 全部 ready
   才允许发 (上限 6 个不变)
+- **点待发那一份 = 预览窗, 撤掉只认 `×`** (2026-11-29 主人: "点击输入框里已选择的图片要能够有图片
+  详细弹窗", 非图片也一样): 缩略图与 chip 的主体都接 `previewAttach` —— 图直接拿缩略图用过的那串
+  `attachSrc` (落过盘走 `/lw-out/in/<名字>`, 还在读的走 data URL), 别的档照文件名交给 `openPreview`
+  分四路; 撤掉的入口统一成角上那颗 `×` (chip 那颗是 `lwp-attach-remove`)。**图片那一档底下多一行
+  详情**: `1080×2460 · 2.9 MB`, 尺寸只认 `onload` 读到的 `naturalWidth/Height`, 取不到就不写
 - **点表情 = 进待发栏** (2026-11-10 主人确认): `stageSticker` 先 push 占位再取字节 (连点几张顺序
   不翻), 落 `lw-in/` 后变成一颗 ready 的缩略图, 面板随即收起; **不再点一下就发**, 发不发由那颗发送钮
   说了算。发送时仍走 `attachLines()` 那一段 (`read_image` 打开), 与图片同一条路
@@ -150,7 +155,19 @@ nextTask + router 的 checks) 摆在同一屏上
 - **玻璃**: 气泡 / 抽屉 / 菜单都用 PC 上 dsh 那一组 token —— `--dsw-menu-surface-fill`
   (`#fcfdfeb3`) + `--dsw-menu-backdrop-filter` (`blur(40px) saturate(150%)`) + `--dsw-elevation-panel`,
   只写变量、后面跟同值字面量兜底。输入卡不玻璃 (dsh 的输入卡本来就不是)
+- **气泡跟着句子收窄** (2026-11-29, 主人: "气泡的宽度应与句子宽度一致"): `.lwp-row` 是列 flex 而只有
+  user 行写了 `align-items:flex-end`, 所以只写 `max-width:86%` 时 assistant / error 的气泡会被交叉轴
+  stretch 到 86% —— 短句也顶满一整条。`.lwp-bubble` 自己加 `width:fit-content` 定宽, 86% 退回只当长句
+  的封顶; `.lwp-fail` 那一行是 flex row, 这个 width 对它是空操作。判据 `check-luwi-portal` 第三十六节
 - **顶条不显示会话标题** (2026-11-08 主人): 只剩 `Luwi` + 账本那一句 (`球的场 剩 N 分`)
+- **发送钮的窗口兜底认 `contains`, 不认 `target`** (2026-11-29 真机): 按钮被置 disabled 之后 pointerup
+  不再送到它身上, 所以在 window 捕获阶段补一条兜底; 但捕获**先于**按钮自己的监听器跑 —— 无条件
+  `endSendPress('cancel')` 会把正常点击的 `pressed` 先清掉, 按钮随即判 'ignore', `send()` 一次都不进来
+  (屏上"点发送没反应"、一条日志都没有)。判定还必须写在 `els.send.contains(event.target)` 上: 手指点到
+  的是按钮里那枚 `<svg>`, 真机 `target` 是 svg / path 而不是按钮本身。轻点 = queue, 按住 550 ms = steer
+- **点 `+` 先 `click()` 再 `call('portalPickMode')`** (2026-11-29 真机): `call` 是同步 JsInterface 往返,
+  host 正在回话时它把这一拍拖过 Chromium 的用户手势窗口 —— 选择器就不弹 (主人报的「点图片没有弹窗」)。
+  `+` 这一档的模式本来就是 `PICK_MODE_FILE`, `onShowFileChooser` 取到的还是它
 
 
 

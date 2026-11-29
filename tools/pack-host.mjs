@@ -8,12 +8,13 @@
  * what `scripts/release/verify-packed-install.ts` exercises in upstream CI - so this script
  * drives exactly that and leaves a plain, symlink-free `node_modules` behind
  *
- * usage: node tools/pack-host.mjs --dsh <checkout> --out <dir> [--install] [--skip-build] [--tavern-root <dir>]
+ * usage: node tools/pack-host.mjs --dsh <checkout> --out <dir> [--install] [--skip-build] [--force-lock]
+ *        [--tavern-root <dir>]
  */
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
@@ -368,6 +369,106 @@ function cleanBuildOutputs(root) {
   console.log(`pack-host: removed ${String(removed)} stale build output(s) under ${root}`)
 }
 
+/**
+ * 构建锁: 同一棵 dsh 检出上只许有一份 pack-host 在跑 (2026-11-29, 2.8.1 #57)
+ *
+ * 病根不在源码: 每一份 pack-host 都先 `cleanBuildOutputs(dsh)` 把 dsh 检出里每个 `lib/` 删掉, 再跑
+ * `scripts/build.ts`。两份同时跑时, 后起的那份把先起那份正在读的 `lib/` 删掉, 先起那份的 aggregate
+ * check 就报 TS6305 / TS2307, 客户端那一趟还缺 `brand-font.css` —— 那不是红, 是两份在互相清产物
+ *
+ * **锁的键是检出, 不是 `--out`**: 抢的是检出里那棵 `lib/`, 而同一棵检出会被几个工位同时用 (工位里的
+ * `third_party/deepseek-harness` 是指向主检出的 Junction, 实测如此) —— 按 out 去锁的话, 两份 out 不同的
+ * pack-host 照样互清。锁文件落在 `<dsh>/.dsh-build/pack-host.lock`: 那是检出自己的忽略目录
+ * (`.gitignore` 第 41 行, 已经放着 `client-build-environment.json`), 写进去不脏树
+ */
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    // 信号 0 什么也不送, 只问"这个 pid 还在不在"
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // Windows 上对别人的进程会抛 EPERM, 那也是"还在"; 只有 ESRCH 才是真的没了
+    return error?.code !== 'ESRCH'
+  }
+}
+
+/** 读锁的主人; 没有锁、或者锁写坏了 (写到一半被杀) 都返回 null */
+function readBuildLock(lock) {
+  if (!existsSync(lock)) return null
+  try {
+    const holder = JSON.parse(readFileSync(lock, 'utf8'))
+    return typeof holder?.pid === 'number' ? holder : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 取锁, 抢不到就当场拒绝, 并且登记 `process.exit` 上的释放
+ *
+ * **"拿到没拿到"由文件系统说了算, 不由读-判-写决定**: 创建用 `writeFileSync(lock, data, { flag: 'wx' })`
+ * —— 锁在就 EEXIST, 于是同一毫秒起跑的两份里只有一份真的写进去, 另一份被挡回来再重读去判"拦我的是谁"。
+ * 早先那版是普通写入: 两份都能读成"没人持锁", 后写的那份把前一份的 pid 盖掉, 前一份在 exit 里又把自己
+ * 的锁删掉 —— 于是两份同时动 `lib/`, 正是这把锁要防的那件事
+ *
+ * 三条出路写在拒绝文案里: 等那一份跑完 / 确认无人在构建后删掉锁文件 / 加 `--force-lock` 硬闯。最后
+ * 那条是给"pid 被复用成别人的活进程, 于是永远报 another build holds"那种死局留的 —— 判定只看 pid 活
+ * 不活, 看不出那个 pid 是不是当初的 pack-host
+ *
+ * @param dsh - dsh 检出, 锁就压在它自己的 `.dsh-build/` 下
+ * @param out - 这一份要写的 host 树, 只记进锁里给人看
+ * @param force - `--force-lock`: 有人持锁也照闯 (会打一行 warn 把持锁者点名)
+ */
+function acquireBuildLock(dsh, out, force) {
+  const lock = join(dsh, '.dsh-build', 'pack-host.lock')
+  const payload = `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), out }, null, 2)}\n`
+  const describe = (holder) => holder === null
+    ? ''
+    : ` (pid ${String(holder.pid)}, started ${String(holder.startedAt)}, out ${String(holder.out)})`
+  /** 只在第一次看到某个持锁者时打一行: 抢锁循环里会反复读到同一个 pid */
+  let announced = null
+  const announce = (holder) => {
+    if (holder === null || holder.pid === announced) return
+    announced = holder.pid
+    if (force) console.warn(`pack-host: taking the lock by --force-lock ${lock}${describe(holder)}`)
+    else if (!isProcessAlive(holder.pid)) console.warn(`pack-host: taking over the stale lock ${lock}${describe(holder)} (that pid is gone)`)
+  }
+  mkdirSync(dirname(lock), { recursive: true })
+  announce(readBuildLock(lock))
+  // 8 次够用了: 每次重试都意味着有人在这几毫秒里又把锁放回去, 一直抢不到就是现场有别的东西在打架
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      writeFileSync(lock, payload, { flag: 'wx' })
+      break
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error
+      const holder = readBuildLock(lock)
+      if (holder !== null && isProcessAlive(holder.pid) && !force) {
+        throw new Error(
+          `pack-host: another build holds ${lock}${describe(holder)}; two pack-host runs delete each other's lib/ outputs.`
+            + ' Wait for it to finish, or - when nobody is really building - delete that file or rerun with --force-lock',
+        )
+      }
+      if (attempt >= 8) {
+        throw new Error(`pack-host: could not take ${lock} after ${String(attempt)} attempts; some other run keeps recreating it`)
+      }
+      announce(holder)
+      rmSync(lock, { force: true })
+    }
+  }
+  process.on('exit', () => {
+    const current = readBuildLock(lock)
+    // 别人接手了 (只可能发生在我们已经死掉、pid 被复用时): 不是我们的锁, 别删
+    if (current !== null && current.pid !== process.pid) return
+    try {
+      rmSync(lock, { force: true })
+    } catch {
+      // 锁只是提醒: 删不掉时下一趟会把它当残留锁接手, 不该因此把这一趟判红
+    }
+  })
+}
+
 /** Every tarball under one directory, keyed by the package name it declares, plus the exact
  * dependency pins those manifests repeat. The pins let the install reuse one hoisted copy where
  * npm would otherwise nest a copy under every dependent (see the zod note below). */
@@ -478,12 +579,14 @@ const { values } = parseArgs({
     out: { type: 'string' },
     install: { type: 'boolean', default: false },
     'skip-build': { type: 'boolean', default: false },
+    // 有人在持锁也照闯: 只给"pid 被复用成别人的活进程"那种死局用, 见 [acquireBuildLock]
+    'force-lock': { type: 'boolean', default: false },
     'tavern-root': { type: 'string' },
   },
   allowPositionals: false,
 })
 if (values.dsh === undefined || values.out === undefined) {
-  throw new Error('usage: node tools/pack-host.mjs --dsh <checkout> --out <dir> [--install] [--skip-build]')
+  throw new Error('usage: node tools/pack-host.mjs --dsh <checkout> --out <dir> [--install] [--skip-build] [--force-lock]')
 }
 
 const dsh = resolve(values.dsh)
@@ -495,6 +598,9 @@ if (values['tavern-root'] !== undefined && !withTavern) {
   throw new Error(`--tavern-root ${tavernRoot} is not a directory`)
 }
 if (!existsSync(join(dsh, 'pnpm-workspace.yaml'))) throw new Error(`${dsh} is not a dsh checkout`)
+// 取锁放在最前面 (见 [acquireBuildLock]): 抢不到就在几毫秒内报出来, 不用等十分钟的 install / build
+// 才发现"另一份 pack-host 正在清同一棵树的 lib/"。锁压在检出自己身上, 所以 --out 不同的那一份也挡得住
+acquireBuildLock(dsh, out, values['force-lock'])
 // patch.md 第 5/6/7/8 组是安卓能跑的前提 (2026-11-10: 0.2.2 换基座冲掉过一次, 症状是 `spawn bash
 // EACCES`)。放在 install/build 之前: 几毫秒就能红, 不用等十分钟的构建
 run(process.execPath, [patchGate, '--dsh', dsh], dsh)
@@ -510,11 +616,25 @@ if (values.install) {
 
 // The pack step refuses artifacts that were not produced by an official client build, so the
 // build profile is not optional here even though a plain `pnpm run build` would boot locally
+//
+// **拆两趟 (2026-11-29, 2.8.1 #57)**: 以前是完整 scope 一趟跑完 —— artifacts 与 host/client 两个
+// aggregate check 在同一张图里并行, 而 check 的 `tsc -p` 读的是同一趟正在写的 `lib/`; 另一份 pack-host
+// 只要在这时候 `cleanBuildOutputs(dsh)`, check 就报 TS6305 / TS2307, 客户端那一趟还缺 `brand-font.css`
+// (读数见 [acquireBuildLock])。拆成 artifacts → check 两趟之后, check 读的是**已经跑完的**那一棵, 再有
+// 第二份 pack-host 也由锁挡在门外
+//
+// `--scope check` **不能带 `--profile`** (`parseBuildArguments` 会 throw); `client-build record` 由
+// artifacts 那趟写, check 那趟既不删也不改 (见 dsh 的 scripts/build.ts 里那两个 return 之前的分支)
 if (!values['skip-build']) {
   cleanBuildOutputs(dsh)
   dropOrphanPackages(dsh)
   // 原生 bundler 偶发崩溃时补跑一次 (见 [runRetryOnNativeCrash]): 这一趟不重试, 一次失败就白等十分钟
-  runRetryOnNativeCrash(process.execPath, ['--import', 'tsx/esm', 'scripts/build.ts', '--profile', 'official'], dsh)
+  runRetryOnNativeCrash(
+    process.execPath,
+    ['--import', 'tsx/esm', 'scripts/build.ts', '--profile', 'official', '--scope', 'artifacts'],
+    dsh,
+  )
+  runRetryOnNativeCrash(process.execPath, ['--import', 'tsx/esm', 'scripts/build.ts', '--scope', 'check'], dsh)
 }
 
 const packs = {}
