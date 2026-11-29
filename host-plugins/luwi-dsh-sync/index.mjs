@@ -3131,21 +3131,14 @@ function applyInner(ctx, config = {}) {
     logger,
   })
 
-  // --- 2026-11-22 (2026-11-29 改成自适应节拍): `adb reverse` 那条管子自己看着办 (电脑那一侧)
+  // --- 2026-11-22: `adb reverse` 那条管子自己看着办 (电脑那一侧)
   //
   // 手机里存的是回环口 (`peer.url = http://127.0.0.1:63560/`), 而电脑每次重启 dsh 都换一个
   // 随机端口; reverse 指旧了口, 手机上就是「电脑没连上 … (fetch failed)」, 电脑这边毫无动静。
   // 这里做两件事, 都只在电脑 (controller=false) + Windows + 通道开着时发生:
-  //   ① 挂载那一趟**当场**跑一次修补脚本 (电脑重启就对应这一趟);
-  //   ② 之后按状态自己挑节拍: 还拿不到电脑端口 / 刚修过 / 没修成 → `REVERSE_FAST_SECONDS` 后再看;
-  //      稳住了 → 每 `peer.reverseCheckSeconds` (缺省 10 s) 看一眼。adb 掉线重连之后
-  //      reverse 会整张消失, 靠②补回来。
-  //
-  // 2026-11-29 主人: "有没有一劳永逸的办法, 每次都要手动连接". 老节拍是固定 60 s, 而桌面宿主的
-  // 端口是 `--port 0` (每趟随机), 挂载第一拍经常还没有 `webServer.port` (拿到 0) —— 于是要干等
-  // 一分钟, 人就自己去跑脚本了. 有了快拍, 重启后最坏是"2 s 一拍把它拨正", 之后 10 s 一守.
-  /** 快拍 (秒): 端口还没定 / 刚修过 / 没修成 时的复核间隔 */
-  const REVERSE_FAST_SECONDS = 2
+  //   ① 挂载那一趟**跑一次**修补脚本 (电脑重启就对应这一趟);
+  //   ② 之后每 `peer.reverseCheckSeconds` (缺省 60 s) 读一次 `adb reverse --list`, 指错了就修,
+  //      最多试三次 (1 s / 2 s 退避)。adb 掉线重连之后 reverse 会整张消失, 靠②补回来。
   const reverseState = {
     enabled: false,
     devicePort: 63560,
@@ -3209,9 +3202,9 @@ function applyInner(ctx, config = {}) {
     const devicePort = Number.isInteger(reverseRaw.reverseDevicePort) && reverseRaw.reverseDevicePort > 0
       ? reverseRaw.reverseDevicePort
       : 63560
-    const checkSeconds = Number.isFinite(reverseRaw.reverseCheckSeconds) && reverseRaw.reverseCheckSeconds >= REVERSE_FAST_SECONDS
+    const checkSeconds = Number.isFinite(reverseRaw.reverseCheckSeconds) && reverseRaw.reverseCheckSeconds >= 10
       ? reverseRaw.reverseCheckSeconds
-      : 10
+      : 60
     // pwsh 不一定在 PATH 上 (桌面宿主由 shell-env 起子进程); 优先用 PW7 的绝对路径
     const pwshBin = existsSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe')
       ? 'C:\\Program Files\\PowerShell\\7\\pwsh.exe'
@@ -3220,68 +3213,37 @@ function applyInner(ctx, config = {}) {
     if (enabled) {
       ctx.effect(() => {
         let stopped = false
-        let timer = null
-        let logged = ''
-        /** 同一句只记一次 (快拍下 2 s 一条会把日志刷满) */
-        const logOnce = (line, level = 'warn') => {
-          if (line === logged) return
-          logged = line
-          if (typeof logger[level] === 'function') logger[level](line)
-        }
-        /** 排下一拍; seconds 至少 1 s */
-        function schedule(seconds) {
+        const tick = async (why) => {
           if (stopped) return
-          if (timer !== null) clearTimeout(timer)
-          timer = setTimeout(() => { void tick('poll') }, Math.max(1000, Math.round(seconds * 1000)))
-        }
-        /** 看一趟: 端口未知就快拍重问, 指错/断了就修, 修完快拍复核, 稳了按 checkSeconds 守 */
-        async function tick(why) {
-          if (stopped) return
-          if (timer !== null) { clearTimeout(timer); timer = null }
           const pcPort = dshPortNow()
           reverseState.pcPort = pcPort
-          // 宿主还没 listen (`--port 0` 那一趟): 快拍再问, 不占一分钟的节拍
-          if (pcPort <= 0) {
-            schedule(REVERSE_FAST_SECONDS)
-            return
-          }
-          let result
-          try {
-            result = await repairReverse({
-              devicePort,
-              pcPort,
-              readEntries: async () => {
-                const answer = await runQuiet(adb, ['reverse', '--list'], 10000)
-                return parseReverseList(answer.stdout)
-              },
-              repair: async () => {
-                const answer = await runQuiet(pwshBin, ['-NoProfile', '-File', script, '-Port', String(pcPort)], 30000)
-                return { ok: answer.ok, error: answer.error }
-              },
-            })
-          } catch (thrown) {
-            result = { ok: false, attempts: 0, error: messageOf(thrown) }
-          }
-          if (stopped) return
+          if (pcPort <= 0) return
+          const result = await repairReverse({
+            devicePort,
+            pcPort,
+            readEntries: async () => {
+              const answer = await runQuiet(adb, ['reverse', '--list'], 10000)
+              return parseReverseList(answer.stdout)
+            },
+            repair: async () => {
+              const answer = await runQuiet(pwshBin, ['-NoProfile', '-File', script, '-Port', String(pcPort)], 30000)
+              return { ok: answer.ok, error: answer.error }
+            },
+          })
           reverseState.lastAt = Date.now()
           reverseState.ok = result.ok
           reverseState.attempts = result.attempts
           reverseState.error = result.error ?? ''
           if (!result.ok) {
-            logOnce(`peer: adb reverse ${devicePort} -> ${pcPort} is still stale after ${result.attempts} attempt(s): ${reverseState.error}`, 'error')
+            logger.error(`peer: adb reverse ${devicePort} -> ${pcPort} is still stale after ${result.attempts} attempt(s): ${reverseState.error}`)
           } else if (result.attempts > 0) {
-            logged = ''
             logger.info(`peer: repaired the adb reverse ${devicePort} -> ${pcPort} (${why}, ${result.attempts} attempt(s))`)
           }
-          // 刚修过 (attempts>0) 要复核一次; 没修成也要快点再试; 稳了才回到慢节拍
-          schedule(result.ok && result.attempts === 0 ? checkSeconds : REVERSE_FAST_SECONDS)
         }
-        // ① 电脑重启 (插件挂载) 那一趟当场修一次; ② 之后由 tick 自己排下一拍
+        // ① 电脑重启 (插件挂载) 那一趟先修一次; ② 之后按间隔自检
         void tick('mount')
-        return () => {
-          stopped = true
-          if (timer !== null) { clearTimeout(timer); timer = null }
-        }
+        const timer = setInterval(() => { void tick('poll') }, checkSeconds * 1000)
+        return () => { stopped = true; clearInterval(timer) }
       }, `${PLUGIN_NAME}.reverse-repair`)
     }
   }
