@@ -38,7 +38,8 @@ const PREFIX_EXEMPT_DIRS = ['lw-device/', 'ocr/']
 /**
  * `D:\apk` 根下允许出现的名字
  *
- * 这份表就是工作区 `AGENTS.md` 的目录地图 —— 多出来的名字意味着有个脚本在根下开了新目录
+ * 这份表就是工作区目录地图的正本 —— 多出来的名字意味着有个脚本在根下开了新目录
+ * (文案在 `D:\apk\docs\rules\目录地图.md`, 改表要两边一起对)
  */
 const ALLOWED_ROOT_NAMES = new Set([
   // 工具链 (不要动)
