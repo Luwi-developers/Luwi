@@ -56,4 +56,43 @@ class ProjectPathTest {
         )
         assertNull("不在 app-projects 下就没有工作区", ProjectPath.workspaceOf(File("/sdcard/DSH/Luwi/hello")))
     }
+
+    // 2.8.1 #56: 可移动卷 (卷 id 是 4+4 十六进制) 与共享存储同级, 都由前缀这一层判
+    @Test
+    fun removableVolumeIsAcceptedAsAWorkspacePrefix() {
+        assertNull(ProjectPath.workspacePrefixProblem("/storage/1234-ABCD/DSH"))
+        assertNull(ProjectPath.workspacePrefixProblem("/storage/1234-ABCD/DSH/Luwi"))
+        assertNull("共享存储照旧", ProjectPath.workspacePrefixProblem("/sdcard/DSH"))
+        assertNull("emulated 根照旧", ProjectPath.workspacePrefixProblem("/storage/emulated/0/DSH"))
+    }
+
+    @Test
+    fun volumeIdThatIsNotFourPlusFourIsRefused() {
+        listOf(
+            "/storage/1234/DSH",
+            "/storage/12345-ABCD/DSH",
+            "/storage/ZZZZ-ABCD/DSH",
+            "/storage/1234-ABCDE/DSH",
+        ).forEach {
+            assertNotNull("[$it] 卷 id 不对就该拒", ProjectPath.workspacePrefixProblem(it))
+        }
+    }
+
+    @Test
+    fun traversalSegmentsAreRefusedBeforeAnyFilesystemLookup() {
+        listOf(
+            "/sdcard/DSH/../etc",
+            "/storage/1234-ABCD/DSH/./x",
+            "/sdcard/./DSH",
+        ).forEach {
+            assertNotNull("[$it] 带 . 或 .. 段就该拒", ProjectPath.workspacePrefixProblem(it))
+        }
+    }
+
+    @Test
+    fun otherPrefixesStillHaveNoWayIn() {
+        listOf("/etc", "/storage", "/storage/other/DSH", "/sdcard0/DSH").forEach {
+            assertNotNull("[$it] 不在四档里就该拒", ProjectPath.workspacePrefixProblem(it))
+        }
+    }
 }

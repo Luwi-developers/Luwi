@@ -3372,7 +3372,7 @@ const TOOLS = [
         type: 'string',
         required: true,
         description: 'init | meta | icon | status | toolchain | create | build | install | logs | screen | preview | back',
-        enum: ['init', 'meta', 'icon', 'status', 'toolchain', 'create', 'build', 'install', 'logs', 'screen', 'preview', 'back'],
+        enum: ['init', 'meta', 'icon', 'status', 'toolchain', 'create', 'build', 'install', 'logs', 'screen', 'preview', 'back', 'roots'],
       },
       project: {
         type: 'string',

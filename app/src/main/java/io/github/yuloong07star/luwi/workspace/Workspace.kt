@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.Settings
 import android.util.Log
 import java.io.File
@@ -41,6 +42,14 @@ object Workspace {
 
         /** The app sandbox, always available and invisible to everything else */
         Sandbox,
+
+        /**
+         * A removable volume (`/storage/XXXX-XXXX`), 2.8.1 #56
+         *
+         * Listed beside the three above rather than replacing them: a forge project may live on a
+         * card, and the panel lets a person pick which root the project belongs to
+         */
+        External,
     }
 
     /**
@@ -80,6 +89,46 @@ object Workspace {
         Log.i(TAG, "workspace ${sandbox.absolutePath} (${Kind.Sandbox})")
         return Root(sandbox, Kind.Sandbox)
     }
+
+    /**
+     * Every root a workspace may live on, in the order the panel lists them (2.8.1 #56)
+     *
+     * Shared storage first because that is where a person expects to find the folder, then the
+     * app's media directory, the sandbox, and finally any removable volume the device reports -
+     * a card or an OTG stick. Duplicates are folded by canonical path, so the primary emulated
+     * volume (`/storage/emulated/0`) is not listed twice as both shared and external
+     * @param context context whose volumes and directories are enumerated.
+     * @returns the candidates, each proven writable only when asked (`writableNow`).
+     */
+    fun all(context: Context): List<Root> {
+        val said = LinkedHashMap<String, Root>()
+        fun keep(root: Root) {
+            val key = try {
+                root.directory.canonicalPath
+            } catch (_: Exception) {
+                root.directory.absolutePath
+            }
+            said.putIfAbsent(key, root)
+        }
+        @Suppress("DEPRECATION")
+        val shared = File(Environment.getExternalStorageDirectory(), NAME)
+        keep(Root(shared, Kind.Shared))
+        @Suppress("DEPRECATION")
+        context.getExternalMediaDirs()?.firstOrNull()?.let { keep(Root(File(it, NAME), Kind.Media)) }
+        keep(Root(File(context.filesDir, NAME), Kind.Sandbox))
+        val storage = context.getSystemService(StorageManager::class.java)
+        storage?.storageVolumes?.forEach { volume ->
+            val directory = volume.directory ?: return@forEach
+            @Suppress("DEPRECATION")
+            val primary = Environment.getExternalStorageDirectory().absolutePath
+            if (volume.isPrimary || directory.absolutePath == primary) return@forEach
+            keep(Root(File(directory, NAME), Kind.External))
+        }
+        return said.values.toList()
+    }
+
+    /** Whether this root accepts files right now (creates it first, as `resolve` does) */
+    fun writableNow(root: Root): Boolean = writable(root.directory)
 
     /**
      * Ask the system for the all-files access this app cannot request as a runtime permission
