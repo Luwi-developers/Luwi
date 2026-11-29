@@ -44,6 +44,7 @@ const bridge = await read('app/src/main/java/io/github/yuloong07star/luwi/channe
 const path = await read('app/src/main/java/io/github/yuloong07star/luwi/forge/ProjectPath.kt')
 const workspace = await read('app/src/main/java/io/github/yuloong07star/luwi/workspace/Workspace.kt')
 const pathTest = await read('app/src/test/java/io/github/yuloong07star/luwi/forge/ProjectPathTest.kt')
+const devConsole = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/DevConsoleActivity.kt')
 /**
  * 文档 23 (`23-2.8.1-开发台与工坊.md`) 那一份
  *
@@ -513,6 +514,22 @@ check(
     'traversalSegmentsAreRefusedBeforeAnyFilesystemLookup',
     'otherPrefixesStillHaveNoWayIn',
   ].every((name) => pathTest.includes(name)),
+  true,
+)
+check(
+  '开发台空态那颗「换个存储位置」在, 且按可移除卷决定能不能点',
+  [
+    /dev_action_pick_root/.test(devConsole),
+    /pickRoot\.isEnabled = removable > 0/.test(devConsole),
+    /fun chooseRoot\(\)/.test(devConsole),
+    /\.current"\)\.writeText\(dir\.absolutePath\)/.test(devConsole),
+  ],
+  [true, true, true, true],
+)
+check(
+  '三个新字符串两种语言都在',
+  ['dev_action_pick_root', 'dev_action_pick_root_none', 'dev_pick_root_empty']
+    .every((key) => stringsEn.includes(`name="${key}"`) && stringsZh.includes(`name="${key}"`)),
   true,
 )
 
