@@ -84,6 +84,7 @@ import io.github.yuloong07star.luwi.channel.ChannelSetting
 import io.github.yuloong07star.luwi.channel.Funnel
 import io.github.yuloong07star.luwi.channel.LwOcr
 import io.github.yuloong07star.luwi.channel.NotificationSetting
+import io.github.yuloong07star.luwi.channel.OcrConfig
 import io.github.yuloong07star.luwi.channel.RemoteBackend
 import io.github.yuloong07star.luwi.channel.RouteState
 import io.github.yuloong07star.luwi.channel.ScreenshotBudget
@@ -7202,7 +7203,10 @@ private fun openSoundSettings(context: Context) {
 @Composable
 private fun OcrRows() {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var working by remember { mutableStateOf(false) }
+    // 云端那一档的开关 (2.8.1 #55): 落 `$DSH_HOME/lw/ocr.json`, 缺省关
+    var cloud by remember { mutableStateOf(OcrConfig.cloudOn(context)) }
     val backend = LwOcr.backend
     // label 与 note 来自模型那一侧 (桥也把它们交给工具), 所以它们不是这一页的字符串, 只有那一圈
     // 说明文字跟着资源走
@@ -7221,6 +7225,23 @@ private fun OcrRows() {
             .padding(horizontal = UiSpacing.Large, vertical = UiSpacing.Medium),
     ) {
         Text(text = stringResource(R.string.settings_ocr_backend, unit))
+        // 云 OCR (2.8.1 #55): 一行说明 + 一颗开关。缺省关, 打开之后**只有主人自己挑过的那一份**
+        // (那个 `+` 落进 `lw-in/` 的文件) 才可能被送到云端; 读屏那三档无论开关如何都留在本机
+        SwitchPreference(
+            title = stringResource(R.string.settings_ocr_cloud),
+            summary = stringResource(R.string.settings_ocr_cloud_summary),
+            checked = cloud,
+            onCheckedChange = { on ->
+                cloud = OcrConfig.choose(context, on).cloud
+                Toast.makeText(
+                    context,
+                    context.getString(
+                        if (cloud) R.string.settings_ocr_cloud_on else R.string.settings_ocr_cloud_off,
+                    ),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+        )
         if (LwOcr.note.isNotEmpty()) {
             Text(text = LwOcr.note, modifier = Modifier.padding(top = UiSpacing.Medium))
         }

@@ -46,6 +46,17 @@ class LwPrivilegedService(private val context: Context?) : Binder() {
      */
     private val touchRecord = LwTouchRecord()
 
+    /**
+     * 主人亲手挑过的那几份 (2.8.1 #55, 评审 B1)
+     *
+     * **进程内存, 不落盘**: 重启之后表是空的, 想用云端就再挑一次 —— 这是方案 3.1 接受的代价, 换来的是
+     * 同 uid 的进程没法再靠"往一个 jsonl 里追加一行"伪造凭证
+     */
+    private val ledger = PickLedger()
+
+    /** 出网的准入 (台账 + 开关 + 每小时预算 + 一次性票), 与 [ledger] 同一份内存 */
+    private val admission = OcrAdmission(ledger)
+
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean =
         when (code) {
             LwServiceProtocol.DESTROY -> {
@@ -285,6 +296,35 @@ class LwPrivilegedService(private val context: Context?) : Binder() {
                 }
                 writeInt(result.code)
                 writeString(result.output)
+            }
+
+            // 挑选台账与云端 OCR 的准入 (2.8.1 #55): 两样都只活在这个进程的内存里, 重启即清空 ——
+            // 这是 B1/B2 那两条评审的落法 (旧做法把凭证写在应用私有的 jsonl 里, 同 uid 的进程能 append)
+            LwServiceProtocol.PICK_REMEMBER -> answering(data, reply) {
+                val sha = data.readString().orEmpty()
+                val path = data.readString().orEmpty()
+                writeInt(if (ledger.remember(sha, path)) 1 else 0)
+            }
+
+            LwServiceProtocol.PICK_QUERY -> answering(data, reply) {
+                val sha = data.readString().orEmpty()
+                writeInt(if (ledger.holds(sha)) 1 else 0)
+            }
+
+            LwServiceProtocol.OCR_ADMIT -> answering(data, reply) {
+                val sha = data.readString().orEmpty()
+                val cloud = data.readInt() == 1
+                val grant = admission.admit(sha, cloud)
+                if (!grant.admitted) Log.w(TAG, "a cloud OCR was refused: ${grant.reason}")
+                writeInt(if (grant.admitted) 1 else 0)
+                writeString(grant.ticket)
+                writeString(grant.reason)
+            }
+
+            LwServiceProtocol.OCR_SPEND -> answering(data, reply) {
+                val ticket = data.readString().orEmpty()
+                val sha = data.readString().orEmpty()
+                writeInt(if (admission.spend(ticket, sha)) 1 else 0)
             }
 
             else -> super.onTransact(code, data, reply, flags)
