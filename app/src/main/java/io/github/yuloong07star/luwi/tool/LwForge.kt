@@ -3,6 +3,7 @@ package io.github.yuloong07star.luwi.tool
 import android.content.Context
 import io.github.yuloong07star.luwi.channel.LwForgeExec
 import io.github.yuloong07star.luwi.channel.PrivilegedChannel
+import io.github.yuloong07star.luwi.channel.ScreenState
 import io.github.yuloong07star.luwi.channel.VirtualScreen
 import io.github.yuloong07star.luwi.forge.ForgeIcon
 import io.github.yuloong07star.luwi.forge.ForgePlan
@@ -11,13 +12,15 @@ import io.github.yuloong07star.luwi.forge.ProjectPath
 import io.github.yuloong07star.luwi.host.DshHost
 import io.github.yuloong07star.luwi.plugin.CompanionApk
 import io.github.yuloong07star.luwi.workspace.Workspace
+import java.io.File
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 
 /**
  * 手机应用工坊的那一层 (2.8.1): 模型能调的十几个动作, 一个都不碰命令行
@@ -48,6 +51,14 @@ internal object LwForge {
     /** 设置页那一行「工具链」与 `op=status` 共用的一句话 */
     fun toolchainLine(context: Context): String = DevToolchain.status(context)
 
+    /**
+     * 开发屏叫什么
+     *
+     * 屏可以有多块之后 (2.8.1 #52) 「开发」面板那两档 ("开没开" / "关掉") 只能按名字认: 别人开着
+     * 「看片」那块屏时, 那颗钮不该变成「关闭开发台」, 更不该把人家那块一起收掉
+     */
+    const val DEV_SCREEN_NAME = "开发台"
+
     /** 设置页那一行「连接开发台」与 `op=status` 共用的一句话 */
     /**
      * 开发台那一行**只读系统里的装没装** —— 这一个对象跑在特权进程 (shell uid) 里, 而开发台的
@@ -64,8 +75,8 @@ internal object LwForge {
     fun openConsole(context: Context): String {
         val service = PrivilegedChannel.ensure()
             ?: return "建虚拟屏要特权通道: " + (PrivilegedChannel.state().error ?: "没有原因")
-        val previous = VirtualScreen.screens.firstOrNull()
-        val screen = VirtualScreen.create(name = "开发台")
+        val before = VirtualScreen.screens.size
+        val screen = VirtualScreen.create(name = DEV_SCREEN_NAME)
             ?: return "虚拟屏没建起来: ${VirtualScreen.lastError ?: "没有原因"}"
         val launched = runCatching {
             val (code, output) = service.launch(
@@ -77,9 +88,9 @@ internal object LwForge {
             )
             "exit $code" + if (output.isBlank()) "" else " (${output.trim().take(120)})"
         }.getOrElse { it.message ?: it.javaClass.simpleName }
-        saveScreen(context, screen.displayId, "")
-        val replaced = previous?.let { " (换掉了 ${it.label})" }.orEmpty()
-        return "开发屏 ${screen.displayId} 建好了$replaced; 开发台: $launched"
+        saveScreen(context, screen, "")
+        // 2026-11-24 (2.8.1 #52): 建新屏不再关掉任何一块, 所以这里说的是"又开了一块", 不是"换掉了谁"
+        return "开发屏 ${screen.displayId} 建好了 (现在一共 ${before + 1} 块); 开发台: $launched"
     }
 
     /** 桥方法: 一条一条落到这里 */
@@ -97,10 +108,51 @@ internal object LwForge {
         "screen" -> screen(context, request)
         "preview" -> preview(context, request)
         "back" -> back(context)
+        // 2.8.1 #56: 这台机器上能放工坊项目的四个根 (共享存储 / 媒体目录 / 沙盒 / 可移动卷)
+        "roots" -> roots(context)
         else -> throw IllegalArgumentException(
             "op has to be one of init, meta, icon, status, logs, toolchain, create, build, install, screen," +
-                " preview, back, not \"$op\"",
+                " preview, back, roots, not \"$op\"",
         )
+    }
+
+    /**
+     * 2.8.1 #56: 列出所有可用的工坊根, 每个带 kind / writable / projects
+     *
+     * 与 `Workspace.all` 同一份顺序; 可移动卷没有插卡时就一个都没有, 不会凭空造一个
+     */
+    private fun roots(context: Context): JsonObject {
+        val rows = Workspace.all(context).map { root ->
+            val writable = try {
+                Workspace.writableNow(root)
+            } catch (_: Exception) {
+                false
+            }
+            val projects = File(root.directory, ProjectPath.PARENT)
+                .listFiles()
+                ?.count { it.isDirectory } ?: 0
+            Triple(root, writable, projects)
+        }
+        val lines = rows.map { (root, writable, projects) ->
+            "${root.directory.absolutePath} · ${root.kind.name.lowercase()} · " +
+                "writable=$writable · projects=$projects"
+        }
+        return buildJsonObject {
+            put("count", rows.size)
+            put("roots", buildJsonArray {
+                rows.forEach { (root, writable, projects) ->
+                    add(
+                        buildJsonObject {
+                            put("path", root.directory.absolutePath)
+                            put("kind", root.kind.name.lowercase())
+                            put("writable", writable)
+                            put("projects", projects)
+                        },
+                    )
+                }
+            })
+            put("text", lines.joinToString("\n"))
+        }
     }
 
     // ---- 项目面 -------------------------------------------------------------------------------
@@ -345,8 +397,8 @@ internal object LwForge {
         if (meta == null) return text(problem)
         val service = PrivilegedChannel.ensure()
             ?: return text("建虚拟屏要特权通道: " + (PrivilegedChannel.state().error ?: "没有原因"))
-        val previous = VirtualScreen.screens.firstOrNull()
-        val screen = VirtualScreen.create(name = "开发台")
+        val before = VirtualScreen.screens.size
+        val screen = VirtualScreen.create(name = DEV_SCREEN_NAME)
             ?: return text("虚拟屏没建起来: ${VirtualScreen.lastError ?: "没有原因"}")
         // 开发屏读的是 `app-projects/.current` 这一行; 建屏前先把它写成这个项目
         val pushed = runCatching {
@@ -363,11 +415,11 @@ internal object LwForge {
             )
             "exit $code" + if (output.isBlank()) "" else " (${output.trim().take(120)})"
         }.getOrElse { it.message ?: it.javaClass.simpleName }
-        saveScreen(context, screen.displayId, project.absolutePath)
-        val replaced = previous?.let { " (换掉了 ${it.label})" }.orEmpty()
+        saveScreen(context, screen, project.absolutePath)
         return text(
-            "开发屏 ${screen.displayId} 建好了$replaced; 开发台: $launched; 项目: $pushed\n" +
-                "看在 Luwi 上面那块预览, 构建时它会跟着 .lwforge/progress.json 走",
+            "开发屏 ${screen.displayId} 建好了 (现在一共 ${before + 1} 块, 别的屏照旧在跑);" +
+                " 开发台: $launched; 项目: $pushed\n" +
+                "看在 Luwi 上面那块预览 (面板里点它的名字就切过去), 构建时它会跟着 .lwforge/progress.json 走",
         )
     }
 
@@ -384,7 +436,13 @@ internal object LwForge {
         }
         val service = PrivilegedChannel.ensure()
             ?: return text("拉应用要特权通道: " + (PrivilegedChannel.state().error ?: "没有原因"))
-        val displayId = savedScreen(context) ?: VirtualScreen.create(name = "开发台")?.displayId
+        // 先认这个项目的开发屏, 认不到再退到最近记着的那一块, 一块都没有才现建
+        val displayId = savedScreen(context, project.absolutePath)
+            ?: savedScreen(context, null)
+            ?: VirtualScreen.create(name = DEV_SCREEN_NAME)?.let { made ->
+                saveScreen(context, made, project.absolutePath)
+                made.displayId
+            }
         if (displayId == null) return text("没有可用的开发屏, 先 op=screen 一次")
         val launched = runCatching {
             val (code, output) = service.launch(
@@ -400,13 +458,22 @@ internal object LwForge {
     }
 
     private fun back(context: Context): JsonObject {
-        val displayId = savedScreen(context)
-        clearScreen(context)
-        if (displayId == null) return text("没有记着的开发屏")
+        val target = savedScreens(context).lastOrNull { record ->
+            val displayId = record.optInt("displayId", -1)
+            displayId > 0 && VirtualScreen.screens.any { it.displayId == displayId }
+        }
+        if (target == null) {
+            // 账上那几块都不在了: 这本账已经没有意义, 清掉
+            clearScreens(context)
+            return text("没有记着的开发屏")
+        }
+        val displayId = target.optInt("displayId", -1)
         val screen = VirtualScreen.screens.firstOrNull { it.displayId == displayId }
-            ?: return text("屏 $displayId 已经不在了")
+        if (screen == null) return text("屏 $displayId 已经不在了")
+        // 只掉点名那一块: 别的屏 (可能正跑着别的东西) 一个都不动
+        forgetScreen(context, displayId)
         VirtualScreen.release(screen)
-        return text("收掉开发屏 $displayId")
+        return text("收掉开发屏 $displayId, 还剩 ${VirtualScreen.screens.size} 块虚拟屏")
     }
 
     // ---- 小件 ---------------------------------------------------------------------------------
@@ -445,32 +512,97 @@ internal object LwForge {
         }
     }
 
+    /**
+     * 开发屏的账: `$DSH_HOME/lw/dev/screen.json`
+     *
+     * 2026-11-24 (2.8.1 #52) 起它是一份**清单** (`{v:2, screens:[{displayId,name,project,at}]}`): 屏可以
+     * 有多块之后, 工程 A 与工程 B 各自的开发屏都得记着 —— 只留一条的话, 打开 B 就把 A 那条盖掉, 回头
+     * `op=preview` 会把 A 的成品拉到 B 的屏上
+     *
+     * 老文件 (`{displayId, project, at}` 那条单槽写法) 读一次就迁进清单, 迁完照新形状写回
+     */
     private fun stateFile(context: Context): File =
         File(File(context.filesDir, DshHost.HOME_DIR), "lw/dev/screen.json")
 
-    private fun saveScreen(context: Context, displayId: Int, project: String) {
+    /** 记一块开发屏: 同一个 displayId 只留一条, 别的原样留着 */
+    private fun saveScreen(context: Context, screen: ScreenState, project: String) {
+        val records = savedScreens(context).filterNot { it.optInt("displayId", -1) == screen.displayId }
+        val json = JSONObject()
+            .put("v", 2)
+            .put(
+                "screens",
+                JSONArray().also { array ->
+                    records.forEach { array.put(it) }
+                    array.put(
+                        JSONObject()
+                            .put("displayId", screen.displayId)
+                            .put("name", screen.label)
+                            .put("project", project)
+                            .put("at", System.currentTimeMillis()),
+                    )
+                },
+            )
+        writeState(context, json)
+    }
+
+    /** 账上那几块, 按记下来的先后 (认不出的行直接跳过) */
+    private fun savedScreens(context: Context): List<JSONObject> {
         val file = stateFile(context)
-        file.parentFile?.mkdirs()
-        runCatching {
-            file.writeText(
+        if (!file.isFile) return emptyList()
+        val json = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return emptyList()
+        val rows = runCatching { json.optJSONArray("screens") }.getOrNull()
+        if (rows == null) {
+            // 单槽时代那一份: 一条就够, 它记的就是唯一那块屏
+            val displayId = json.optInt("displayId", -1)
+            if (displayId <= 0) return emptyList()
+            return listOf(
                 JSONObject()
                     .put("displayId", displayId)
-                    .put("project", project)
-                    .put("at", System.currentTimeMillis())
-                    .toString(),
+                    .put("name", "开发台")
+                    .put("project", json.optString("project"))
+                    .put("at", json.optLong("at")),
             )
         }
+        return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+            .filter { it.optInt("displayId", -1) > 0 }
     }
 
-    private fun savedScreen(context: Context): Int? {
-        val file = stateFile(context)
-        if (!file.isFile) return null
-        val json = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return null
-        return json.optInt("displayId", -1).takeIf { it > 0 }
+    /**
+     * 账上最近那块**还活着**的屏的 displayId
+     *
+     * @param project 给了就只认这个项目的开发屏, null 认任意一块 —— 屏可能已经被人关掉了, 所以
+     *   一律对一次现在还活着的清单, 认不到的记录不交出去 (不然 `op=preview` 会往一个死 id 上拉应用)
+     */
+    private fun savedScreen(context: Context, project: String?): Int? {
+        val live = VirtualScreen.screens
+        return savedScreens(context).lastOrNull { record ->
+            val displayId = record.optInt("displayId", -1)
+            val owner = record.optString("project")
+            (project == null || owner == project) && live.any { it.displayId == displayId }
+        }?.optInt("displayId", -1)
     }
 
-    private fun clearScreen(context: Context) {
+    /** 只删一条 (释放了哪一块就划掉哪一条) */
+    private fun forgetScreen(context: Context, displayId: Int) {
+        val kept = savedScreens(context).filterNot { it.optInt("displayId", -1) == displayId }
+        if (kept.isEmpty()) {
+            clearScreens(context)
+            return
+        }
+        writeState(
+            context,
+            JSONObject().put("v", 2).put("screens", JSONArray().also { array -> kept.forEach { array.put(it) } }),
+        )
+    }
+
+    private fun clearScreens(context: Context) {
         runCatching { stateFile(context).delete() }
+    }
+
+    private fun writeState(context: Context, json: JSONObject) {
+        val file = stateFile(context)
+        file.parentFile?.mkdirs()
+        runCatching { file.writeText(json.toString()) }
     }
 
     /** 给 `PrivilegedBridge` 用的一句话回执 */

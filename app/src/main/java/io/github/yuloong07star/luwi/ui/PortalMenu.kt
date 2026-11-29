@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import io.github.yuloong07star.luwi.R
 import io.github.yuloong07star.luwi.channel.PreviewControl
+import io.github.yuloong07star.luwi.channel.ScreenState
 import io.github.yuloong07star.luwi.channel.VirtualScreen
 import io.github.yuloong07star.luwi.sync.SyncSetting
 import org.json.JSONArray
@@ -45,6 +46,10 @@ internal object PortalMenu {
         val on: Boolean = false,
         val enabled: Boolean = true,
         val children: List<Item> = emptyList(),
+        /** 行尾那枚小字 (2.8.1 #F6): 空串 = 不画 */
+        val badge: String = "",
+        /** 要不要留一格缩略 (2.8.1 #F6): 只有正在看的那一块留 */
+        val thumb: Boolean = false,
     )
 
     /** 抽屉里那一份现算的清单; 顺带写进回执 */
@@ -62,6 +67,9 @@ internal object PortalMenu {
     }
 
     private fun items(context: Context): List<Item> {
+        // 2026-11-26 审查 blocker: 面板自己也要对一次账 —— 以前只有桥的 `screen`（lw_screen）会
+        // reconcile, 于是特权进程重启之后, 抽屉里那几行还是死的 (点「释放」什么都不发生)
+        VirtualScreen.reconcile()
         val selected = VirtualScreen.selected
         val screens = VirtualScreen.screens
         val sync = SyncSetting.snapshot(context)
@@ -70,27 +78,37 @@ internal object PortalMenu {
         )
         val screensItem = Item(
             id = "screens",
-            title = "虚拟屏",
-            // 2026-11-17 主人: 触摸控制收进这一层; 屏名与那行"接受控制"的刹车撤掉
-            // (同一时刻只一块屏, 名字与刹车都不必在这里点)
+            // 2026-11-24 (2.8.1 #52): 头顶那一行带块数 —— 屏可以有多块之后, "现在几块"本身就是读数
+            title = ScreenMenu.headline(
+                screens.size,
+                context.getString(R.string.screen_menu_title),
+                context.getString(R.string.screen_menu_count),
+            ),
+            // 2026-11-17 主人: 触摸控制收进这一层; 2026-11-24 每块屏各两行 (选中 / 释放)
             children = buildList {
                 if (screens.isEmpty()) {
                     add(Item(id = "none", title = "还没有已创建的虚拟屏", enabled = false))
                 }
-                // "现在这块画面能不能摸"要边看边切, 所以放在这一层第一条
+                ScreenMenu.rows(screens, selected?.displayId ?: -1).forEach { row ->
+                    add(
+                        Item(
+                            id = row.id,
+                            title = row.title,
+                            summary = row.summary,
+                            on = row.on,
+                            enabled = row.enabled,
+                            badge = row.badge,
+                            thumb = row.thumb,
+                        ),
+                    )
+                }
+                // "现在这块画面能不能摸"要边看边切, 所以放在这一层 (屏那几行之后)
                 add(
                     Item(
                         id = "touch",
                         title = "虚拟屏触摸控制",
                         summary = "禁用以避免误操作",
                         on = PreviewControl.allowed,
-                    ),
-                )
-                add(
-                    Item(
-                        id = "screen-release",
-                        title = "释放虚拟屏",
-                        enabled = selected != null,
                     ),
                 )
                 // 减号收掉的窗从这里叫回来 (窗收得干净, 界面上不留把手)
@@ -137,31 +155,58 @@ internal object PortalMenu {
         ).filter { it.enabled }
     }
 
+    /**
+     * 点了一行: 执行
+     *
+     * 2026-11-24 审查 blocker: 屏那两行是按前缀认的 (`screen-` / `screen-release-`), 而
+     * `screen-window` 也以 `screen-` 开头 —— 前缀那条 `when` 排前面时, 小窗那一行会被它接住,
+     * `displayIdOf` 认不出「window」于是静默什么都不做 (小窗开关像是死的)。所以**先按整串认**(空态 /
+     * 小窗 / 触摸 / 菜单那几件), 剩下的才当屏那两行: 一条 id 只可能落到一处
+     */
     private fun run(context: Context, id: String) {
-        when {
-            id == "screens" || id == "none" -> Unit
-            id == "screen-release" -> VirtualScreen.selected?.let { VirtualScreen.release(it, byUser = true) }
-            id == "screen-window" -> ScreenWindow.hidden = !ScreenWindow.hidden
-            id == "touch" -> PreviewControl.set(context, !PreviewControl.allowed)
+        when (id) {
+            "screens", "none" -> Unit
+            "screen-window" -> ScreenWindow.hidden = !ScreenWindow.hidden
+            "touch" -> PreviewControl.set(context, !PreviewControl.allowed)
             // 页面那一行「开发」(排在探索下面) 走这里: 落一个掷标, 由 HostScreen 弹原生面板
-            id == "dev" -> PortalAsk.ask(PortalAsk.Target.DEV)
-            id == "sync" -> PortalTerminal.open(context)
-            id == "tavern" -> PortalAsk.ask(PortalAsk.Target.TAVERN)
+            "dev" -> PortalAsk.ask(PortalAsk.Target.DEV)
+            "sync" -> PortalTerminal.open(context)
+            "tavern" -> PortalAsk.ask(PortalAsk.Target.TAVERN)
             // 与球菜单那一条同一句: 方向由页面报上来的 `PortalState.open` 决定
-            id == "portal" -> PortalState.run?.invoke(
+            "portal" -> PortalState.run?.invoke(
                 if (PortalState.open) {
                     "window.__LUWI_PORTAL__ && window.__LUWI_PORTAL__.hide()"
                 } else {
                     "window.__LUWI_PORTAL__ && window.__LUWI_PORTAL__.show()"
                 },
             )
-            id == "feedback" -> PortalAsk.ask(PortalAsk.Target.FEEDBACK)
-            id == "settings" -> PortalAsk.ask(PortalAsk.Target.SETTINGS)
+            "feedback" -> PortalAsk.ask(PortalAsk.Target.FEEDBACK)
+            "settings" -> PortalAsk.ask(PortalAsk.Target.SETTINGS)
+            // 2026-11-24 (2.8.1 #52): 屏那几行按 displayId 点名 —— 释放只掉那一块, 选中只换预览
+            else -> {
+                val released = ScreenMenu.displayIdOf(id, ScreenMenu.RELEASE)
+                val chosen = ScreenMenu.displayIdOf(id, ScreenMenu.SELECT)
+                when {
+                    released != null -> onScreen(released) { screen ->
+                        VirtualScreen.release(screen, byUser = true)
+                    }
+                    chosen != null -> onScreen(chosen) { screen -> VirtualScreen.toggle(screen) }
+                }
+            }
         }
     }
 
     // 2026-11-21: 这里原来那个 `toggleSync` 撤了 —— 终端那一行改成"打开终端那一页",
     // 开关本身只在设置页那一段翻 (改完仍要重启 host 才生效, 那一段自己会做)
+
+    /**
+     * 屏那两行 (按 displayId 认出来的那个数) 里的一行动作: 找到那一块, 交给 [block]
+     *
+     * 那一块已经不在 (别处刚关掉) 就什么都不做 —— 面板下一拍会画新清单, 不能拿一个过期的号去关屏
+     */
+    private fun onScreen(displayId: Int, block: (ScreenState) -> Unit) {
+        VirtualScreen.screens.firstOrNull { it.displayId == displayId }?.let(block)
+    }
 
     private fun encode(items: List<Item>): String {
         val array = JSONArray()
@@ -175,6 +220,8 @@ internal object PortalMenu {
         put("summary", item.summary)
         put("on", item.on)
         put("enabled", item.enabled)
+        if (item.badge.isNotEmpty()) put("badge", item.badge)
+        if (item.thumb) put("thumb", true)
         if (item.children.isNotEmpty()) put("children", JSONArray().also { kids ->
             item.children.forEach { kids.put(encodeItem(it)) }
         })

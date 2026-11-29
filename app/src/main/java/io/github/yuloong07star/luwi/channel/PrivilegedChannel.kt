@@ -110,6 +110,14 @@ object PrivilegedChannel {
         null
     }
 
+    /**
+     * The service this process already holds, or null — **never connects one**
+     *
+     * 与 [ensure] 分开是为了那些"顺手问一句"的地方 (`VirtualScreen.reconcile` 的对账): 列个清单不该因为
+     * 通道断了就等一次 spawn, 而 `ensure` 恰恰会起一个 —— 那一下动辄几秒, 还可能在会话页面上卡住一拍
+     */
+    fun current(): LwServiceProxy? = live()
+
     /** Read the current state without connecting anything */
     fun state(): ChannelState {
         val current = live()
@@ -228,8 +236,24 @@ object PrivilegedChannel {
         backend = route.connector.backend
         activeRoute = route
         lastError = null
+        // 开关推给那边 (2.8.1 #56): 它刚起来时那一格是"没推过 = 关", 推一次才可能走云端
+        pushCloudSwitch(connected)
         Log.i(TAG, "$label connected")
         return connected
+    }
+
+    /**
+     * 把云 OCR 的开关推给特权进程 (2.8.1 #56)
+     *
+     * 写路只有两条: 这里 (每次连接建成) 与设置页翻那一格时 (`SettingsScreen`)。**失败不改连接结果** ——
+     * 那边于是当关着, 云端 OCR 退回本地那条路, 通道本身一动都不动
+     */
+    private fun pushCloudSwitch(service: LwServiceProxy) {
+        val app = application ?: return
+        val on = OcrConfig.cloudOn(app)
+        runCatching { service.setCloudSwitch(on) }.onFailure {
+            Log.w(TAG, "the cloud switch was not pushed; cloud OCR stays local until the next connect", it)
+        }
     }
 
     /**

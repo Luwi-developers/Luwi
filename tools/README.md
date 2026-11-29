@@ -6,11 +6,12 @@
 ## 三条约定
 
 1. **命名**: 面向设备与工作流的用 `lw-<动作>.ps1|mjs|sh|py`; 静态校验的用 `check-<对象>.mjs|py`;
-   构建产物类的用 `pack-` / `zip-` / `push-` / `gen-` / `make-` / `vector-` / `apk-` / `host-` 开头
+   构建产物类的用 `pack-` / `zip-` / `push-` / `gen-` / `make-` / `vector-` / `apk-` / `host-` / `build-` 开头;
+   `lib/` 是 tools 自己的共享模块目录, 里面不按前缀管 (`lib/version.mjs` 被 `check-version-reader.mjs` import)
 2. **用法段**: 每个脚本开头都要有一段能看懂怎么调的字 (中文写 `用法:`, 英文写 `usage:`);
    PowerShell 的还要支持 `-Help` (打一遍用法就退出, 不干活)
 3. **落位**: 日志进 `logs\build\` 或 `logs\device\`, 截图进 `shots\`, 临时产物进 `.lwtmp\`。
-   **不许在 `D:\apk` 根下新开一个目录** —— 根目录只放工具链与入口 (见工作区 `AGENTS.md`)
+   **不许在 `D:\apk` 根下新开一个目录** —— 根目录只放工具链与入口 (见 `D:\apk\docs\rules\目录地图.md`)
 
 ## 一、静态校验 (不需要设备, 也不花模型的钱)
 
@@ -149,4 +150,4 @@ python tools/check-bare-percent.py
 node tools/check-tools.mjs
 ```
 
-更常用的那几条 (编译、出包、装机、截图、logcat) 走工作区入口 `D:\apk\dev.ps1`, 见工作区 `AGENTS.md`
+更常用的那几条 (编译、出包、装机、截图、logcat) 走工作区入口 `D:\apk\dev.ps1`, 见 `D:\apk\docs\rules\入口速查.md`

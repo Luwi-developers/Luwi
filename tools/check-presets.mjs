@@ -120,6 +120,10 @@ expect(card.includes('小鲸鱼'), '人格卡里应该写着小鲸鱼')
 expect(card.length >= 1500, `人格卡太短 (${card.length} 字), 不像一张卡`)
 expect(card.length <= 20000, `人格卡太长 (${card.length} 字), 超过 lw_persona 的 20000 字上限`)
 expect(preset.includes('# lw-preset:'), 'preset-luwi 缺少 `# lw-preset:` 版本标记 (老机器收不到正文更新)')
+// 2026-11-28: 「一个 turn 至少一条」被模型读成「每个 step 至少一条」—— step 1 说完, step 2 又补一句
+// (`lw/out` 每轮 2 行). 这条义务撤掉, 换成"说完就够"; 两条一起钉, 免得只删不加又回到"整轮不说话"
+expect(!preset.includes('至少一条'), 'persona 不该再要求「一个 turn 至少一条」: 模型会把每个 step 当一轮, 第二轮就多一句')
+expect(preset.includes('说完就够') && preset.includes('不算'), 'persona 第 13 条要写「说完就够 … 回执之后那一步不算新的一轮」')
 
 // ④ 工具表与 explore 逐行一致
 const marker = '          - id: agent-instructions'

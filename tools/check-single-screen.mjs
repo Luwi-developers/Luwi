@@ -1,17 +1,19 @@
 /**
- * 虚拟屏"同一时刻只允许一块"的判据
+ * 虚拟屏"一次能开几块"的判据
  *
- * 这条限制有两层实现 (应用那一侧先关旧再建, 特权那一侧最后一道闸), 还有两处把它说给模型听的地方
- * (工具描述与建屏答案)。任何一处漂开, 现象都是"能开出第二块屏"或"模型以为旧屏还在" —— 都是
- * 一次误操作就能踩到的, 而它们在真机上要开着 Shizuku 才验证得了
+ * **文件名是旧账**: 2.8.0 时这一层是单槽 ("同一时刻只允许一块"), 判据量的是那两层闸。2026-11-24
+ * (2.8.1 #52, 主人: "允许 luwi 使用多个虚拟屏, 数量与名字要显示在虚拟屏面板上") 之后单槽撤了, 于是
+ * 这个文件改成量新口径的三层:
  *
- * 这里量的是源码与工具定义, 不需要设备:
+ *   1. 特权侧建屏**不关任何一块**, 只到上限才拒 (`LwVirtualDisplay.create`)
+ *   2. 应用侧建屏**追加**, 名单只加不减; 释放按 displayId 只掉一块 (`VirtualScreen` + `ScreenRoster`)
+ *   3. 桥的建屏答案报"现在一共几块", 不再有"被替换的是哪一块"
+ *   4. 插件把这条规则说给模型听 (`lw_screen_create` 的描述与建屏答案)
  *
- *   1. 特权侧建屏前真的先放掉已有的每块屏
- *   2. 应用侧的建屏路径先关本地状态, 再把唯一那块屏落进列表
- *   3. 桥的建屏答案带着"被替换的是哪一块"
- *   4. 插件把这条规则写进 `lw_screen_create` 的描述, 并在答案里念出来
- *   5. 模型可以省略 displayId (省略时补手里那块), 但事件订阅不补 (省略等于全看)
+ * 另外几条与屏无关、但一直在这一层盯着的: 帧源的 usage 位与预览间隔、虚拟屏不走特权侧 `screencap`、
+ * 主页那条错误只弹一次、以及 displayId 一律可以省略 (事件订阅除外)
+ *
+ * 真机读数不在这一层: 这里量的是源码与工具定义, 不需要设备
  *
  * 用法: node tools/check-single-screen.mjs
  * 退出码: 0 = 每一条都成立; 1 = 有失败项 (逐条印出文件与原因)
@@ -43,30 +45,87 @@ const check = (() => {
 
 const source = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
-/* ── 源码: 两层闸都在 ───────────────────────────────────────────────────── */
+/* ── 源码: 单槽撤掉之后的两层 ───────────────────────────────────────────── */
 
 const display = source('../app/src/main/java/io/github/yuloong07star/luwi/channel/LwVirtualDisplay.kt')
 const virtual = source('../app/src/main/java/io/github/yuloong07star/luwi/channel/VirtualScreen.kt')
+const roster = source('../app/src/main/java/io/github/yuloong07star/luwi/channel/ScreenRoster.kt')
 const bridge = source('../app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt')
 const capture = source('../app/src/main/java/io/github/yuloong07star/luwi/channel/LwCapture.kt')
 const frames = source('../app/src/main/java/io/github/yuloong07star/luwi/channel/FrameCache.kt')
 
+/** 一个 Kotlin 函数那一段 (从 `fun name(` 到下一个 `fun `), 只看这一个函数里有什么 */
+const between = (text, from, to) => {
+  const start = text.indexOf(from)
+  const end = text.indexOf(to)
+  return start < 0 || end <= start ? '' : text.slice(start, end)
+}
+
+const createDisplay = between(display, 'fun create(', 'fun resize(')
 check.run(
-  '特权侧: 建屏前先把已有的屏全放掉 (最后一道闸)',
-  /screens\.isNotEmpty\(\)[\s\S]{0,200}?releaseAll\(\)/.test(display),
-  'LwVirtualDisplay.create() 里要有 "if (screens.isNotEmpty()) releaseAll()"',
+  '特权侧: 建屏不再关掉已有的屏 (单槽撤掉)',
+  createDisplay !== '' && !createDisplay.includes('releaseAll()'),
+  'LwVirtualDisplay.create() 里不许再出现 releaseAll(): 建一块不该动别的块',
 )
 check.run(
-  '应用侧: 建屏时先关旧屏的本地状态, 再建新的',
-  virtual.includes('closeLocal(old, byUser = false, replaced = true)')
-    && virtual.includes('screens = listOf(screen)'),
-  'VirtualScreen.create() 要 closeLocal(...) 之后把列表换成单元素 listOf(screen)',
+  '特权侧: 到上限就拒, 不静默挤掉',
+  createDisplay.includes('screens.size >= ScreenRoster.MAX_SCREENS'),
+  'LwVirtualDisplay.create() 要拿 ScreenRoster.MAX_SCREENS 当最后一道闸',
+)
+check.run(
+  '特权侧: 建好的屏进名单 (追加)',
+  createDisplay.includes('screens[id] = Screen(name, made)'),
+  '建屏那句之后要把它记进 screens (锁里), 否则 release(displayId) 找不到它',
+)
+
+const createApp = between(virtual, 'fun create(', 'fun resize(')
+check.run(
+  '应用侧: 建屏是追加, 不替换',
+  createApp.includes('ScreenRoster.withAdded(screens, screen)') && !createApp.includes('listOf(screen)'),
+  'VirtualScreen.create() 要 screens = ScreenRoster.withAdded(screens, screen), 不能再落成单元素那一份',
+)
+check.run(
+  '应用侧: 建屏前先问上限 (到顶时给一句能照做的话)',
+  createApp.includes('ScreenRoster.capacityProblem(screens, building)'),
+  'VirtualScreen.create() 要在调特权通道之前问一次 capacityProblem (在建的那几块也算进去)',
+)
+check.run(
+  '应用侧: 释放按 displayId 只掉那一块',
+  virtual.includes('screens = ScreenRoster.without(screens, screen.displayId)'),
+  'closeLocal 要 by displayId 从名单里去掉, 不是清空重来',
+)
+check.run(
+  '应用侧: 建屏的尺寸与 resize 同一道闸 (手写的数不许直接交给系统)',
+  createApp.includes('requireSize(pixelsWide, "width")')
+    && createApp.includes('requireSize(pixelsHigh, "height")'),
+  'VirtualScreen.create() 建之前要过 requireSize —— 以前只有 resize 有这一道',
+)
+check.run(
+  '应用侧: 谁关的记在 ClosedBy 上 (人 / agent / 对账发现没了)',
+  virtual.includes('closeLocal(screen, if (byUser) ClosedBy.USER else ClosedBy.AGENT)')
+    && virtual.includes('closeLocal(it, ClosedBy.LOST)'),
+  '对账发现的那几块记 LOST, 与"人关的 / agent 关的"分开说',
+)
+check.run(
+  '名单三条算术都在纯函数里 (追加 / 只去一块 / 上限那句话)',
+  roster.includes('fun withAdded(') && roster.includes('fun without(') && roster.includes('fun capacityProblem(')
+    && roster.includes('const val MAX_SCREENS = 4'),
+  'ScreenRoster 要同时有 withAdded / without / capacityProblem 与 MAX_SCREENS = 4',
+)
+check.run(
+  '桥: 建屏答案报"现在一共几块", 不再有 replaced',
+  between(bridge, '"create" ->', '"screen" ->').includes('put("count", VirtualScreen.screens.size)')
+    && !bridge.includes('put("replaced"'),
+  'PrivilegedBridge 的 create 分支要给 count; replaced / replacedLabel 已经不该存在',
 )
 check.run(
   '应用侧: 屏的帧源是运行时那份缓存, 不是被删掉的 ScreenKeeper',
   virtual.includes('frames[id] = frame') && !virtual.includes('ScreenKeeper'),
   'ScreenKeeper 已由 FrameCache 取代, 建屏要把 FrameCache 记进 frames',
 )
+
+/* ── 帧源 ───────────────────────────────────────────────────────────────── */
+
 check.run(
   '帧源: ImageReader 带着合成器要的两个 usage 位',
   frames.includes('USAGE_GPU_COLOR_OUTPUT') && frames.includes('USAGE_GPU_SAMPLED_IMAGE'),
@@ -78,11 +137,6 @@ check.run(
     && /val interval = if \(target != null\) previewGap else FRAME_KEEP_MS/u.test(frames),
   '没有预览时按 FRAME_KEEP_MS 只留最新一帧, 有预览时按 previewGapFor() 算出的间隔镜像'
     + ' (旧的 PREVIEW_GAP_MS 常量已被那支纯函数取代, 这条判据跟着改口径)',
-)
-check.run(
-  '桥: 建屏答案带着被替换的那一块',
-  bridge.includes('put("replaced"') && bridge.includes('put("replacedLabel"'),
-  'PrivilegedBridge 的 create 分支要回 replaced / replacedLabel',
 )
 check.run(
   '截图: 虚拟屏不再走特权侧的 screencap',
@@ -111,7 +165,12 @@ check.run(
 )
 
 /* ── 插件: 工具定义与答案 ────────────────────────────────────────────────── */
+//
+// `host-plugin/index.mjs` 要 `@deepseek-ai/dsh-tools` (宿主那一侧的 dsh 包)。隔离 checkout 或只跑判据
+// 的机器上解析不到它 —— 以前这里直接抛 ERR_MODULE_NOT_FOUND, **整份判据一条都跑不到** (回执里的读数
+// 于是不可复现)。现在解析不到就跳过"要看 register 结果"的那几条并印出来, 其余照跑
 
+const hostSource = source('../host-plugin/index.mjs')
 const registered = []
 const ctx = {
   tools: {
@@ -123,38 +182,55 @@ const ctx = {
   on() {},
 }
 
-const plugin = await import(pathToFileURL(resolve('host-plugin/index.mjs')).href)
-plugin.apply(ctx)
+let pluginLoaded = true
+try {
+  const plugin = await import(pathToFileURL(resolve('host-plugin/index.mjs')).href)
+  plugin.apply(ctx)
+} catch (error) {
+  // 只放过"这里解析不到宿主依赖树"这一种; 插件自己写坏了 (语法错 / 求值抛) 必须照旧把判据打成红 ——
+  // 一句裸 catch 会把它们一起说成"跳过", 那就是假绿 (2026-11-26 审查 blocker)
+  if (error?.code !== 'ERR_MODULE_NOT_FOUND') throw error
+  pluginLoaded = false
+  console.log(`skip 插件那几条 (要看 register 结果的): ${error.code ?? error.message}`)
+}
 
-const create = registered.find((tool) => tool.name === 'lw_screen_create')
-check.run('插件: 有 lw_screen_create', create !== undefined)
-check.run(
-  '插件: 描述里写清"同时只能一块, 建新的先关旧的"',
-  typeof create?.description === 'string'
-    && /only one virtual screen/i.test(create.description)
-    && /closes the screen that is already/i.test(create.description),
-  'lw_screen_create.description 要写明这条硬限制',
-)
-check.run(
-  '插件: 答案里念出被关掉的那一块',
-  source('../host-plugin/index.mjs').includes('may exist at a time, so the screen that was there'),
-  'formatCreated 要在 replaced > 0 时说清楚',
-)
-check.run('插件: 有 lw_wait_text', registered.some((tool) => tool.name === 'lw_wait_text'))
-check.run(
-  '插件: lw_ocr 有调试图开关',
-  registered.find((tool) => tool.name === 'lw_ocr')
-    ?.parameters?.properties?.debug !== undefined,
-  'lw_ocr 的 debug 参数要在',
-)
+if (pluginLoaded) {
+  const create = registered.find((tool) => tool.name === 'lw_screen_create')
+  check.run('插件: 有 lw_screen_create', create !== undefined)
+  check.run('插件: 有 lw_wait_text', registered.some((tool) => tool.name === 'lw_wait_text'))
+  check.run(
+    '插件: lw_ocr 有调试图开关',
+    registered.find((tool) => tool.name === 'lw_ocr')
+      ?.parameters?.properties?.debug !== undefined,
+    'lw_ocr 的 debug 参数要在',
+  )
+  // `register` 收到的是 defineTool 编译过的参数 schema: 参数在 properties 里, 必填在 required 里
+  const withDisplay = registered.filter((tool) => tool.parameters?.properties?.displayId !== undefined)
+  check.run(
+    '插件: displayId 一律可以省略 (省略时补手里那块)',
+    withDisplay.length > 10
+      && withDisplay.every((tool) => !(tool.parameters?.required ?? []).includes('displayId')),
+    `${withDisplay.length} 个带 displayId 的工具里仍有标成必填的`,
+  )
+}
 
-// `register` 收到的是 defineTool 编译过的参数 schema: 参数在 properties 里, 必填在 required 里
-const withDisplay = registered.filter((tool) => tool.parameters?.properties?.displayId !== undefined)
+// 这几条只读源码, 不需要宿主那棵树
 check.run(
-  '插件: displayId 一律可以省略 (省略时补手里那块)',
-  withDisplay.length > 10
-    && withDisplay.every((tool) => !(tool.parameters?.required ?? []).includes('displayId')),
-  `${withDisplay.length} 个带 displayId 的工具里仍有标成必填的`,
+  '插件: 描述里写清"最多四块, 建新的不关旧的"',
+  // 描述是拼出来的两段字符串, 中间隔着 `+ '` —— 所以量两段各自的原话
+  hostSource.includes('**Up to four ')
+    && hostSource.includes('virtual screens exist at once, and creating one never closes another'),
+  'lw_screen_create.description 要写明上限与"建一块不动别的块"',
+)
+check.run(
+  '插件: 答案里念出现在一共几块',
+  hostSource.includes('that makes ${count} virtual screens at once'),
+  'formatCreated 要在 count > 1 时说清楚别的屏还在',
+)
+check.run(
+  '插件: 单槽那几句已经撤干净',
+  !/only one virtual screen|may exist at a time/u.test(hostSource),
+  'host-plugin 里不该再有"同时只有一块 / 建新的先关旧的"那几句',
 )
 check.run(
   '插件: 事件订阅的 displayId 不注入默认值',
@@ -172,6 +248,24 @@ check.run(
     .slice(source('../host-plugin/index.mjs').indexOf('const VIDEO_MODE_DENIED'), source('../host-plugin/index.mjs').indexOf('])', source('../host-plugin/index.mjs').indexOf('const VIDEO_MODE_DENIED')))
     .includes("'lw_wait_text'"),
   'VIDEO_MODE_DENIED 要加 lw_wait_text (它是读屏类)',
+)
+
+// 2.8.1 #F6: 面板那两行要带行尾徽标与选中行缩略格 —— 原生出参 + 页面画法各一条
+check.run(
+  '原生出参: 虚拟屏两行带 badge 与 thumb',
+  source('../app/src/main/java/io/github/yuloong07star/luwi/ui/ScreenMenu.kt').includes('val badge: String = ""')
+    && source('../app/src/main/java/io/github/yuloong07star/luwi/ui/ScreenMenu.kt').includes('val thumb: Boolean = false')
+    && source('../app/src/main/java/io/github/yuloong07star/luwi/ui/PortalMenu.kt').includes('put("badge", item.badge)')
+    && source('../app/src/main/java/io/github/yuloong07star/luwi/ui/PortalMenu.kt').includes('put("thumb", true)'),
+  'ScreenMenu.Row 与 PortalMenu.encodeItem 两处都要在, 少一处页面拿不到这两格',
+)
+check.run(
+  '页面: 抽屉画行尾徽标与 32 dp 缩略格',
+  source('../presets/luwi-portal/lib/client.js').includes("h('b', 'lwp-menu-badge', said.badge)")
+    && source('../presets/luwi-portal/lib/client.js').includes("h('img', 'lwp-menu-thumb')")
+    && source('../presets/luwi-portal/lib/client.js').includes('#lwp-drawer .lwp-menu-thumb{flex:none;width:32px;height:32px;')
+    && source('../presets/luwi-portal/lib/client.js').includes('{ badge: item.badge, thumb: item.thumb }'),
+  '抽屉要按 badge / thumb 画行尾小字与缩略格, portalRow 要把两格透进来',
 )
 
 if (!check.done()) process.exit(1)

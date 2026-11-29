@@ -22,36 +22,51 @@ import android.view.Surface
  * at all. Detaching is a first-class state, because the surface dies with the app's window while
  * the screen is meant to outlive it
  *
- * 同一时刻只允许一块 (2026-10-28 的硬限制), 所以调用里那个 displayId 永远只指这一块; 名字仍然必须
- * 唯一, 因为它是屏与合成器自己的 id 之间唯一的纽带 —— 不过取帧已经不看它了, 帧在 app 进程的
- * [FrameCache] 里, 这个类只负责把屏建出来、改形状、交还
+ * 2026-11-24 (2.8.1 #52): **屏可以有多块** —— 一段时期内的单槽限制 (2026-10-28) 撤了, 建屏改成往名单
+ * 里追加, 关哪一块由调用方点名 displayId。名字仍然必须唯一, 因为它是屏与合成器自己的 id 之间唯一的
+ * 纽带 —— 不过取帧已经不看它了, 帧在 app 进程的 [FrameCache] 里, 这个类只负责把屏建出来、改形状、交还
  */
 internal class LwVirtualDisplay(private val context: Context?) {
 
     /** The screens this process is hosting, by display id */
     private val screens = mutableMapOf<Int, Screen>()
 
+    /**
+     * 名单的锁: 建屏 / 释放 / 对账读都在 binder 线程池上, 两个事务可以同时在跑
+     *
+     * 只有"读一份 map, 改, 写回"这几步在锁里; 真正的 `createVirtualDisplay` / `VirtualDisplay.release()`
+     * 留在锁外 —— 那两下会等合成器
+     */
+    private val lock = Any()
+
     private var manager: DisplayManager? = null
 
     /** Counts up rather than following the map's size, so a name is never handed out twice */
     private var created = 0
 
-    /** Build the one screen over the given surface, and answer with its display id */
+    /** Build one more screen over the given surface, and answer with its display id */
     fun create(width: Int, height: Int, dpi: Int, surface: Surface?): Int {
         val displays = manager()
             ?: throw IllegalStateException("the privileged process has no context to ask for displays")
-        // 同一时刻只允许一块虚拟屏 (2026-10-28 的硬限制): 这里是最后一道闸, 应用那一侧建屏前
-        // 已经先关过一遍, 但任何绕过它的调用方到这里也得先交出旧的
-        if (screens.isNotEmpty()) {
-            Log.i(TAG, "one screen at a time, so the ${screens.size} already hosted is going first")
-            releaseAll()
+        // 上限在应用那一侧已经拦过一次 (`ScreenRoster.capacityProblem`), 这里是最后一道闸: 无论谁
+        // 绕过那一道, 都不该让这台机器上悄悄多出一块没人管的屏 —— 到顶就拒, 不静默挤掉任何一块
+        val index = synchronized(lock) {
+            if (screens.size >= ScreenRoster.MAX_SCREENS) {
+                throw IllegalStateException(
+                    "this process already hosts ${screens.size} virtual screens, which is the most" +
+                        " it may hold at once (${ScreenRoster.MAX_SCREENS}), so this one was not" +
+                        " created: release one first",
+                )
+            }
+            // 号码在同一把锁里加: 两个事务同时建屏时, 名字不会撞
+            created += 1
+            created
         }
-        created += 1
-        val name = name(created)
+        val name = name(index)
         // 建屏失败时把系统版本与实际的 flags 一起报出来: 这两样决定 @hide 位在这台机器上认不认,
         // 而异地排障时只有一句 "no display" 什么都说明不了
         val flags = flags()
-        val created = try {
+        val made = try {
             displays.createVirtualDisplay(name, width, height, dpi, surface, flags)
         } catch (error: Throwable) {
             throw IllegalStateException(
@@ -60,8 +75,8 @@ internal class LwVirtualDisplay(private val context: Context?) {
                 error,
             )
         }
-        val id = created.display.displayId
-        screens[id] = Screen(name, created)
+        val id = made.display.displayId
+        synchronized(lock) { screens[id] = Screen(name, made) }
         Log.i(TAG, "display $id is up as $name, ${width}x$height at ${dpi}dpi, surface=${surface != null}")
         return id
     }
@@ -78,7 +93,7 @@ internal class LwVirtualDisplay(private val context: Context?) {
      * the same surface, which is why the app has to re-fix the buffer it handed over
      */
     fun resize(displayId: Int, width: Int, height: Int, dpi: Int) {
-        val screen = screens[displayId]
+        val screen = synchronized(lock) { screens[displayId] }
             ?: throw IllegalStateException("there is no virtual screen $displayId")
         require(width > 0 && height > 0 && dpi > 0) {
             "a screen cannot be ${width}x$height at ${dpi}dpi"
@@ -97,7 +112,7 @@ internal class LwVirtualDisplay(private val context: Context?) {
 
     /** Follow the preview: the same screen keeps running, it just draws somewhere else */
     fun setSurface(displayId: Int, surface: Surface?) {
-        val screen = screens[displayId]
+        val screen = synchronized(lock) { screens[displayId] }
             ?: throw IllegalStateException("there is no virtual screen $displayId")
         screen.display.setSurface(surface)
         Log.i(TAG, "display $displayId surface=${surface != null}")
@@ -105,15 +120,24 @@ internal class LwVirtualDisplay(private val context: Context?) {
 
     /** Give one screen back, and with it whatever the system started on it */
     fun release(displayId: Int) {
-        val screen = screens.remove(displayId) ?: return
+        val screen = synchronized(lock) { screens.remove(displayId) } ?: return
         Log.i(TAG, "releasing display $displayId (${screen.name})")
         screen.display.release()
     }
 
     /** Give every screen back, which is what ending this process does first */
     fun releaseAll() {
-        screens.keys.toList().forEach { release(it) }
+        synchronized(lock) { screens.keys.toList() }.forEach { release(it) }
     }
+
+    /**
+     * 现在host着哪几块, 给应用那一侧对账 (`VirtualScreen.reconcile`)
+     *
+     * 名单以**这一侧**为准: 建屏 / 释放都发生在这个进程里, 系统把它们一起带走时也只有这里看得见。
+     * 建屏 / 释放都在别的 binder 线程上跑, 所以这里也要拿同一把锁扫一遍 (不然边扫边加就是
+     * `ConcurrentModificationException`)
+     */
+    fun ids(): IntArray = synchronized(lock) { screens.keys.toIntArray() }
 
     /**
      * A hardware display, or the system refuses it

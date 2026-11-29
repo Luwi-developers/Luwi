@@ -36,7 +36,7 @@ object LwServiceProtocol {
     /** Raw `getevent -p` output as the privileged uid sees it */
     const val INPUT_DEVICES = IBinder.FIRST_CALL_TRANSACTION + 4
 
-    /** Build the virtual screen, replacing any screen already there, and answer with its id */
+    /** Build a virtual screen over the given surface, and answer with its id */
     const val DISPLAY_CREATE = IBinder.FIRST_CALL_TRANSACTION + 5
 
     /** Point one of the virtual screens at another output surface, or at none */
@@ -44,6 +44,52 @@ object LwServiceProtocol {
 
     /** Tear one virtual screen down */
     const val DISPLAY_RELEASE = IBinder.FIRST_CALL_TRANSACTION + 7
+
+    /**
+     * 这个进程现在host着哪几块屏 (displayId 一排)
+     *
+     * 屏活在特权进程里, 而名单在应用那一侧 —— 那个进程重启 / 崩掉时系统把所有虚拟屏一起带走, 应用
+     * 名单却还在 (面板列着几块点不动的屏, 模型拿着死 id)。所以列清单之前对一次账: 认不出来的就地收掉
+     * (`VirtualScreen.reconcile`)。**问的是那边, 不是 DisplayManager** —— "我看到的屏"和"它host的屏"
+     * 不是一回事, 拿前者判后者会把还活着的屏一次关光
+     */
+    const val DISPLAY_LIST = IBinder.FIRST_CALL_TRANSACTION + 27
+
+    /**
+     * 2.8.1 #F7: 「问这一屏」—— 一次读回那一屏的控件与文字, 只读, 不落探索态
+     *
+     * 特权进程那一侧把它拼成一行 JSON 回来, 于是应用不必自己读无障碍树或跑 OCR
+     */
+    const val ASK_SCREEN = IBinder.FIRST_CALL_TRANSACTION + 28
+
+    /**
+     * 记一份"主人刚挑过"的文件 (2.8.1 #55)
+     *
+     * 台账只活在**这个进程的内存**里 (`PickLedger`): 应用进程写不快照、别的进程也读不到。旧做法是往
+     * 应用私有目录里那本 jsonl 追加一行, 同 uid 的进程 `cp` 一张屏图进去再 append 一行就绕过了 (评审 B1)
+     */
+    const val PICK_REMEMBER = IBinder.FIRST_CALL_TRANSACTION + 29
+
+    /** 这一份在不在台账上 (只问 sha256) */
+    const val PICK_QUERY = IBinder.FIRST_CALL_TRANSACTION + 30
+
+    /** 云端 OCR 的准入: 台账 + 开关 + 每小时预算, 放行时给一枚一次性票 (评审 B2) */
+    const val OCR_ADMIT = IBinder.FIRST_CALL_TRANSACTION + 31
+
+    /** 用掉那枚票: 只对发它的那个 sha 有效, 也只能用一次 */
+    const val OCR_SPEND = IBinder.FIRST_CALL_TRANSACTION + 32
+
+    /**
+     * 云端 OCR 那颗开关落在**特权进程这边** (2.8.1 #56)
+     *
+     * 以前它是 `OCR_ADMIT` 报文里的一格, 由调用方每次带进来 —— 同 uid 的调用方直接传 true 就过了, 于是
+     * "关掉开关就是一次请求都不发"这条不变量在特权侧根本没有实现。现在开关是这边的一格状态: 应用在**连接
+     * 建立**与**设置里切换**时各推一次, 没推过按关处理 (进程重启之后就是"没推过")
+     *
+     * 注意不读 `$DSH_HOME/lw/ocr.json`: 那个目录在应用沙盒里 (`filesDir/dsh-home`), Shizuku 那条路跑在
+     * uid 2000, 读不到它; 只有 root 那条路读得到, 不能拿它当唯一来源
+     */
+    const val OCR_SWITCH = IBinder.FIRST_CALL_TRANSACTION + 33
 
     /** A whole press and lift on the screen, in the screen's own coordinates */
     const val INPUT_TAP = IBinder.FIRST_CALL_TRANSACTION + 8
@@ -268,6 +314,34 @@ class LwServiceProxy(private val remote: IBinder) {
         code = LwServiceProtocol.DISPLAY_RELEASE,
         write = { writeInt(displayId) },
         read = { },
+    )
+
+    /**
+     * 2.8.1 #F7: 问这一屏 —— 读回一份 JSON (`nodes` / `ocr` / `texts` / `lines` / `sensitive`)
+     *
+     * 只读: 不注入触摸、不写探索账本, 也不等模型; 屏图与文字都由特权进程那一侧取
+     */
+    fun askScreen(displayId: Int): String = transact(
+        code = LwServiceProtocol.ASK_SCREEN,
+        write = { writeInt(displayId) },
+        read = { readString().orEmpty() },
+    )
+
+    /**
+     * The screens this privileged process is hosting right now, which is what the app's own list is
+     * checked against (`VirtualScreen.reconcile`)
+     *
+     * Asked of the side that owns them rather than read out of `DisplayManager`: "the displays I can
+     * see" and "the screens it is hosting" are not the same set, and a reconciliation that guessed
+     * from the former would close screens that are still running
+     */
+    fun displays(): IntArray = transact(
+        code = LwServiceProtocol.DISPLAY_LIST,
+        write = { },
+        read = {
+            val count = readInt()
+            IntArray(count.coerceAtLeast(0)) { readInt() }
+        },
     )
 
     /**
@@ -627,11 +701,79 @@ class LwServiceProxy(private val remote: IBinder) {
         },
     )
 
+    /* ── 挑选台账与云端 OCR 的准入 (2.8.1 #55) ─────────────────────────────── */
+
+    /**
+     * 把一份"主人刚挑过"的文件记进那本内存台账
+     *
+     * @return 记上了没有 (sha256 那格必须是 64 位十六进制)
+     */
+    fun pickRemember(sha256: String, path: String): Boolean = transact(
+        code = LwServiceProtocol.PICK_REMEMBER,
+        write = {
+            writeString(sha256)
+            writeString(path)
+        },
+        read = { readInt() == 1 },
+    )
+
+    /** 这一份在不在台账上 */
+    fun pickQuery(sha256: String): Boolean = transact(
+        code = LwServiceProtocol.PICK_QUERY,
+        write = { writeString(sha256) },
+        read = { readInt() == 1 },
+    )
+
+    /**
+     * 问一次"这一份能不能出网"
+     *
+     * @param sha256 要出网的那份内容的 sha256; **开关不在这条报文里** —— 它由 [setCloudSwitch] 推过去,
+     *   特权进程按自己那一格判 (2.8.1 #56)
+     */
+    fun ocrAdmit(sha256: String): OcrAdmission.Grant = transact(
+        code = LwServiceProtocol.OCR_ADMIT,
+        write = { writeString(sha256) },
+        read = {
+            val admitted = readInt() == 1
+            val ticket = readString().orEmpty()
+            val reason = readString().orEmpty()
+            OcrAdmission.Grant(admitted, ticket, reason)
+        },
+    )
+
+    /**
+     * 把云 OCR 那颗开关推给特权进程 (2.8.1 #56)
+     *
+     * 两条写路: 通道连上时 (`PrivilegedChannel.connect`) 与设置里翻那一格时 (`SettingsScreen`)
+     *
+     * @return 那边记下的值 (推不上就是 false —— 那边宁可当关着)
+     */
+    fun setCloudSwitch(on: Boolean): Boolean = transact(
+        code = LwServiceProtocol.OCR_SWITCH,
+        write = { writeInt(if (on) 1 else 0) },
+        read = { readInt() == 1 },
+    )
+
+    /** 用掉一枚票 (只对发它的那个 sha 有效, 也只能用一次) */
+    fun ocrSpend(ticket: String, sha256: String): Boolean = transact(
+        code = LwServiceProtocol.OCR_SPEND,
+        write = {
+            writeString(ticket)
+            writeString(sha256)
+        },
+        read = { readInt() == 1 },
+    )
+
     /**
      * One transaction, with both parcels handled in exactly one place
      *
      * A dead process makes transact throw, and a service that failed writes its exception into the
      * reply, which readException rethrows on this side - so both are the caller's to catch
+     *
+     * **返回值也要判** (2026-11-26 审查 blocker): `onTransact` 回了 false 时那口 reply 是空的 ——
+     * `readException()` 从空包裹里读出来的 0 等于"没有异常", 后面 `read()` 再把空气读成一串 0。
+     * `displays()` 就这么被读成"一块都没有", 于是对账把名册**整份**判成 LOST (屏还在那边占着名额)。
+     * 典型来源是**旧特权进程**: 它不认 DISPLAY_LIST (`+27`), 走默认分支回 false
      */
     private fun <T> transact(code: Int, write: Parcel.() -> Unit = { }, read: Parcel.() -> T): T {
         val data = Parcel.obtain()
@@ -639,7 +781,12 @@ class LwServiceProxy(private val remote: IBinder) {
         try {
             data.writeInterfaceToken(LwServiceProtocol.DESCRIPTOR)
             data.write()
-            remote.transact(code, data, reply, 0)
+            if (!remote.transact(code, data, reply, 0)) {
+                throw IllegalStateException(
+                    "the privileged process did not answer transaction $code (an older version of it" +
+                        " may not know this one)",
+                )
+            }
             reply.readException()
             return reply.read()
         } finally {

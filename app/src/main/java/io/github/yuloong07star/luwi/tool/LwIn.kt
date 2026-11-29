@@ -1,13 +1,16 @@
 package io.github.yuloong07star.luwi.tool
 
+import android.util.Log
+import io.github.yuloong07star.luwi.channel.OcrPicks
 import java.io.File
 
 /**
  * 主人发上来的文件落在哪、怎么落 (**唯一一份实现**)
  *
- * 两条路都走它: 门户那个 `+` (`ui/PortalBridge.portalStash` 收一段 base64) 与球输入框那个 `+`
- * (`ui/PickMediaActivity` 收一个 uri)。2026-11-09 主人: "ball 时的输入框那个加号改成与门户时 +
- * 同功能, 可发图片和文件" —— 同功能的前提是**同一套规矩**, 两处各写一份迟早漂
+ * 几条路都走它: 门户那个 `+` (系统选择器 → `ui/PortalBridge.stashPicked` 宿主自己读、自己落)、
+ * 球输入框那个 `+` (`ui/PickMediaActivity` 收一个 uri), 以及页面自己读成 base64 递上来的
+ * `ui/PortalBridge.portalStash` (拖放 / `<input type=file>` 兜底 / 表情落地)。2026-11-09 主人: "ball
+ * 时的输入框那个加号改成与门户时 + 同功能, 可发图片和文件" —— 同功能的前提是**同一套规矩**
  *
  * 规矩 (与 2026-11-08 写进 `portalStash` 的那几条逐字相同):
  *
@@ -16,17 +19,37 @@ import java.io.File
  * 3. 一份最大 [MAX_BYTES] (12 MB)
  * 4. 同名不覆盖, 顺延成 `名字-2.扩展名`
  * 5. 写完读回长度, 对不上就不认这一份 ("传上去了"与"文件在"是两件事)
+ *
+ * **第 6 条: 只有 [Origin.PICKER] 记进挑选台账** (2.8.1 #56)。台账是"主人挑过"那张凭证, 而
+ * `portalStash` 的字节来自页面 —— 页面由宿主服务, 同 uid 的任何代码都能让那页 JS 递一张图上来, 所以那条路
+ * 落的文件只作附件, 不进云端 OCR。来源**必填**, 不给缺省值: 新加一条落盘的路必须当场表态
  */
 internal object LwIn {
+
+    /**
+     * 这份字节是怎么来的 (决定它记不记进挑选台账)
+     *
+     * [PICKER] 只给系统选择器回调: 门户 `+` (`stashPicked`) 与球 `+` (`PickMediaActivity`)
+     * [STASH] 其余: 页面 base64 (`portalStash`) —— 落盘照旧, 只是不记账
+     */
+    enum class Origin { PICKER, STASH }
+
+    /** 那一行"没记账"的读数落在这个 tag 下 */
+    private const val TAG = "LwIn"
 
     /** 落在工作区里那一个子目录 (门户与球共用一个名字) */
     const val DIRECTORY = "lw-in"
 
-    /** 收的那几种扩展名 (与门户 `<input accept>` 那一串对齐, 写侧再挡一次) */
+    /**
+     * 收的那几种扩展名 (与门户 `<input accept>` 那一串对齐, 写侧再挡一次)
+     *
+     * **zip / apk 已移除** (2.8.1 #55, 评审 B3): 那两种既不是附件该收的东西, 也不是云端 OCR 认的一族,
+     * 留着只会让"挑一个 apk 试试"变成一次 12 MB 的整份读取
+     */
     val EXTS = setOf(
         "png", "jpg", "jpeg", "webp", "gif",
         "pdf", "txt", "md", "json", "csv", "log",
-        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", "apk",
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx",
     )
 
     /** 一份最大多少: 12 MB 够发一张原图或一份 PDF */
@@ -65,9 +88,11 @@ internal object LwIn {
     /**
      * 把一段字节落进 [root]/`lw-in/`
      *
+     * @param origin 这份字节从哪来; 只有 [Origin.PICKER] 才记进挑选台账 (第 6 条)
+     *
      * 失败一律回一句人话 (`error`), 调用方原样说给主人 —— 静默吞掉是这一层最不该发生的事
      */
-    fun put(root: File, rawName: String, bytes: ByteArray): Result {
+    fun put(root: File, rawName: String, bytes: ByteArray, origin: Origin): Result {
         val trimmed = rawName.trim()
         if (trimmed.isEmpty()) return Result(null, "名字缺了")
         if (trimmed.contains('\u0000')) return Result(null, "名字里有个非法字符")
@@ -100,6 +125,16 @@ internal object LwIn {
         val isImage = target.extension.lowercase() in IMAGE_EXTS
         // 图顺手量一次原尺寸 (只解边界, 不解像素): 球那一格靠它算高度
         val size = if (isImage) imageSize(target) else null
+        // 记进台账: **只有系统选择器挑过的这一份**才可能被云端 OCR 读 (2.8.1 #55 B1 / #56)。台账只在特权
+        // 进程的内存里, 所以这一句是 binder 过去的一句告知, 不是写文件; 没通道/没记上不影响这一份落地,
+        // 只是它走不了云端那条路
+        if (origin == Origin.PICKER) {
+            OcrPicks.remember(target)
+        } else {
+            // 页面递上来的那一份: 落盘照旧 (附件、`read_image` 都读得到), 但它不在账上 —— 这一行是真机上
+            // "为什么这份拖进来的文件走不了云端"的唯一读数
+            Log.i(TAG, "landed ${target.name} from a non-picker path, so it is not on the pick ledger")
+        }
         return Result(
             Pick(
                 name = target.name,

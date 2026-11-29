@@ -44,8 +44,10 @@ internal object PortalDev {
         return JSONObject()
             .put("toolchain", DevToolchain.status(context))
             .put("projects", if (names.isBlank()) "" else "$names · ${all.size} 个")
-            // 开发屏开着没有: 页面据此把那一行写成「打开」还是「关闭」(2026-11-17 主人) 
-            .put("screenOpen", VirtualScreen.screens.isNotEmpty())
+            // 开发屏开着没有: 页面据此把那一行写成「打开」还是「关闭」(2026-11-17 主人)
+            // 2026-11-24 (2.8.1 #52): 屏可以有多块, 于是只认**开发屏**那一块 —— 别人开着「看片」时
+            // 这一行不该说"开发台开着"
+            .put("screenOpen", VirtualScreen.screens.any { it.label == LwForge.DEV_SCREEN_NAME })
             .toString()
     }
 
@@ -56,11 +58,20 @@ internal object PortalDev {
             "在弹窗里起个名字。"
         }
         "screen" -> start(context, "开发屏") { LwForge.openConsole(context) }
-        // 再点一次是关: 把所有虚拟屏收掉 (主人 2026-11-17: "点击后释放所有虚拟屏")
+        // 再点一次是关: 收掉开发屏 (主人 2026-11-17 "点击后释放所有虚拟屏" 的同一件事 —— 那时只有
+        // 一块屏, 所以"所有"就是那一块; 2026-11-24 起屏可以有多块, 于是只收开发屏那几块)
         "screen.close" -> {
-            val open = VirtualScreen.screens
+            val open = VirtualScreen.screens.filter { it.label == LwForge.DEV_SCREEN_NAME }
             main.post { open.forEach { screen -> VirtualScreen.release(screen, byUser = true) } }
-            if (open.isEmpty()) "本来就没有开发屏。" else "收掉 ${open.size} 块虚拟屏。"
+            if (open.isEmpty()) {
+                "本来就没有开发屏。"
+            } else {
+                "收掉 ${open.size} 块开发屏。" + if (VirtualScreen.screens.size > open.size) {
+                    "别的屏照旧在跑。"
+                } else {
+                    ""
+                }
+            }
         }
         "download:direct" -> start(context, "工具链 (直链)") {
             ToolchainPack.install(context, DevTools.directHosts())

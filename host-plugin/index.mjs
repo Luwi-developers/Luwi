@@ -85,6 +85,46 @@ export const name = 'luwi-channel'
 /** The tool registry has to exist before anything can be registered on it */
 export const inject = ['tools', 'agents', 'sessions']
 
+/**
+ * 本插件挂在派发层的那几道闸 (与 dsh 手里那一份是同一批函数)
+ *
+ * 留着这一份是为了 `lw_script`: 它的每一步是宿主内部调别的工具的 `execute`, **不经过 dsh 的派发
+ * 层** —— 没有这一份, 一份 32 步的脚本只算 1 步、只写 1 行审计, 而探索那两道闸 (30 分钟 / 60 步)
+ * 同时对它失效, 到点取消之后脚本还会接着在主人的真屏上按 (2026-11-25 审查 blocker ①)
+ */
+const pluginGuards = []
+
+/**
+ * 挂一道闸: 交给 dsh, 同时留在 [pluginGuards] 里给脚本的每一步重放
+ *
+ * **新加的闸一律走这里**: 直接 `ctx.tools.guard(...)` 的那一道, 脚本的步骤就绕过去了
+ *
+ * **同一道闸只留一份** (2026-11-27 审查 blocker ③): 插件重载 (HMR / 重新 mount) 会把 `apply`
+ * 再跑一遍, 老写法每跑一次就 push 一次 —— 于是每一步过两道闸、审计也写两行
+ *
+ * **挂成功了才入表** (2026-11-28 审查 major / 探针 P7): `ctx.tools.guard` 抛错时表里不许留这一道
+ * —— 留下的那一份会永久被脚本逐步重放 (脚本比真调用多一道闸), 而上面的查重又让下一次 apply 直接
+ * return, 于是它永远再挂不到 dsh 上. 顺序就是这条判据: 先挂, 后入表
+ */
+function registerGuard(ctx, guard) {
+  if (pluginGuards.includes(guard)) return
+  const off = ctx.tools.guard(guard)
+  pluginGuards.push(guard)
+  const dispose = () => {
+    const at = pluginGuards.indexOf(guard)
+    if (at >= 0) pluginGuards.splice(at, 1)
+    if (typeof off === 'function') off()
+  }
+  try {
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(() => dispose, `luwi-channel: guard ${guard.name || 'anonymous'}`)
+    }
+  } catch (error) {
+    // 收尾挂不上: 闸已经挂上、也在表里, 只是这一份没有 disposer —— 如实说出来, 但不撤闸
+    warn(ctx, `the guard disposer was not registered: ${error?.message ?? error}`)
+  }
+}
+
 export function apply(ctx) {
   hostCtx = ctx
   for (const tool of TOOLS) ctx.tools.register(tool)
@@ -108,7 +148,7 @@ export function apply(ctx) {
   // 两道闸 (批次 3, 需求 17 与需求 3): 视频模式里屏幕类工具一律拒; 相机与视频模式同时只许一场会话用。
   // 名单外的工具在这道闸里只多一次 Set 查找 (见 [cameraAndModeGate])
   try {
-    ctx.tools.guard(cameraAndModeGate)
+    registerGuard(ctx, cameraAndModeGate)
   } catch (error) {
     warn(ctx, `the mode and camera gate was not registered: ${error?.message ?? error}`)
   }
@@ -235,7 +275,7 @@ export function apply(ctx) {
 
   // 探索那一档的预算 (2.7.8 批次 7): 数步那道闸 (只数不拒) 与到点那一拍 (5 s), 与上面两道闸并列
   try {
-    ctx.tools.guard(exploreStepGuard)
+    registerGuard(ctx, exploreStepGuard)
   } catch (error) {
     warn(ctx, `the explore step guard was not registered: ${error?.message ?? error}`)
   }
@@ -244,12 +284,18 @@ export function apply(ctx) {
   } catch (error) {
     warn(ctx, `the explore budget was not started: ${error?.message ?? error}`)
   }
+  // 主动开口的节拍 (2026-11-28, R10): 宿主活着就走; AlarmManager 那条路照旧, 只当额外触发源
+  try {
+    startProactiveClock(ctx)
+  } catch (error) {
+    warn(ctx, `the judgement clock was not started: ${error?.message ?? error}`)
+  }
 
   // 主动对话那一场的三表硬闸 (2.8.0 B4-a 的 13-4, 2026-11-10 扩成三表三档): A 屏 / B 写动 /
   // C 命令按 `sim.json` 的 `proactive.acting` 判, 缺省 `remind` 全拒 —— "那一场能做什么"不再只靠
   // 提示词; 三张表都不认识的名字一次都不碰会话身份
   try {
-    ctx.tools.guard(proactiveGate)
+    registerGuard(ctx, proactiveGate)
   } catch (error) {
     warn(ctx, `the proactive guard was not registered: ${error?.message ?? error}`)
   }
@@ -276,6 +322,47 @@ export function apply(ctx) {
     warn(ctx, `the plugin tools were not registered: ${error?.message ?? error}`)
   }
 
+  // 2.8.1 #F7: 门户那一侧点「问这一屏」时读一次这条路 —— 控件树 + OCR 一次答完, 不落探索态
+  async function serveAskScreen(req, res) {
+    const reply = (code, payload) => {
+      try {
+        res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify(payload))
+      } catch {
+        // 页面已经走了
+      }
+    }
+    try {
+      const url = new URL(req.url ?? '/lw-ask-screen', 'http://127.0.0.1')
+      const asked = Number.parseInt(url.searchParams.get('displayId') ?? '0', 10)
+      const displayId = Number.isInteger(asked) && asked >= 0 ? asked : 0
+      let all = []
+      try {
+        const tree = await call('ui', { displayId })
+        all = Array.isArray(tree?.nodes) ? tree.nodes : []
+      } catch {
+        all = []
+      }
+      let lines = []
+      try {
+        const read = await call('ocr', { displayId })
+        lines = Array.isArray(read?.lines) ? read.lines : []
+      } catch {
+        lines = []
+      }
+      const nodes = all.filter((node) => node && node.password !== true)
+      const sensitive = all.length - nodes.length
+      console.log(`LwScreenAsk: displayId=${displayId} nodes=${nodes.length} ocr=${lines.length} sensitive=${sensitive}`)
+      const texts = nodes.slice(0, 40)
+        .map((node) => String(node.text ?? node.label ?? '').trim())
+        .filter((text) => text !== '')
+      const seen = lines.slice(0, 20).map((line) => String(line.text ?? line).trim()).filter(Boolean)
+      reply(200, { ok: true, displayId, nodes: nodes.length, ocr: lines.length, sensitive, texts, lines: seen })
+    } catch (error) {
+      reply(500, { ok: false, error: String(error?.message ?? error) })
+    }
+  }
+
   // 她发过的图 (2026-11-08, 方案 §4.3): 门户那一侧读 `/lw-out/assets/…`, 只读、只回环、只认那几张图。
   // `webServer` 是**可选**服务, 用 `ctx.inject` 起子 fiber —— 没有 HTTP 服务的 profile 上这一整块安静地
   // 不发生, 主行照跑; 路由的注册随这个子 fiber 撤销 (重复注册会抛, 所以必须走 effect + 收 disposer)
@@ -298,6 +385,27 @@ export function apply(ctx) {
     }
   } catch (error) {
     warn(ctx, `the lw/out route was not registered: ${error?.message ?? error}`)
+  }
+
+  // 2.8.1 #F7: 「问这一屏」那条路 (`GET /lw-ask-screen?displayId=0`)
+  try {
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['webServer'], (webCtx) => {
+        if (!webCtx.webServer || typeof webCtx.webServer.register !== 'function') return
+        webCtx.effect(() => {
+          const off = webCtx.webServer.register({ kind: 'prefix', path: '/lw-ask-screen', handler: serveAskScreen })
+          return () => {
+            try {
+              off()
+            } catch {
+              // 已经摘掉了
+            }
+          }
+        }, 'lw-ask-screen.route')
+      })
+    }
+  } catch (error) {
+    warn(ctx, `the ask-screen route was not registered: ${error?.message ?? error}`)
   }
 
   // 账号那条路 (2026-11-14): 原生引导里的「登录 DeepSeek 账号 / 填一把 API Key」借它直接进宿主服务。
@@ -377,6 +485,36 @@ export function apply(ctx) {
   } catch (error) {
     warn(ctx, `the lw/asr route was not registered: ${error?.message ?? error}`)
   }
+
+  // 云端 OCR 那条路 (2026-11-29 重做, 2.8.1 #55): 应用把**主人亲手挑过的那一份**交过来, 这一侧带上令牌
+  // 去打 DeepSeek 官方 `/v1/tools/ocr`, 按页回来的文字原样转回去。
+  //
+  // **这条路由自己不发牌**: 每次请求都拿那一枚一次性票回来问应用 (`call('ocrSpend')` → binder → 特权
+  // 进程的内存台账), 核不上就 403。落盘那枚口令已经删了 —— 同一台机器上任何进程都能 `cat` 它,
+  // 那条旁路把挑选台账与开关一起绕过去了 (评审 B2)
+  try {
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['webServer'], (webCtx) => {
+        if (!webCtx.webServer || typeof webCtx.webServer.register !== 'function') return
+        webCtx.effect(() => {
+          const off = webCtx.webServer.register({
+            kind: 'exact',
+            path: LW_OCR_ROUTE,
+            handler: serveLwOcr(ctx),
+          })
+          return () => {
+            try {
+              off()
+            } catch {
+              // 已经摘掉了
+            }
+          }
+        }, 'lw-ocr.routes')
+      })
+    }
+  } catch (error) {
+    warn(ctx, `the lw/ocr route was not registered: ${error?.message ?? error}`)
+  }
 }
 
 /**
@@ -405,10 +543,10 @@ const DISPLAY_ID = {
     + 'display 0 is the phone in somebody\'s hand, so anything aimed at it takes the phone away '
     + 'from them. Make one with lw_screen_create instead of reaching for the id that is '
     + 'already there. When a call comes back saying the screen is gone or is paused, read the '
-    + 'reason it gives: the user did it from the phone, an agent closed '
-    + 'it with lw_screen_release, or a newer screen replaced it - only one virtual screen may exist '
-    + 'at a time. Either way stop, say which screen it is, and ask the user what '
-    + 'they want - do not retry the id, and do not move on to another screen on your own.',
+    + 'reason it gives: the user did it from the phone, or an agent closed '
+    + 'it with lw_screen_release. Either way stop, say which screen it is, and ask the user what '
+    + 'they want - do not retry the id, and do not move on to another screen on your own. Several '
+    + 'virtual screens can exist at once, so a screen that is gone says nothing about the others.',
 }
 
 /**
@@ -951,9 +1089,9 @@ const VIDEO_MODE_DENIED = new Set([
   'lw_screenshot', 'lw_screen', 'lw_screen_create', 'lw_screen_resize', 'lw_screen_rotate',
   'lw_screen_release', 'lw_ui', 'lw_ui_dump', 'lw_ocr', 'lw_wait_text',
   'lw_events_subscribe', 'lw_events_wait', 'lw_wait_for',
-  // 在屏上动手
+  // 在屏上动手 (`lw_script` 2.8.1 #54: 它跑的步骤就是这一排工具, 整条算在屏上动手这一档)
   'lw_tap', 'lw_swipe', 'lw_type', 'lw_key', 'lw_key_combo', 'lw_gesture', 'lw_pinch',
-  'lw_scroll', 'lw_launch',
+  'lw_scroll', 'lw_launch', 'lw_script',
   // 起系统相机: 它不是屏幕类, 但相机是**一台**, 它一起来本模式的取景就断了
   'lw_take_photo',
 ])
@@ -1210,7 +1348,12 @@ function ensurePersonaCard() {
     writeFileSync(path, `${text}\n`, 'utf8')
     console.log(`luwi-channel: the persona card was seeded from ${packed}`)
   } catch (error) {
-    console.warn(`luwi-channel: the persona card was not seeded: ${error?.message ?? error}`)
+    // 开发检出里没有包内默认卡 (pack-host 才把它拷进来): 读不到就当"没有可播种的卡", 静默回落到
+    // [PERSONA_FALLBACK]; 别的读不动 (权限坏了这类) 仍要说出来. 少打这一行是因为判据的输出尾巴
+    // 要干净 —— 2026-11-26 编排侧 accept 就是拿尾巴上的错误行判 unrunnable 的
+    if (error?.code !== 'ENOENT') {
+      console.warn(`luwi-channel: the persona card was not seeded: ${error?.message ?? error}`)
+    }
   }
 }
 
@@ -2552,10 +2695,11 @@ const TOOLS = [
   defineTool({
     name: 'lw_screen_create',
     description:
-      'Create a virtual screen on the Android device and answer with its displayId. **Only one '
-      + 'virtual screen may exist at a time**: creating one closes the screen that is already '
-      + 'there, and whatever was running on it, so the old displayId is dead the moment this '
-      + 'returns - the answer names it. This is the '
+      'Create a virtual screen on the Android device and answer with its displayId. **Up to four '
+      + 'virtual screens exist at once, and creating one never closes another**: every screen you '
+      + 'made keeps running, and each is released by naming its own displayId (lw_screen lists them '
+      + 'all, with the names they were given). A create beyond that limit is refused rather than '
+      + 'taking a screen away - release the one you are done with first. This is the '
       + 'usual way to work: a screen of its own leaves the phone in the user\'s hands, where '
       + 'acting on display 0 would take it away from them. The screen '
       + 'starts empty: nothing is drawn on it until an app is launched onto it with lw_launch, and '
@@ -2751,18 +2895,39 @@ const TOOLS = [
   defineTool({
     name: 'lw_ocr',
     description:
-      'Read the text on a screen from its pixels. This is the fallback for a screen whose controls '
+      'Read the text on a screen from its pixels, or the text in one file the user picked. This is'
+      + ' the fallback for a screen whose controls '
       + 'cannot be named: an app that draws its own interface - a game, a Unity or Cocos canvas, a '
       + 'WebGL view - has no control tree, but its text is still on the screen. Every line comes '
       + 'back with the rectangle it occupies in the screen\'s own pixels, so lw_tap(x=..., y=...) '
-      + 'can press it; the centre is given too. It reads Chinese and English, runs on the device '
-      + 'with no network and no cloud - the engine is always "local" and the picture never leaves '
-      + 'the phone, because 2.x has no cloud reader at all - and unlike lw_screenshot it does '
-      + '**not** scale the picture '
-      + 'down, so small text stays readable. Prefer lw_ui whenever that answers: it is exact and '
+      + 'can press it; the centre is given too. It reads Chinese and English, and unlike'
+      + ' lw_screenshot it does **not** scale the picture '
+      + 'down, so small text stays readable. Where it runs depends on where the picture came from:'
+      + ' reading a screen (`source=screen`, the default, and `frame` / `virtual`) always runs on'
+      + ' the device - those never leave the phone, whatever the settings say. Only a file the'
+      + ' person **picked** (`source=upload` with `path`, a path inside the workspace `lw-in/`) may'
+      + ' be read in the cloud, and only when they turned on "Cloud OCR" in Settings; even then the'
+      + ' device falls back to its own reader if the cloud answer never comes. Prefer lw_ui'
+      + ' whenever that answers: it is exact and '
       + 'free, while this is a reading of a picture, and it can mistake an icon for a character '
       + '(those come back with a low score).',
     parameters: {
+      source: {
+        type: 'string',
+        enum: ['screen', 'frame', 'virtual', 'upload'],
+        description: 'Where the picture comes from. `screen` (the default), `frame` and `virtual`'
+          + ' read the named screen and are always read on the device. `upload` reads the file'
+          + ' given by `path` instead - it is the only source that may use cloud OCR, and only when'
+          + ' the user turned that on; `displayId` is ignored then',
+      },
+      path: {
+        type: 'string',
+        description: 'With source="upload": the file to read, as an absolute path **inside the'
+          + ' workspace `lw-in/`** - the one the + picker writes into. Anything else, including a'
+          + ' file copied in by hand, is refused: only what the user picked may be read. Pictures'
+          + ' come back in that picture\'s pixels; PDF / Word / PPT / Excel come back as page'
+          + ' text with page-relative boxes (0-1000 on each page)',
+      },
       displayId: DISPLAY_ID,
       debug: {
         type: 'boolean',
@@ -2790,6 +2955,56 @@ const TOOLS = [
     },
     async execute(args) {
       return said(formatOcr(await call('ocr', drop(args, 'note'))), args?.note)
+    },
+  }),
+
+  defineTool({
+    // 2.8.1 #F7: 「问这一屏」—— 一次答完, 不落探索态, 不写探索账本
+    name: 'lw_ask_screen',
+    description:
+      'Answer "what is on this screen" in one call: read that screen\'s control tree and its '
+      + 'on-device OCR, drop password fields, and answer with what is there. This does not start '
+      + 'an exploration and writes nothing to disk, so it is safe to use while the user is looking '
+      + 'at the phone. Name the screen with displayId when the device has more than one; display 0 '
+      + "is the phone's own screen.",
+    parameters: {
+      displayId: {
+        type: 'integer',
+        description: "Which screen to read; defaults to the phone's own (display 0)",
+      },
+      note: NOTE,
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      const displayId = Number.isInteger(args?.displayId) ? args.displayId : 0
+      let nodes = []
+      try {
+        const tree = await call('ui', { displayId })
+        nodes = Array.isArray(tree?.nodes) ? tree.nodes : []
+      } catch (_treeRefused) {
+        nodes = []
+      }
+      let lines = []
+      try {
+        const read = await call('ocr', { displayId })
+        lines = Array.isArray(read?.lines) ? read.lines : []
+      } catch (_ocrRefused) {
+        lines = []
+      }
+      const readable = nodes.filter((node) => node && node.password !== true)
+      const sensitive = nodes.length - readable.length
+      console.log(`LwScreenAsk: displayId=${displayId} nodes=${readable.length} ocr=${lines.length} sensitive=${sensitive}`)
+      const said_ = readable.slice(0, 40)
+        .map((node) => String(node.text ?? node.label ?? '').trim())
+        .filter((text) => text !== '')
+        .map((text) => `- ${text}`)
+        .join('\n')
+      const seen = lines.slice(0, 20).map((line) => String(line.text ?? line).trim()).filter(Boolean).join(' / ')
+      const head = `这一屏（displayId ${displayId}）读到 ${readable.length} 个控件、${lines.length} 行文字`
+      return said(`${head}：\n${said_}${seen === '' ? '' : `\nOCR: ${seen}`}`, args?.note)
     },
   }),
 
@@ -3365,7 +3580,7 @@ const TOOLS = [
         type: 'string',
         required: true,
         description: 'init | meta | icon | status | toolchain | create | build | install | logs | screen | preview | back',
-        enum: ['init', 'meta', 'icon', 'status', 'toolchain', 'create', 'build', 'install', 'logs', 'screen', 'preview', 'back'],
+        enum: ['init', 'meta', 'icon', 'status', 'toolchain', 'create', 'build', 'install', 'logs', 'screen', 'preview', 'back', 'roots'],
       },
       project: {
         type: 'string',
@@ -3629,34 +3844,8 @@ const TOOLS = [
   // 它们的共同点是不需要特权: 应用那一侧用 Context 自己做, 走桥只是为了把结果按同一套协议送回来。
   // 所以每个工具就是一行 `simpleTool` —— 参数表照实写, 说明里说清"什么情况下它做不到"
 
-  simpleTool(
-    'lw_notify',
-    'Post a notification on the phone, optionally vibrating or coming up as a banner. Use it to tell'
-    + ' the person holding the device something they should see outside this app - a job finished, a'
-    + ' decision is waiting. The same notification id is reused, so a second call replaces the first'
-    + ' rather than stacking; tapping it brings Luwi to the front. Needs the notification'
-    + ' permission, and says so if it is missing. **banner is a permission of its own**: since'
-    + ' Android 14 a full-screen intent has to be granted by hand, so the answer says whether the'
-    + ' banner will actually appear rather than assuming it. The channel is read back too - it is'
-    + ' created at high importance, but only the user can change that afterwards, and a channel the'
-    + ' user has turned down does not banner.',
-    'notify',
-    {
-      title: { type: 'string', required: true, description: 'The notification title, one short line' },
-      text: { type: 'string', required: true, description: 'The notification body' },
-      vibrateMs: {
-        type: 'integer',
-        description: 'Vibrate for this many milliseconds as well (up to 3000). Needs the vibration'
-          + ' permission, which the device grants on its own at install',
-      },
-      banner: {
-        type: 'boolean',
-        description: 'Also give it a full-screen intent, so it comes up over whatever is on the'
-          + ' screen (and over the lock screen). For something worth interrupting a person for;'
-          + ' whether it is allowed is a separate switch the user owns',
-      },
-    },
-  ),
+  // `lw_notify` 2026-11-28 下线: "她的话"只有一条路 (`lw/out`), 通知是它的第三个听众
+  // (正本 `docs/Luwi-推送口径-一个工具-2026-11-28.md`); 应用侧的 `LwNotify.notify` 只留给插件能力
 
   simpleTool(
     'lw_notifications',
@@ -5555,8 +5744,9 @@ const TOOLS = [
       + 'speak: true also reads that line out loud, when read-aloud is switched on in the app. '
       + 'The reply body - the text written beside a tool call - is NOT a way to speak in this preset: '
       + 'the portal does not draw it, the ball does not show it and it is not read aloud. Keep it to '
-      + 'short process notes like "(点开设置, 看到亮度条)". Every turn says at least one line through '
-      + 'this tool, even if it is just 嗯.',
+      + 'short process notes like "(点开设置, 看到亮度条)". One line is the normal answer, and '
+      + 'the step after this call is the same turn: when nothing new came up, end it with a '
+      + 'process note instead of adding a second line.',
     parameters: {
       text: {
         type: 'string',
@@ -5705,7 +5895,6 @@ const TOOLS = [
       if (written.length === 0) {
         throw new Error(`nothing reached the conversation: ${problems.join('; ') || 'nothing to say'}`)
       }
-      noteTurnOut(session, written.length)
       // 图与文件会占地方, 清理规则与发图一起交 (§4.5): 超过 10 场或 512 MB 就从最旧的整场删
       if (images.length > 0 || files.length > 0) void lwOutSweep()
       // 一次说好几句时, 朗读等它们按各自 `gapMs` 上完屏再开口 (见 lwSpeakLine 的 [waitMs])
@@ -5737,6 +5926,9 @@ const TOOLS = [
       const head = `said ${written.length} line(s) ${range} into the conversation (gapMs ${gaps})`
         + stickerNote
         + `${spoken === '' ? '' : `, ${spoken}`}`
+        // 下一步开头读到的最后一句 (2026-11-28): 模型把每个 step 当成一轮, 于是说过一次之后
+        // 还会照 persona 的「每轮至少一条」再补一句 —— 这一句把"这一轮已经说过了"摆在它眼前
+        + " - that is this turn's line, so end the step here unless something new came up"
       return problems.length === 0 ? head : `${head}\nproblem: ${problems.join('; ')}`
     },
   }),
@@ -6705,7 +6897,735 @@ const TOOLS = [
       },
     },
   ),
+
+  // ---- 触摸脚本 (2.8.1 落实表 #54): 一份脚本 = 一串有序的既有单步动作 ----
+  //
+  // 定位写死在说明里: 用户自建的是**确定性步骤清单**, 不是脚本语言源码 —— 没有变量 / 分支 /
+  // 循环, 也没有"从别处载入代码"这一档. run 一次只跑被点名的那一份, 每一步都交给那个已经实现
+  // 的单步工具 (`lw_tap` / `lw_swipe` / ...) 自己去执行, 脚本这一层不另写一条触屏路径
+  defineTool({
+    name: 'lw_script',
+    description:
+      'Save and run the touch scripts the owner puts together: a named, ordered list of steps - '
+      + 'tap, swipe, gesture, type, key, key_combo, wait_text, screenshot - where every step is an '
+      + 'already implemented single-step tool with its own arguments. **This is a deterministic '
+      + 'step list, not a scripting language**: no variables, no conditions, no loops, and nothing '
+      + 'is ever loaded from another file. op=create saves one script under a name (at most 32 '
+      + 'steps; the same name replaces that script and leaves the others alone), op=list answers '
+      + 'with every script and how many steps it has, op=run runs **the one script it is asked '
+      + 'about and never another one**, step by step, and op=delete removes one script. Each step '
+      + 'of a run leaves its own receipt {index, op, ok, summary}. A step that fails - it throws, '
+      + 'or its answer says the action did not happen (effect=unchanged, skip=, a refused key, a '
+      + 'text that did not appear, a picture that was not taken) - stops the run there: the answer '
+      + 'carries stoppedAt=<index> with that step\'s reason, and no step after it is sent. The '
+      + 'whole run also has a time budget (600000ms by default, checked before each step and again'
+      + ' while one is running, so a step cannot carry the run past it). Pass '
+      + 'dryrun: true with op=run to check every step of a script without touching anything at '
+      + 'all: the steps are validated, each step\'s tool is checked to exist on this machine, and '
+      + 'nothing goes to the device. **A step is a real tool call in every other way too**: it '
+      + 'passes the same host gates, it counts as a step of the exploration it runs inside (so a '
+      + 'script cannot use up one step of a sixty-step budget while pressing sixty times), and a '
+      + 'step a gate refuses stops the run. A tap, swipe, gesture or type answered with the screen '
+      + 'asleep (any screen state other than on) fails that step rather than reporting success - a '
+      + 'key press does not, because a key is exactly what wakes a sleeping screen. **One script '
+      + 'runs at a time** - a second run is refused while the first is still going - and a cancelled '
+      + 'call stops the run at the next step boundary, with the step already in flight waited out to '
+      + 'the end before the answer, so nothing of the script is still on its way to the screen. '
+      + 'Scripts are plain '
+      + 'JSON files on the phone, so a type step whose text looks like a credential (six or more '
+      + 'digits, a password, a key) is refused when the script is created: type that with lw_type '
+      + 'directly instead. A '
+      + 'step behaves exactly like the tool its op names, the #32 read-back included - put '
+      + 'verify: "off" in that step\'s args for a screen that answers in a picture or a sound.',
+    parameters: {
+      op: {
+        type: 'string',
+        required: true,
+        description: 'create a script, list the saved ones, run one by name, or delete one',
+        enum: ['create', 'list', 'run', 'delete'],
+      },
+      name: {
+        type: 'string',
+        description: 'The script\'s name: that is how one script is told from another. Required '
+          + 'for create / run / delete. Letters, digits, spaces, dots, underscores and dashes, at '
+          + 'most 40 characters',
+      },
+      steps: {
+        type: 'array',
+        description: 'For op=create: the ordered steps, at most 32, each one {"op": "tap", '
+          + '"args": {...}} where args are exactly the arguments of the tool that op names',
+        items: { type: 'object', additionalProperties: true },
+      },
+      dryrun: {
+        type: 'boolean',
+        description: 'For op=run: validate every step and answer one receipt per step without '
+          + 'doing any of them. Nothing is sent to the device',
+      },
+      timeoutMs: {
+        type: 'integer',
+        description: 'For op=run: the whole run\'s budget in milliseconds. Default 600000 (ten '
+          + 'minutes), at most 3600000',
+      },
+      note: NOTE,
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args, exec) {
+      const op = String(args?.op ?? '').trim().toLowerCase()
+      if (op === 'list') return listScripts()
+      if (op === 'create') return await createScript(args?.name, args?.steps)
+      if (op === 'run') return await runScript(args, exec)
+      if (op === 'delete') return await deleteScript(args?.name)
+      throw new Error(`op has to be create, list, run or delete, not ${JSON.stringify(args?.op)}`)
+    },
+  }),
 ]
+
+/* ── 触摸脚本 (2.8.1 落实表 #54) ────────────────────────────────────────────
+ *
+ * 一份脚本 = 一个名字 + 一串有序步骤, 落在 `$DSH_HOME/lw/scripts/<名字>.json`, 一份一个文件,
+ * 多份之间只靠名字与文件分开. 步骤只有 `{op, args}` 两个键, op 指向一个**已经实现**的单步工具
+ * (见 [SCRIPT_STEP_TOOLS]), args 原样交给它 —— 脚本这一层不解释触屏, 只负责"按顺序跑, 停在
+ * 该停的地方, 每步留一条回执"
+ */
+
+/** 一份脚本最多几步: 再多就不是"一次能看完的清单", 而是把一整场对话塞进一次调用 */
+const SCRIPT_MAX_STEPS = 32
+
+/** 名字最长几个字 (名字就是文件名, 太长了回执里也念不完) */
+const SCRIPT_NAME_MAX = 40
+
+/** 一次 run 的总预算: 缺省十分钟, 上限一小时, 每一步开跑之前核一次 */
+const SCRIPT_RUN_BUDGET_MS = 10 * 60 * 1000
+const SCRIPT_RUN_BUDGET_MAX_MS = 60 * 60 * 1000
+
+/**
+ * 步骤的 op -> 工具名: 每一个都指向已经实现的单步工具, 脚本不另写触屏逻辑
+ *
+ * 顺序就是说明里念的那一串, 报错也按这个顺序念
+ */
+const SCRIPT_STEP_TOOLS = new Map([
+  ['tap', 'lw_tap'],
+  ['swipe', 'lw_swipe'],
+  ['gesture', 'lw_gesture'],
+  ['type', 'lw_type'],
+  ['key', 'lw_key'],
+  ['key_combo', 'lw_key_combo'],
+  ['wait_text', 'lw_wait_text'],
+  ['screenshot', 'lw_screenshot'],
+])
+
+/** op 表念成一行 (说明与报错用) */
+const SCRIPT_OPS_TEXT = [...SCRIPT_STEP_TOOLS.keys()].join(' / ')
+
+/** 脚本目录: `$DSH_HOME/lw/scripts`, 没设 DSH_HOME 回 null */
+function scriptRoot() {
+  return homePath('lw', 'scripts')
+}
+
+/**
+ * 名字过一遍 (纯函数): 归一后的名字, 不合法就抛
+ *
+ * 名字就是文件名, 所以只放行文件名安全的那几类字符; 中文照收 (`\p{L}` 认它)
+ */
+function scriptNameOf(raw) {
+  const name = String(raw ?? '').trim()
+  if (name === '') {
+    throw new Error('lw_script needs a name: that is how one script is told from another')
+  }
+  if (name.length > SCRIPT_NAME_MAX) {
+    throw new Error(`a script name holds at most ${SCRIPT_NAME_MAX} characters (this one has ${name.length})`)
+  }
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(name)) {
+    throw new Error('a script name starts with a letter or a digit and then holds letters,'
+      + ` digits, spaces, dots, underscores and dashes: ${JSON.stringify(name)} is not one`)
+  }
+  return name
+}
+
+/** 一份脚本落在哪: `$DSH_HOME/lw/scripts/<名字>.json` */
+function scriptPathOf(name) {
+  const root = scriptRoot()
+  if (root === null) {
+    throw new Error('this profile has no DSH_HOME, so a script has nowhere to live')
+  }
+  return join(root, `${name}.json`)
+}
+
+/** 一步缺哪些参数 (纯函数, 空串 = 齐了): 与那个单步工具自己的必填项同一套 */
+function scriptMissingArgs(op, args) {
+  const given = (key) => args[key] !== undefined && args[key] !== null
+  if (op === 'tap') {
+    if (given('text') && (given('x') || given('y'))) return 'takes either a text or x and y, not both'
+    if (!given('text') && !(given('x') && given('y'))) return 'needs a text to press, or both x and y'
+  }
+  if (op === 'swipe') {
+    for (const key of ['fromX', 'fromY', 'toX', 'toY']) {
+      if (!given(key)) return `needs ${key}`
+    }
+  }
+  if (op === 'gesture') {
+    const paths = Array.isArray(args.paths) ? args.paths : []
+    if (paths.length === 0) return 'needs paths: one object per finger'
+    for (const path of paths) {
+      const points = Array.isArray(path?.points) ? path.points : []
+      if (points.length < 2) return 'needs at least two points per path (one point is not a gesture)'
+    }
+  }
+  if (op === 'type' && !(typeof args.text === 'string' && args.text !== '')) {
+    return 'needs the text to type'
+  }
+  if (op === 'key') {
+    if (given('key') && given('code')) return 'takes either key or code, not both'
+    if (!given('key') && !given('code')) return 'needs the key to press, by name or by number'
+  }
+  if (op === 'key_combo') {
+    const keys = Array.isArray(args.keys) ? args.keys : []
+    if (keys.length < 2) return 'needs at least two keys to hold together'
+  }
+  if (op === 'wait_text' && !(typeof args.text === 'string' && args.text.trim() !== '')) {
+    return 'needs the text to wait for'
+  }
+  return ''
+}
+
+/** 一步过一遍 (纯函数): 齐了回 `{op, args}`, 不齐回 `{problem}` */
+function scriptStepOf(step, index) {
+  const at = `step ${index}`
+  if (step === null || typeof step !== 'object' || Array.isArray(step)) {
+    return { problem: `${at} is not an object: every step is {"op": ..., "args": {...}}` }
+  }
+  const op = String(step.op ?? '').trim().toLowerCase()
+  if (!SCRIPT_STEP_TOOLS.has(op)) {
+    return { problem: `${at} has op ${JSON.stringify(step.op)}; the ops are ${SCRIPT_OPS_TEXT}` }
+  }
+  const args = step.args ?? {}
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) {
+    return { problem: `${at} (${op}) has args that are not an object` }
+  }
+  const missing = scriptMissingArgs(op, args)
+  if (missing !== '') return { problem: `${at} (${op}) ${missing}` }
+  return { op, args }
+}
+
+/** 一整份脚本过一遍 (纯函数): 齐了回 `{steps}`, 不齐回 `{problem, index}` */
+function scriptStepsOf(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) {
+    return { problem: 'a script needs steps: a non-empty array of {"op": ..., "args": {...}}' }
+  }
+  if (steps.length > SCRIPT_MAX_STEPS) {
+    return { problem: `a script holds at most ${SCRIPT_MAX_STEPS} steps (this one has ${steps.length})` }
+  }
+  const parsed = []
+  for (let index = 0; index < steps.length; index += 1) {
+    const one = scriptStepOf(steps[index], index + 1)
+    if (one.problem !== undefined) return { problem: one.problem, index: index + 1 }
+    parsed.push(one)
+  }
+  return { steps: parsed }
+}
+
+/** 一份存着的脚本: `{name, steps, createdAt, updatedAt}`, 读不动 / 没有就回 null */
+function readScriptFile(file) {
+  try {
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    return saved !== null && typeof saved === 'object' ? saved : null
+  } catch {
+    return null
+  }
+}
+
+/** op 对应的那个工具: 脚本只调已经注册的单步工具, 不另写一条路 */
+function scriptToolFor(op) {
+  const wanted = SCRIPT_STEP_TOOLS.get(op)
+  const tool = TOOLS.find((one) => one.name === wanted)
+  if (tool === undefined || typeof tool.execute !== 'function') {
+    throw new Error(`a ${op} step needs ${wanted}, and it is not registered on this host`)
+  }
+  return tool
+}
+
+/** 步骤自己那句话: 没写就补一句"哪份脚本的第几步", 每步的回执因此认得出是谁的 */
+function scriptStepNote(given, name, index) {
+  const text = typeof given === 'string' ? given.trim() : ''
+  if (text !== '') return text
+  return `script "${name}" step ${index}`
+}
+
+/** 这一步要调哪个工具 (op 已经过校验, 一定有) */
+function scriptToolNameOf(op) {
+  return SCRIPT_STEP_TOOLS.get(op) ?? ''
+}
+
+/**
+ * 一步也要过派发层那几道闸 (blocker ①)
+ *
+ * 参数按"这一步就是一次工具调用"交过去 —— 数步那道闸于是数得到这一步 (探索的 60 步预算不会再被
+ * 一份脚本压成 1 步), 主动场那道闸于是按步写审计、按档位拒, 视频模式那道闸于是按步拒
+ *
+ * 闸回一句理由就是拒: **这一下不发出去**, 脚本停在这一步 —— 与真的调用被拒是同一句话
+ */
+function scriptStepGuard(exec, name, args) {
+  if (name === '') return ''
+  const call = { ...(exec ?? {}), name, arguments: args }
+  for (const guard of pluginGuards) {
+    let verdict
+    try {
+      verdict = guard(call)
+    } catch (error) {
+      // 闸自己坏了不许静默放行: 记一行, 按拒处理 (与 dsh 派发层同一个口径)
+      console.warn(`luwi-channel: a tool guard threw on a script step (${name}): ${error?.message ?? error}`)
+      return `${name} was refused: the host gate could not decide (${error?.message ?? error})`
+    }
+    if (typeof verdict === 'string' && verdict !== '') return verdict
+  }
+  return ''
+}
+
+/**
+ * 这一场探索是否已经收摊 (blocker ①: 到点 / 步数用完之后, 脚本不许再往主人的真屏上按)
+ *
+ * 只认"脚本跑在探索那一场里"这一档: 别的会话里 `exploreRun.session` 是空的, 一次都不多问
+ */
+function scriptRunStopped(exec) {
+  const session = sessionIdOf(exec)
+  if (session === null || exploreRun.session === null || session !== exploreRun.session) return ''
+  if (exploreRun.over === true) {
+    return 'the exploration this script runs inside is over (out of time, out of steps, or cancelled)'
+  }
+  if (exploreRun.stepLimit > 0 && exploreRun.steps >= exploreRun.stepLimit) {
+    return `the exploration used its whole step budget (${exploreRun.steps}/${exploreRun.stepLimit})`
+  }
+  return ''
+}
+
+/**
+ * 脚本是明文 JSON 落在盘上: 凭据形状的 `type` 文字不写进去 (审查 minor ⑦)
+ *
+ * 与记忆那道形状闸同一个理由, 但只拦"明显是凭据"的那几类 —— 搜索词 / 地址 / 链接这类用户真的想
+ * 让脚本重复输入的东西不拦
+ */
+const SCRIPT_SECRET_SHAPES = Object.freeze([
+  { label: 'a verification code, card or account number (6+ digits in a row)', test: /\d{6,}/u },
+  { label: 'a password / passcode / PIN', test: /(password|passcode|\bpin\b|密码|口令|验证码)/iu },
+  { label: 'a key or a token', test: /(api[_-]?key|access[_-]?token|secret|sk-[A-Za-z0-9]{12,})/iu },
+])
+
+/** 这一步要不要拒收落盘 (空串 = 可以): 只看 type 那一步的文字 */
+function scriptSecretIn(step) {
+  if (step?.op !== 'type') return ''
+  const text = typeof step.args?.text === 'string' ? step.args.text : ''
+  for (const one of SCRIPT_SECRET_SHAPES) {
+    if (one.test.test(text)) return one.label
+  }
+  return ''
+}
+
+/**
+ * 同一刻只跑一份脚本 (审查 minor ⑤)
+ *
+ * 两份脚本同时按同一块屏, 步与步之间就会互相踩 (A 的第二步落在 B 刚换过的界面上), 而回执照样说
+ * "成功" —— 后到的那一份直接拒掉
+ */
+const scriptRun = { name: '', startedAt: 0 }
+
+/** 预算到点的那一记标记 (答案永远不是 symbol, 所以拿它认) */
+const SCRIPT_BUDGET_OUT = Symbol('script-budget-out')
+
+/** 调用方取消 (dsh 的 `exec.signal`) 的那一记标记 */
+const SCRIPT_ABORTED = Symbol('script-aborted')
+
+/**
+ * 答尾那段机器可读的 JSON (没按格式交就回 null)
+ *
+ * 从**最后一个** `\n{\n` 起算, 解析不过就当没有 —— 工具自己写的那一段永远在最后, 而屏上的字 /
+ * 输入的文字不会被当成判据 (2026-11-25 审查 minor: 拿整段答案做子串会被回显文字误伤)
+ */
+function scriptAnswerJson(answer) {
+  const text = String(answer ?? '').trim()
+  if (text === '') return null
+  // 有的工具把整份 JSON 原样交回来 (`simpleTool` 那一档, 比如 `lw_gesture`): 整段就是那份 JSON
+  if (text.startsWith('{') && text.endsWith('}')) {
+    try {
+      const whole = JSON.parse(text)
+      if (whole !== null && typeof whole === 'object' && !Array.isArray(whole)) return whole
+    } catch {
+      // 不是一份 JSON: 往下按尾巴找
+    }
+  }
+  const start = text.lastIndexOf('\n{\n')
+  if (start < 0) return null
+  try {
+    const value = JSON.parse(text.slice(start + 1))
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 这几行是**工具自己写的整行** (行首对齐), 不是屏上或输入框里的字
+ *
+ * 只认行首, 于是"屏幕上一行字正好写着 effect=unchanged"不会被当成失败 —— 那种行在答案里是
+ * `  + "effect=unchanged"` 或被引号包着的, 顶不到行首
+ */
+const SCRIPT_FAILURE_LINES = Object.freeze([
+  { test: /^not pressed:/mu, why: 'the step was not sent (the tool said not pressed)' },
+  { test: /^effect=unchanged:/mu, why: 'the press changed nothing (effect=unchanged)' },
+  { test: /^recover=giveup:/mu, why: 'the press changed nothing and the target is gone (recover=giveup)' },
+  { test: /^the device did not report the gesture as delivered/mu, why: 'the device did not report the gesture as delivered' },
+  { test: /^no picture was written:/mu, why: 'no picture was written' },
+  { test: /^nothing matched: /mu, why: 'nothing on the screen matched that name' },
+  { test: /^[0-9]+ controls on displayId [0-9]+ say that, so nothing was pressed/mu, why: 'more than one control says that name, so nothing was pressed' },
+  { test: /^the press did not go through: /mu, why: 'the press did not go through' },
+  { test: /^the accessibility service is off/mu, why: 'the accessibility service is off, so nothing can be pressed by name' },
+  { test: /^the screen could not be read:/mu, why: 'the screen could not be read' },
+  { test: /^could not read displayId [0-9]+ while waiting/mu, why: 'the screen could not be read while waiting' },
+  { test: /^"[^\n]*" did not appear on displayId [0-9]+ within/mu, why: 'the text did not appear in time' },
+  { test: /^refused:/mu, why: 'the step was refused' },
+  { test: /so nothing was pressed: a sleeping screen keeps showing/u, why: 'the screen was asleep, so nothing was pressed' },
+])
+
+/**
+ * 这几档的动作要屏**醒着**才落得下去: 睡着的屏照样收下事件却什么也不做
+ *
+ * `key` / `key_combo` 不在这一档, 而且是故意的 —— 睡屏上按 WAKEUP 正是把屏叫醒的那条正路,
+ * 拿屏态把它们判成失败会把唯一的出路堵掉. 它们的回执里仍然带 `screen`, 调用方看得见.
+ */
+const SCRIPT_SCREEN_BOUND_OPS = new Set(['tap', 'swipe', 'gesture', 'type'])
+
+/**
+ * 这一步的答案说的是"没成"吗 (纯函数): 空串 = 成了
+ *
+ * 两档证据, 都不用"整段答案里有没有某个词"这种判法 (审查 blocker ② / minor ⑥):
+ *   ① **设备自己报的那一份** (答尾 JSON, 或整份 JSON 答案: `screen` / `tapped` / `swiped` /
+ *      `skip` / `written`) —— 睡着的屏照样收下事件却什么也不做, 它回来的仍是 `swiped:true`,
+ *      只有 `screen` 说得清. **屏态那一格只有真正落了的那几档 (tap / swipe / gesture / type)
+ *      才判**, 见 [SCRIPT_SCREEN_BOUND_OPS]
+ *   ② 工具自己写的**整行**协议标记 (见 [SCRIPT_FAILURE_LINES])
+ */
+function scriptStepFailureOf(op, answer) {
+  const text = String(answer ?? '')
+  const tail = scriptAnswerJson(text)
+  const screen = typeof tail?.screen === 'string' ? tail.screen : ''
+  if (screen !== '' && screen !== 'on' && SCRIPT_SCREEN_BOUND_OPS.has(op)) {
+    return `the screen was ${screen}, and a sleeping screen does not take injected presses`
+  }
+  if (tail?.tapped === false || tail?.swiped === false) {
+    return 'the device did not report the gesture as delivered'
+  }
+  if (typeof tail?.skip === 'string' && tail.skip !== '') {
+    return `the press was skipped before it was sent (skip=${tail.skip})`
+  }
+  if (Array.isArray(tail?.candidates) && tail.candidates.length > 0) {
+    // 候选那一段只出现在"一个都没按"的回执里 (按成功了不带候选)
+    return 'nothing was pressed: the answer lists the closest lines instead'
+  }
+  if (op === 'type' && Number(tail?.written ?? 1) === 0) {
+    return 'nothing was typed (written=0)'
+  }
+  // 慢一拍的成功 (#32 那一档): 恢复走到 reread 就说明界面真的变了, 不算失败
+  if (/recover=reread/u.test(text)) return ''
+  for (const mark of SCRIPT_FAILURE_LINES) {
+    if (mark.test.test(text)) return mark.why
+  }
+  return ''
+}
+
+/** op=list: 目录里那几份, 按名字排; 读不动的那一份也照实列出来 */
+function listScripts() {
+  const root = scriptRoot()
+  if (root === null) {
+    return withJson(['no scripts on this profile: DSH_HOME is not set'], { op: 'list', count: 0, scripts: [] })
+  }
+  let files = []
+  try {
+    files = readdirSync(root).filter((file) => file.endsWith('.json')).sort()
+  } catch {
+    files = []
+  }
+  const scripts = files.map((file) => {
+    const saved = readScriptFile(join(root, file))
+    const name = String(saved?.name ?? file.slice(0, -'.json'.length))
+    return {
+      name,
+      steps: Array.isArray(saved?.steps) ? saved.steps.length : 0,
+      updatedAt: Number(saved?.updatedAt ?? 0) || 0,
+    }
+  }).sort((left, right) => left.name.localeCompare(right.name))
+  const lines = scripts.length === 0
+    ? ['there are no scripts yet: op=create saves the first one']
+    : [`${scripts.length} script(s) in DSH_HOME/lw/scripts:`]
+  for (const one of scripts) {
+    const when = one.updatedAt > 0 ? `, updated ${new Date(one.updatedAt).toISOString()}` : ''
+    lines.push(`- ${one.name}: ${one.steps} step(s)${when}`)
+  }
+  return withJson(lines, { op: 'list', count: scripts.length, scripts })
+}
+
+/** op=create: 整份过一遍再落盘 (同名的旧文件就地换掉, 别的文件一个字节都不动) */
+async function createScript(rawName, steps) {
+  const name = scriptNameOf(rawName)
+  const parsed = scriptStepsOf(steps)
+  if (parsed.problem !== undefined) throw new Error(parsed.problem)
+  // 审查 minor ⑦: 脚本是明文 JSON 落在盘上, 凭据形状的 type 文字不许写进去
+  for (let index = 0; index < parsed.steps.length; index += 1) {
+    const secret = scriptSecretIn(parsed.steps[index])
+    if (secret !== '') {
+      throw new Error(`refused: step ${index + 1} (type) looks like ${secret}, and a script is stored`
+        + ' as plain JSON in DSH_HOME/lw/scripts - type a credential with lw_type directly instead'
+        + ' of saving it in a script')
+    }
+  }
+  const file = scriptPathOf(name)
+  const previous = readScriptFile(file)
+  const now = Date.now()
+  const record = {
+    name,
+    steps: parsed.steps,
+    createdAt: Number(previous?.createdAt ?? now) || now,
+    updatedAt: now,
+  }
+  await mkdir(dirname(file), { recursive: true })
+  const tmp = temporaryName(file)
+  await writeFile(tmp, `${JSON.stringify(record, null, 2)}\n`, 'utf8')
+  await rename(tmp, file)
+  const back = readScriptFile(file)
+  if (back === null || !Array.isArray(back.steps) || back.steps.length !== parsed.steps.length) {
+    throw new Error('the script was written but read back differently: check that DSH_HOME is writable')
+  }
+  const ops = parsed.steps.map((step) => step.op).join(' -> ')
+  console.log(`lw_script: saved "${name}" with ${parsed.steps.length} step(s)`)
+  return withJson([
+    `${previous === null ? 'saved' : 'replaced'} script "${name}": ${parsed.steps.length} step(s), ${ops}`,
+    `run it with lw_script {op:"run", name:${JSON.stringify(name)}}`,
+  ], { op: 'create', name, steps: parsed.steps.length, replaced: previous !== null, path: file })
+}
+
+/** op=delete: 只删点名的那一份 */
+async function deleteScript(rawName) {
+  const name = scriptNameOf(rawName)
+  const file = scriptPathOf(name)
+  if (!existsSync(file)) {
+    return withJson([
+      `there is no script named ${JSON.stringify(name)}: nothing was deleted`,
+      'op=list shows the ones there are',
+    ], { op: 'delete', name, deleted: false })
+  }
+  await rm(file, { force: true })
+  console.log(`lw_script: deleted "${name}"`)
+  return withJson([
+    `deleted script ${JSON.stringify(name)}; every other script is untouched`,
+  ], { op: 'delete', name, deleted: true })
+}
+
+/**
+ * op=run: 按顺序跑, 每步一条回执, 失败即停
+ *
+ * 七件事分开: ① 整份先过一遍 (不齐就一步都不发) ② 同一刻只许一份脚本在跑 ③ dryrun 只校验:
+ * 每一步还要核"它那个工具在这台机器上装没装", 一次桥调用都不发、也不数步不写审计 ④ 每步开跑
+ * 之前先看探索那一场收没收摊、这一轮有没有被取消 (`exec.signal`), 再核总预算 ⑤ 这一步按一次真的
+ * 工具调用过派发层那几道闸 ⑥ 交给那个单步工具, 它抛了或者答"没成"就记 stoppedAt 并收手 ——
+ * 后面的步骤一个都不发 ⑦ 预算到点 / 被取消时, 那一步**等它落地再收手**: 契约要求 quiescence,
+ * 锁也要等它落地才放
+ */
+async function runScript(args, exec) {
+  const name = scriptNameOf(args?.name)
+  const file = scriptPathOf(name)
+  const saved = readScriptFile(file)
+  if (saved === null) {
+    throw new Error(`there is no script named ${JSON.stringify(name)} (op=list shows the ones there are)`)
+  }
+  const parsed = scriptStepsOf(saved.steps ?? [])
+  const dryrun = args?.dryrun === true
+  if (parsed.problem !== undefined) {
+    const stoppedAt = parsed.index ?? null
+    console.log(`lw_script: run "${name}" refused before any step: ${parsed.problem}`)
+    return withJson([
+      `script "${name}" was not run: ${parsed.problem}`,
+      ...(stoppedAt === null ? [] : [`stoppedAt=${stoppedAt}`]),
+      'nothing was sent to the device',
+    ], {
+      op: 'run', name, dryrun, steps: 0, ok: false, stoppedAt, error: parsed.problem, receipts: [],
+    })
+  }
+  // ② 同一刻只跑一份 (dryrun 不占这把锁: 它一个字节都不动)
+  if (!dryrun) {
+    if (scriptRun.name !== '') {
+      throw new Error(`another script is running right now (${JSON.stringify(scriptRun.name)}, started`
+        + ` ${formatMs(Math.max(0, Date.now() - scriptRun.startedAt))} ago): one script at a time,`
+        + ' because two of them on one screen would step on each other')
+    }
+    scriptRun.name = name
+    scriptRun.startedAt = Date.now()
+  }
+  try {
+    return await scriptRunSteps({ args, exec, name, parsed, dryrun })
+  } finally {
+    if (!dryrun) {
+      scriptRun.name = ''
+      scriptRun.startedAt = 0
+    }
+  }
+}
+
+/** 那一份脚本的步骤循环 (只管跑: 锁在 [runScript] 里拿, 拿完一定放) */
+async function scriptRunSteps({ args, exec, name, parsed, dryrun }) {
+  const budget = Math.min(
+    Math.max(Number(args?.timeoutMs ?? SCRIPT_RUN_BUDGET_MS) || SCRIPT_RUN_BUDGET_MS, 1_000),
+    SCRIPT_RUN_BUDGET_MAX_MS,
+  )
+  const started = Date.now()
+  const receipts = []
+  let stoppedAt = null
+  let stopReason = ''
+  // 被预算 / 调用方叫停的那一步: 答案里要说清"那一步还在路上, 等它落地才收手"
+  let cancelledOut = false
+  /**
+   * 调用方叫停的那条信号 (dsh 的 `exec.signal`): 工具契约要求 observe 或 forward 它
+   *
+   * 老写法一路不看它 —— 一轮被取消之后脚本还在按 (2026-11-27 审查 blocker ④)
+   */
+  const signal = exec !== null && exec !== undefined && typeof exec.signal?.aborted === 'boolean'
+    ? exec.signal
+    : null
+  const cancelledBy = () => {
+    if (signal === null || signal.aborted !== true) return ''
+    const why = signal.reason?.message ?? signal.reason
+    return `the call was cancelled${why === undefined ? '' : ` (${String(why)})`}`
+  }
+  /** 停在第 at 步: 记一条 ok=false 的回执 + 账 + 一行读数 */
+  const halt = (at, op, why, summary) => {
+    stoppedAt = at
+    stopReason = why
+    receipts.push({ index: at, op, ok: false, summary: summary ?? why })
+    console.log(`lw_script: run "${name}" stopped at step ${at}/${parsed.steps.length}: ${why}`)
+  }
+  for (let index = 0; index < parsed.steps.length; index += 1) {
+    const step = parsed.steps[index]
+    const at = index + 1
+    if (dryrun) {
+      // ③ dryrun 也要核"这一步的工具在这台机器上装没装" (审查 minor ⑧): 只校验, 一次都不调
+      try {
+        scriptToolFor(step.op)
+      } catch (error) {
+        halt(at, step.op, String(error?.message ?? error))
+        break
+      }
+      receipts.push({ index: at, op: step.op, ok: true, summary: 'checked only (dryrun): nothing was sent' })
+      continue
+    }
+    // ④ 探索那一场收摊了就不再往屏上按 (到点 / 步数用完 / 被取消)
+    const closed = scriptRunStopped(exec)
+    if (closed !== '') {
+      halt(at, step.op, closed)
+      break
+    }
+    // ④之二 这一轮本身被取消了 (dsh 的 exec.signal)
+    const stoppedByCaller = cancelledBy()
+    if (stoppedByCaller !== '') {
+      halt(at, step.op, stoppedByCaller)
+      break
+    }
+    const remaining = budget - (Date.now() - started)
+    if (remaining <= 0) {
+      halt(at, step.op, `the whole run used its ${formatMs(budget)} budget before this step`)
+      break
+    }
+    const stepArgs = { ...step.args, note: scriptStepNote(step.args?.note, name, at) }
+    // 等字那一步按剩下的预算收口, 否则它自己就能跨过预算
+    if (step.op === 'wait_text') {
+      const asked = Number(stepArgs.timeoutMs) || 0
+      if (asked <= 0 || asked > remaining) stepArgs.timeoutMs = Math.max(1_000, Math.round(remaining))
+    }
+    // ⑤ 按一次真的工具调用过闸: 数步 / 审计 / 视频模式 / 主动场都从这里过
+    const refusal = scriptStepGuard(exec, scriptToolNameOf(step.op), stepArgs)
+    if (refusal !== '') {
+      halt(at, step.op, refusal)
+      break
+    }
+    console.log(`lw_script: run "${name}" step ${at}/${parsed.steps.length} op=${step.op}`)
+    // ⑥ 交给那个单步工具; 预算到点或调用方取消就不再等这一步 —— 但**等它落地才收手**
+    let answer
+    let timer = null
+    let onAbort = null
+    const stepCall = (async () => scriptToolFor(step.op).execute(stepArgs, exec))()
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(SCRIPT_BUDGET_OUT), Math.max(1, remaining))
+    })
+    const aborted = new Promise((resolve) => {
+      if (signal === null) return
+      onAbort = () => resolve(SCRIPT_ABORTED)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+    // 被丢下的那一路晚一点才抛也是要接住的: 否则就是一条 unhandled rejection
+    stepCall.catch(() => {})
+    try {
+      answer = await Promise.race([stepCall, late, aborted])
+    } catch (error) {
+      halt(at, step.op, String(error?.message ?? error))
+      break
+    } finally {
+      if (timer !== null) clearTimeout(timer)
+      if (onAbort !== null && signal !== null) signal.removeEventListener('abort', onAbort)
+    }
+    if (answer === SCRIPT_BUDGET_OUT || answer === SCRIPT_ABORTED) {
+      const why = answer === SCRIPT_ABORTED
+        ? (cancelledBy() || 'the call was cancelled')
+        : `the whole run used its ${formatMs(budget)} budget while this step was running`
+      halt(at, step.op, why)
+      // 那一步已经发出去、收不回来: **等它落地再收手**. dsh 的工具契约要求 settle only after its
+      // owned work reaches quiescence, 而且单跑那把锁也得等它落地才放 —— 否则下一份脚本会在同一块
+      // 屏上和这一下叠着按 (2026-11-27 审查 blocker ②)
+      console.log(`lw_script: run "${name}" waiting for step ${at} to settle before letting go`)
+      await stepCall.catch(() => {})
+      cancelledOut = true
+      break
+    }
+    const text = String(answer ?? '')
+    const failed = scriptStepFailureOf(step.op, text)
+    const summary = text.split('\n')[0] ?? ''
+    if (failed !== '') {
+      halt(at, step.op, failed, summary)
+      break
+    }
+    receipts.push({ index: at, op: step.op, ok: true, summary })
+    console.log(`lw_script: run "${name}" step ${at}/${parsed.steps.length} ok`)
+  }
+  const lines = []
+  if (dryrun) {
+    lines.push(`script "${name}" checked: ${parsed.steps.length} step(s) are valid, nothing was sent to the device`)
+  } else if (stoppedAt === null) {
+    lines.push(`script "${name}" ran all ${parsed.steps.length} step(s)`)
+  } else {
+    lines.push(`script "${name}" stopped at step ${stoppedAt} of ${parsed.steps.length}: ${stopReason}`)
+  }
+  for (const receipt of receipts) {
+    lines.push(`  ${receipt.index}. ${receipt.op} ${receipt.ok ? 'ok' : 'FAILED'}: ${receipt.summary}`)
+  }
+  if (stoppedAt !== null) lines.push(`stoppedAt=${stoppedAt}; step(s) after it were not run`)
+  if (cancelledOut) {
+    lines.push('the run was cut short (budget or a cancelled call): that step was waited out to the'
+      + ' end before this answer, so nothing of this script is still on its way to the screen')
+  }
+  console.log(`lw_script: run "${name}" ${dryrun ? 'dryrun' : 'done'} receipts=${receipts.length}`
+    + `${stoppedAt === null ? '' : ` stoppedAt=${stoppedAt}`}${cancelledOut ? ' cancelled' : ''}`)
+  return said(withJson(lines, {
+    op: 'run',
+    name,
+    dryrun,
+    steps: parsed.steps.length,
+    ok: stoppedAt === null,
+    stoppedAt,
+    cancelled: cancelledOut,
+    error: stopReason,
+    receipts,
+    budgetMs: budget,
+    elapsedMs: Date.now() - started,
+  }), args?.note)
+}
 
 /** One request, one response: the app answers a single line and closes the connection */
 async function call(method, params = {}) {
@@ -7022,7 +7942,10 @@ function formatScreens(result) {
   if (screens.length === 0) {
     lines.push('no virtual screen exists yet, create one with lw_screen_create')
   } else {
-    lines.push(`${screens.length} virtual screen${screens.length === 1 ? '' : 's'}`)
+    const max = Number(result.max) > 0 ? Number(result.max) : 0
+    lines.push(max > 0
+      ? `${screens.length} of at most ${max} virtual screens, each released by its own displayId:`
+      : `${screens.length} virtual screen${screens.length === 1 ? '' : 's'}`)
     for (const screen of screens) {
       const shown = screen.displayId === result.selected ? ', shown in the preview on the phone' : ''
       const paused = screen.acceptsControl === false ? ', control paused by the user' : ''
@@ -7031,7 +7954,6 @@ function formatScreens(result) {
         + `${screen.width}x${screen.height} at ${screen.dpi}dpi${shown}${paused}`,
       )
     }
-    lines.push('only one virtual screen may exist at a time: creating another closes this one first')
   }
   // 通道不通才说那句话: `lastError` 是**上一次**出错留下的, 通道已经连上时它还在, 念出来就是一句
   // 已经不成立的话 (2026-10-04 在模拟器上就是这么误导的)
@@ -7045,18 +7967,18 @@ function formatScreens(result) {
   return withJson(lines, result)
 }
 
-/** What was just made, including the screen it had to close first */
+/** What was just made, including how many screens are now running */
 function formatCreated(result) {
   if (result.created !== true) {
     return `the device refused to create a screen: ${result.error || 'no reason reported'}`
   }
+  const count = Number(result.count)
   const lines = [`created "${result.label}" as displayId ${result.displayId}, and the phone is showing it`]
-  if (typeof result.replaced === 'number' && result.replaced > 0) {
-    const label = result.replacedLabel ? ` ("${result.replacedLabel}")` : ''
+  if (Number.isInteger(count) && count > 1) {
     lines.push(
-      'only one virtual screen may exist at a time, so the screen that was there' + label + ' was'
-      + ` closed first (displayId ${result.replaced}), together with whatever was running on it:`
-      + ' that id is dead now, use the new one',
+      `that makes ${count} virtual screens at once, and nothing was closed to make room: the ones`
+      + ` you already had are still there and still running (lw_screen lists them all), and each is`
+      + ` released by its own displayId rather than by creating another screen`,
     )
   }
   return withJson(lines, result)
@@ -7505,17 +8427,23 @@ function formatQuickOpened(result) {
 
 /** What reading a screen's pixels found */
 function formatOcr(result) {
-  const where = `displayId ${result.displayId}`
+  const where = result.source === 'upload'
+    ? 'the uploaded file'
+    : `displayId ${result.displayId}`
   if (result.error) return `could not read ${where}: ${result.error}`
   const lines = result.lines ?? []
-  // 引擎永远是 local: 屏幕画面默认不上传, 2.x 里连云端那一支代码都没有
+  // 这一次是谁算的: 屏图恒 local; 主人挑过的那一份在开关开着时可能走 cloud, 没成会带 fallback
   const engine = result.engine ?? 'local'
+  const cloud = result.cloud === true
+  const origin = cloud
+    ? 'engine "cloud" (the file was read online, which the settings allow for picked files)'
+    : `engine "${engine}"` + (result.fallback === true ? ' (the cloud did not answer, so it was read here instead)' : '')
   // recMs 是识别总时间, 不是每行平均值: 以前按每行报, 33 行的 330ms 会被说成 10ms
   const calls = Number(result.recCalls ?? 0)
   const cost = `${result.captureMs ?? 0}ms to capture, ${result.detMs ?? 0}ms to find the text, `
     + `${result.recMs ?? 0}ms to read it`
     + (calls > 0 ? ` in ${calls} pass${calls === 1 ? '' : 'es'}` : '')
-    + `, on ${result.backend}, engine "${engine}"`
+    + `, on ${result.backend}, ${origin}`
     // 分档路由：这一帧被判成哪一档，以及走的是分档还是旧单阈值（回退时一眼看得出）
     + (result.scene ? `, ${result.scene} tier on the ${result.route} filter` : '')
   const asleep = asleepLine(result)
@@ -7523,10 +8451,14 @@ function formatOcr(result) {
     return `no text was found on ${where} (${cost}). The screen may be blank or hold only`
       + ' pictures, and lw_screenshot shows it as it is.'
   }
+  const upload = result.source === 'upload'
   const report = [
-    `${lines.length} line${lines.length === 1 ? '' : 's'} read on ${where} (${cost}). The`
-    + ' rectangles are in the screen\'s own pixels, the same ones lw_tap and lw_swipe use: press a'
-    + ' line with lw_tap(x=..., y=...) at its centre.',
+    `${lines.length} line${lines.length === 1 ? '' : 's'} read on ${where} (${cost}). `
+    + (upload
+      ? 'The rectangles are page-relative: 0-1000 on each page, not phone pixels, so they are for'
+        + ' quoting a place in the document rather than for pressing'
+      : 'The rectangles are in the screen\'s own pixels, the same ones lw_tap and lw_swipe use:'
+        + ' press a line with lw_tap(x=..., y=...) at its centre.'),
   ]
   if (asleep) report.unshift(asleep)
   const dropped = Number(result.dropped ?? 0)
@@ -7548,6 +8480,11 @@ function formatOcr(result) {
       + ` score ${(line.score ?? 0).toFixed(2)} centre ${(line.center ?? []).join(',')}`)
   }
   report.push('A low score means it was probably not text - an icon, a picture or a stray mark.')
+  if (upload) {
+    report.push('Nothing here is on a screen, so nothing here can be pressed; quote the text'
+      + ' instead.')
+    return report.join('\n')
+  }
   report.push('Press one of these by name with lw_tap(text="...") and no coordinate at all, or by'
     + ' a point from its rectangle; pressing by name lands on a random point inside the rectangle'
     + ' rather than its exact centre.')
@@ -9625,6 +10562,8 @@ async function sayToConversation(sessionId, fields) {
   const id = String(sessionId ?? '').trim()
   if (id === '') throw new Error('there is no conversation to speak into')
   const row = await lwOutAppend(id, fields)
+  // 桌面上那一格也读同一句 (2.7.8 批次 6): 它是第四个听众, 不是第四条通道 —— 读的是这里写下的字
+  if (fields?.kind === 'text' && typeof fields.text === 'string') void writeDesktopChat('assistant', fields.text)
   console.log(`luwi-channel: said one ${fields?.kind ?? 'text'} line #${row.seq} into ${id}`)
   return row
 }
@@ -10234,6 +11173,332 @@ function serveLwAsr(ctx) {
   }
 }
 
+/* ── 云端 OCR (2026-11-29 重做, 2.8.1 #55) ───────────────────────────────────── */
+
+/**
+ * 云端 OCR 那条路由: 应用把一份挑过的图 / 文件交过来, 这一侧带上令牌去打 DeepSeek `POST /v1/tools/ocr`
+ *
+ * 与 `/lw-asr` / `/lw-tts` 同一套分工: 令牌只活在宿主进程里 (`deepseekAccount` 或手填的那把 Key), 应用
+ * 那边发的是**文件**、收的是**按页的文字**, 一个字节的凭据都不外带
+ *
+ * **这一份代码不判断"该不该发"** —— 那件事在应用那一侧 (请求档 + 开关), 以及更里面那一层 (特权进程的
+ * 内存台账 + 每小时预算)。这里只做三次核账:
+ *
+ * 1. **票**: 每个请求带一枚一次性票, 拿它回来 `call('ocrSpend')`; 票绑着这一个 sha256, 而且只能用一次
+ *    —— 核不上就 403, 不解释 (旧版本那枚落盘口令谁都能 `cat`, 那条旁路 2026-11-26 的评审点掉了)
+ * 2. **类型**: 名字在白名单上, 而且文件头与名字对得上 (只校验, 不猜; 认不出就是 400)
+ * 3. **预算**: 正文 ≤ [LW_OCR_BODY_MAX], 一小时最多 [LW_OCR_HOURLY_MAX] 次; 同一份内容第二次问直接回上次
+ *    那份 (`deduped: true`), 不再花一次钱
+ */
+const LW_OCR_ROUTE = '/lw-ocr'
+
+/** 官方那条接口 (multipart: `file` + `purpose`) */
+const LW_OCR_ENDPOINT = 'https://api.deepseek.com/v1/tools/ocr'
+
+/** 一份文件的上限: 应用那一侧压到 12 MiB 以内, 这里再留一倍余量 */
+const LW_OCR_BODY_MAX = 24 * 1024 * 1024
+
+/** 官方给 180 s 总时长 (上传 + 识别), 这里跟它一样 */
+const LW_OCR_TIMEOUT_MS = 180_000
+
+/** 一小时最多这么多次, 免得一条失控的重试把额度烧掉 (与控制进程里那份预算同数) */
+const LW_OCR_HOURLY_MAX = 120
+
+/** 去重表留几份: 一份答复是几十 KB, 八份足够覆盖一次连发的重试 */
+const LW_OCR_CACHE_MAX = 8
+
+/**
+ * `purpose`: 要框就要 `rich_layout_recognition`
+ *
+ * 逐页识别才带 `<｜ref｜>…<｜box｜>[[x1,y1,x2,y2]]<｜/box｜>` 那一串定位; 应用按它把每行还原成像素
+ * 坐标。纯文字的 Word 两种 purpose 都不带框, 应用按"整页一块"给
+ */
+const LW_OCR_PURPOSE = 'rich_layout_recognition'
+
+/**
+ * 这一侧认的那几族 (与 `OcrFiles.EXTS` 逐字同一串, 判据两边各核一次)
+ *
+ * **先按名字判, 再用文件头校验**: 名字不在表里就是 400, 连"认不出按 docx 交"那种兜底都没有 —— 那一条
+ * 会把随便一个 zip 当文档传给云端 (评审 B3)
+ */
+const LW_OCR_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'pdf', 'docx', 'pptx', 'xlsx']
+
+/** 那几族文件各自的 Content-Type (拼 multipart 的分段头时用) */
+const LW_OCR_MIME = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
+
+/** 去重表: sha256 → 上一次那份答复 */
+const lwOcrCache = new Map()
+
+/** 这一小时里已经发出去几次 */
+const lwOcrSent = []
+
+/**
+ * 这一趟交上来的那一份是什么
+ *
+ * @param {Buffer} bytes 这一趟的正文 (只用开头几个字节)
+ * @param {string} name 应用给的文件名 (只有扩展名有用)
+ * @returns {{mime: string, ext: string}|null} 认不出 / 名字与内容对不上就是 null
+ */
+function lwOcrFileKind(bytes, name) {
+  const ext = String(name).toLowerCase().match(/\.([a-z0-9]+)$/u)?.[1] ?? ''
+  if (!LW_OCR_EXTS.includes(ext)) return null
+  if (!lwOcrMagicOk(ext, bytes)) return null
+  return { mime: LW_OCR_MIME[ext], ext: ext === 'jpeg' ? '.jpg' : `.${ext}` }
+}
+
+/**
+ * 文件头与扩展名对不对得上 (只做一致性校验)
+ * @param {string} ext 已经在白名单上的扩展名
+ * @param {Buffer} bytes 正文
+ * @returns {boolean}
+ */
+function lwOcrMagicOk(ext, bytes) {
+  const at = (offset, ...values) => values.every((value, index) => bytes[offset + index] === value)
+  if (ext === 'png') return at(0, 0x89, 0x50, 0x4E, 0x47)
+  if (ext === 'jpg' || ext === 'jpeg') return at(0, 0xFF, 0xD8, 0xFF)
+  if (ext === 'webp') {
+    return bytes.length >= 12 && bytes.subarray(0, 4).toString('latin1') === 'RIFF'
+      && bytes.subarray(8, 12).toString('latin1') === 'WEBP'
+  }
+  if (ext === 'pdf') return bytes.subarray(0, 4).toString('latin1') === '%PDF'
+  // openxmlformats 三件都是 zip 容器: 分不出是哪一件, 但"是 zip"这一条要成立
+  return at(0, 0x50, 0x4B, 0x03, 0x04)
+}
+
+/**
+ * 把一份文件包成官方要的 `multipart/form-data` (两个必填字段: `purpose` 与 `file`)
+ *
+ * 手写而不是用 `FormData` + `Blob`: 与 `/lw-asr` 那个同一个理由 —— 随包那个 node 上那几个全局不一定齐,
+ * 而这一段的形状是固定的, 拼起来的字节还能被判据逐字量
+ */
+function lwOcrMultipart(bytes, boundary, filename, mime) {
+  const head = Buffer.from(
+    `--${boundary}\r\n`
+      + 'Content-Disposition: form-data; name="purpose"\r\n\r\n'
+      + `${LW_OCR_PURPOSE}\r\n`
+      + `--${boundary}\r\n`
+      + `Content-Disposition: form-data; name="file"; filename="${filename}"\r\n`
+      + `Content-Type: ${mime}\r\n\r\n`,
+    'utf8',
+  )
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8')
+  return Buffer.concat([head, bytes, tail])
+}
+
+/** 这一小时还能不能发 (顺带把过期的记账剪掉) */
+function lwOcrBudgetOk(now = Date.now()) {
+  while (lwOcrSent.length > 0 && now - lwOcrSent[0] > 3_600_000) lwOcrSent.shift()
+  return lwOcrSent.length < LW_OCR_HOURLY_MAX
+}
+
+/** 一张图念出来的那几页; 只留官方给的那两格 */
+function lwOcrPages(said) {
+  const pages = Array.isArray(said?.pages) ? said.pages : []
+  return pages.map((page) => (typeof page?.text === 'string' ? page.text : ''))
+}
+
+/** 这一趟用哪枚令牌 (账号优先, 没登录退 API Key; 与 `/lw-asr` 同一个顺序) */
+async function lwOcrToken(ctx) {
+  const account = ctx.get(ACCOUNT_SEAM)
+  if (account && typeof account.resolveToken === 'function') {
+    try {
+      const token = await account.resolveToken(LW_OCR_ENDPOINT)
+      if (typeof token === 'string' && token !== '') return { token, from: 'account' }
+    } catch (error) {
+      warn(ctx, `the account token could not be read for cloud OCR: ${error?.message ?? error}`)
+    }
+  }
+  const credentials = ctx.get('credentials')
+  if (credentials && typeof credentials.resolve === 'function') {
+    try {
+      const key = await credentials.resolve(LW_ACCOUNT_KEY_REF)
+      if (typeof key === 'string' && key !== '') return { token: key, from: 'key' }
+    } catch {
+      // 读不到就是没有: 调用方那句"还没登录"已经说清了
+    }
+  }
+  return { token: '', from: '' }
+}
+
+/**
+ * 一枚票换一个答案: 应用侧 (binder → 特权进程) 说了算
+ *
+ * 问的是**应用那条桥** (`call('ocrSpend')`), 不是任何文件: 台账与预算都在那边进程的内存里, 这一侧拿不
+ * 到也改不了
+ * @param {string} ticket 应用发请求时带上的那一枚
+ * @param {string} sha256 这一趟正文的 sha256 (票绑的就是它)
+ * @returns {Promise<boolean>} 核上了没有
+ */
+async function lwOcrSpend(ctx, ticket, sha256) {
+  if (ticket === '') return false
+  try {
+    const result = await call('ocrSpend', { ticket, sha256 })
+    return result?.admitted === true
+  } catch (error) {
+    warn(ctx, `the OCR ticket could not be checked: ${error?.message ?? error}`)
+    return false
+  }
+}
+
+/**
+ * `/lw-ocr`: 收一份图 / 文件, 回按页的文字
+ *
+ * 成功回 `{"ok":true,"id":…,"pageCount":n,"pages":[text…],"purpose":…,"source":"account"|"key","deduped":bool}`,
+ * 失败回一段 JSON (`{"ok":false,"error":"…"}`) —— 应用那边把 `error` 记进日志, 然后回本地再读一遍
+ */
+function serveLwOcr(ctx) {
+  return async (req, res) => {
+    const reply = (status, payload) => {
+      const text = JSON.stringify(payload)
+      res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': String(Buffer.byteLength(text)),
+        'Cache-Control': 'no-store',
+      })
+      res.end(text)
+    }
+    if (req.method !== 'POST') {
+      reply(405, { ok: false, error: 'only POST' })
+      return
+    }
+    if (!lwLoopback(req.socket?.remoteAddress) || !lwLoopback(req.socket?.localAddress)) {
+      reply(404, { ok: false, error: 'not found' })
+      return
+    }
+    const parts = []
+    let size = 0
+    try {
+      for await (const chunk of req) {
+        const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        size += piece.length
+        if (size > LW_OCR_BODY_MAX) {
+          reply(413, { ok: false, error: `the file is larger than ${LW_OCR_BODY_MAX} bytes` })
+          return
+        }
+        parts.push(piece)
+      }
+    } catch (error) {
+      reply(400, { ok: false, error: `unreadable body: ${error?.message ?? error}` })
+      return
+    }
+    const picture = Buffer.concat(parts)
+    if (picture.length === 0) {
+      reply(400, { ok: false, error: 'there is nothing to read: the body is empty' })
+      return
+    }
+    // 先把票核掉再谈别的: 这一趟的 sha 与票里那个必须一致, 而且票只能用一次
+    const hash = createHash('sha256').update(picture).digest('hex')
+    const claimed = String(req.headers['x-lw-ocr-sha256'] ?? '')
+    const ticket = String(req.headers['x-lw-ocr-ticket'] ?? '')
+    if (claimed !== hash || !(await lwOcrSpend(ctx, ticket, hash))) {
+      reply(403, { ok: false, error: 'this request was not admitted' })
+      return
+    }
+    const wanted = String(req.headers['x-lw-ocr-name'] ?? '').replace(/[^A-Za-z0-9._-]/gu, '')
+    const kind = lwOcrFileKind(picture, wanted)
+    if (kind === null) {
+      reply(400, { ok: false, error: 'that is not a picture, a PDF, or a Word/PPT/Excel file' })
+      return
+    }
+    // 去重先问: 同一份内容再问一次不该再花一次钱, 也不该再占一次预算
+    const cached = lwOcrCache.get(hash)
+    if (cached) {
+      reply(200, { ...cached, deduped: true })
+      return
+    }
+    if (!lwOcrBudgetOk()) {
+      reply(429, {
+        ok: false,
+        error: `more than ${LW_OCR_HOURLY_MAX} cloud OCR calls in the last hour`,
+      })
+      return
+    }
+    const { token, from } = await lwOcrToken(ctx)
+    if (token === '') {
+      reply(401, {
+        ok: false,
+        signedIn: false,
+        error: 'not signed in: sign in to the DeepSeek account in Luwi (or fill an API key) to use'
+          + ' cloud OCR',
+      })
+      return
+    }
+    const boundary = `----luwi${randomUUID().replace(/-/g, '')}`
+    // 文件名以**认出来的那一族**为准: 应用给的名字里扩展名对不上时, 交给官方的那个要能对上内容
+    const stem = wanted.replace(/\.[A-Za-z0-9]+$/u, '').replace(/[^A-Za-z0-9._-]/gu, '')
+    const filename = `${stem === '' ? 'upload' : stem}${kind.ext}`
+    lwOcrSent.push(Date.now())
+    let upstream = null
+    try {
+      upstream = await fetch(LW_OCR_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          ...lwToolsAuthHeader(token, from),
+          'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        },
+        body: lwOcrMultipart(picture, boundary, filename, kind.mime),
+        signal: AbortSignal.timeout(LW_OCR_TIMEOUT_MS),
+      })
+    } catch (error) {
+      warn(ctx, `the DeepSeek OCR request failed: ${error?.message ?? error}`)
+      reply(502, { ok: false, error: `the DeepSeek OCR could not be reached: ${error?.message ?? error}` })
+      return
+    }
+    if (!upstream.ok) {
+      // 官方那句原文带得出去 (它不含令牌), 但先把令牌抹一遍
+      const detail = await upstream.text().catch(() => '')
+      const safe = detail.split(token).join('***').slice(0, 400)
+      reply(502, {
+        ok: false,
+        status: upstream.status,
+        error: `the DeepSeek OCR answered ${upstream.status}${safe === '' ? '' : `: ${safe}`}`,
+      })
+      return
+    }
+    let said = null
+    try {
+      said = await upstream.json()
+    } catch (error) {
+      reply(502, { ok: false, error: `the DeepSeek OCR answer could not be read: ${error?.message ?? error}` })
+      return
+    }
+    // 识别开始之后状态码已经是 200, 失败装在正文里
+    if (said?.error) {
+      const message = String(said.error.message ?? 'the OCR did not finish')
+      reply(502, { ok: false, error: `the DeepSeek OCR failed: ${message}` })
+      return
+    }
+    const pages = lwOcrPages(said)
+    if (pages.length === 0) {
+      reply(502, { ok: false, error: 'the DeepSeek OCR read nothing in that file' })
+      return
+    }
+    const answer = {
+      ok: true,
+      id: typeof said?.id === 'string' ? said.id : '',
+      pageCount: pages.length,
+      pages,
+      purpose: typeof said?.purpose === 'string' ? said.purpose : LW_OCR_PURPOSE,
+      source: from,
+    }
+    lwOcrCache.set(hash, answer)
+    while (lwOcrCache.size > LW_OCR_CACHE_MAX) {
+      const oldest = lwOcrCache.keys().next().value
+      lwOcrCache.delete(oldest)
+    }
+    reply(200, { ...answer, deduped: false })
+  }
+}
+
 /* ── DeepSeek 官方 TTS (2026-11-15, 2.8.1 #5) ───────────────────────────────── */
 
 /**
@@ -10477,6 +11742,21 @@ function lwLoopback(address) {
 }
 
 /**
+ * 这一条请求的 `Host` 头是不是本机 (2026-11-28, R7-③)
+ *
+ * **只判回环地址不够**: 开着「局域网访问」时, 同网段的人也能连上宿主, 而 `/lw-out` 那条前缀
+ * 只认"两端都是回环"—— 反代 / DNS rebinding 之后这条判据会被绕开. 所以再认一次 `Host`:
+ * 只允许 `127.0.0.1[:port]` / `localhost[:port]` / `[::1][:port]`.
+ *
+ * 判据与同步插件里 `lib/loopback.mjs` 的 `isLocalRequest` 同一套写法, 这里不另起一份规则
+ */
+function lwLocalHost(req) {
+  const host = String(req?.headers?.host ?? '').trim().toLowerCase()
+  if (host === '') return false
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/u.test(host)
+}
+
+/**
  * 主人从门户传上来的那一片 (`<工作区>/lw-in`)
  *
  * 与 `PortalBridge.portalStash` 落的**同一个目录** (那一侧是 `Workspace.resolve().directory + lw-in`):
@@ -10505,7 +11785,7 @@ async function serveLwOut(req, res) {
     reply(405, 'only GET and HEAD', { 'Cache-Control': 'no-store', Allow: 'GET, HEAD' })
     return
   }
-  if (!lwLoopback(req.socket?.remoteAddress) || !lwLoopback(req.socket?.localAddress)) {
+  if (!lwLoopback(req.socket?.remoteAddress) || !lwLoopback(req.socket?.localAddress) || !lwLocalHost(req)) {
     // 对局域网上的人来说这条前缀就是不存在 (一个字都不解释)
     reply(404, 'not found')
     return
@@ -11240,20 +12520,33 @@ function stripThinking(text) {
 const BALL_SILENT_PRESETS = new Set(['explore', 'luwi'])
 
 /**
- * 这一轮她真的往显示流里说了几条 (`lw_say` 落的行)
- *
- * 只服务一件事: **turn end 还要不要补那一句**。已经说过 (计数 > 0) 就不再推 `op=reply` —— 球与门户
- * 读的是同一份 jsonl, 再推一遍就是"球多出来一句" (2026-11-10 主人报的那条)。`turn/start` 清零,
- * 进程重启丢了就丢了 (最多多补或少补一句, 不影响已落盘的行)
+ * 这一轮是从哪一刻开始的 (`turn/start` 的 `event.time`) —— 只服务一件事: turn end 判"她这一轮
+ * 自己开口了没有". 2026-11-28 口径: 没开口就**不补行**, 只在日志里留一行读数; 门户那一侧给一行极淡
+ * 的说明 (见 `docs/Luwi-推送口径-一个工具-2026-11-28.md`)
  */
-const turnOutCount = new Map()
+const turnStartAt = new Map()
 
-/** `lw_say` 真的落了行时记一笔 (一次可能落好几行) */
-function noteTurnOut(sessionId, lines) {
+/** `lw_say` / `sayToConversation` 落的行都以 `at` 单调写盘, 所以尾行就够判 */
+async function noteSilentTurn(ctx, sessionId, turnStart, text) {
   const id = typeof sessionId === 'string' ? sessionId : ''
-  const count = Number(lines) || 0
-  if (id === '' || count <= 0) return
-  turnOutCount.set(id, (turnOutCount.get(id) ?? 0) + count)
+  if (id === '' || typeof turnStart !== 'number') return false
+  try {
+    const path = lwOutPath(id)
+    if (path === null) return false
+    const raw = await readFile(path, 'utf8')
+    const lines = raw.split('\n').filter((one) => one.trim() !== '')
+    if (lines.length === 0) return true
+    const tail = JSON.parse(lines[lines.length - 1])
+    if ((Number(tail?.at) || 0) >= turnStart) return false
+    console.warn(
+      `luwi-channel: this turn said nothing of its own (${id.slice(0, 8)},`
+        + ` ${Array.from(String(text ?? '')).length} chars in the body)`,
+    )
+    return true
+  } catch (error) {
+    ctx?.logger?.debug?.(`the silent-turn reading failed: ${error?.message ?? error}`)
+    return false
+  }
 }
 
 /* ── 判断层: 这一刻要不要开口 (2026-11-07, 球是门户) ─────────────────────── */
@@ -13548,8 +14841,8 @@ function startReadAloud(ctx) {
       // **新一轮 = 上一轮的朗读到此为止** (2026-11-10, 方案 §4.5): 只置标志 + 清队, 正在念的那一段
       // 念完才停 —— 切半句比多说一句更糟。这里不 await: 它是 emit 钩子, 而"停下"不该挡住这一轮
       pending.delete(session.id)
-      // 这一轮的"她说了几条"从零开始 (turn end 的补句闸看它)
-      turnOutCount.delete(session.id)
+      // 这一轮从哪一刻开始 (turn end 判"她这一轮自己开口了没有", 不补行)
+      turnStartAt.set(session.id, Number(event.time) || Date.now())
       void call('speak', { op: 'cancel' }).catch((error) => {
         ctx.logger?.debug?.(`the pending read-aloud was not cancelled: ${error?.message ?? error}`)
       })
@@ -13591,30 +14884,11 @@ function startReadAloud(ctx) {
       return
     }
     const speakable = policy.text
-    // **这一轮已经用 `lw_say` 说过话就不再推一遍** (2026-11-10): 球与门户读同一份 jsonl, `op=reply`
-    // 再来一句整轮的话就是"球上多一句 / 合成一句" —— 只有一条都没说时才补, 而且补进 jsonl,
-    // 于是两边看到的是同一行 (写不进去才退回球那条老通道)
-    const saidLines = turnOutCount.get(session.id) ?? 0
-    turnOutCount.delete(session.id)
-    if (saidLines === 0) {
-      // `at` 钉在**轮尾这一刻** (`event.time`), 不取写盘那一刻: 这一句是 `void` 异步补的, 补得慢一点
-      // 就会比下一条 user 消息还"新", 门户按时间拼轴时会把它排到新消息后面 (2026-11-10 主人报的乱序)
-      void lwOutAppend(
-        session.id,
-        { kind: 'text', text: replyChannelText(speakable) },
-        undefined,
-        Number.isFinite(event.time) ? event.time : undefined,
-      )
-        .then((row) => {
-          void writeDesktopChat('assistant', replyChannelText(speakable))
-          if (row) console.log(`luwi-channel: the reply had no lw_say line, so it was added as #${row.seq}`)
-        })
-        .catch((error) => {
-          // 落不了盘 (没有 DSH_HOME / 盘满): 退回球那条老通道, 至少问一句能看见一眼回答
-          ctx.logger?.warn?.(`the fallback reply was not written: ${error?.message ?? error}`)
-          reportReply(replyChannelText(speakable), session.id)
-        })
-    }
+    // **没走 `lw_say` 的轮次不再补行** (2026-11-28 口径): 正文不是"她说的", 一个字都不落 `lw/out`.
+    // 这里只留一行读数 (哪一场、正文多少字), 屏上那一行极淡的说明由门户自己画 —— 见推送口径正本
+    const turnStart = turnStartAt.get(session.id)
+    turnStartAt.delete(session.id)
+    void noteSilentTurn(ctx, session.id, turnStart, speakable)
     // 设置页那个「自动朗读回答」关掉之后就不念 —— 开关在应用那一侧 (它与音色/语速放在一起),
     // 所以这里先问一句。**读不到设定时照念**: 桥出错不该让这个功能静默消失, 只记一行
     void call('speak', { op: 'status' })
@@ -13718,59 +14992,11 @@ async function writeDesktopChat(who, text) {
 }
 
 /**
- * 推给浮标那块框的正文
- *
- * **2000 字是留的余量**: 应用那侧 `BoxView.render` 的硬上限是 5000, 超过它光标会落到截断前的长度上
- * 越界崩 (2026-10-14 真机: 对端那句长回答把应用每 100 秒崩一次)。框本来就是"看一眼回答"的地方,
- * 截了不丢信息 —— 完整的还在会话里
- */
-function replyChannelText(text) {
-  const line = String(text ?? '').trim()
-  return line.length <= 2000 ? line : `${line.slice(0, 2000)}…`
-}
-
-/**
- * 把一句回答推回浮标那个输入通道 (主人 2026-10-05: "回复结果也传此通道")
- *
- * **这一条从 2026-11-22 起只是降级路**: 她说话的正路是 [sayToConversation] → `lwOutAppend` → `lw/out`
- * 那一份 jsonl (门户 / 球 / 通知三端各自读它). `overlay op=reply` 只在 turn end 补行**写不进 jsonl**
- * (没有 DSH_HOME / 盘满) 时才被调用 —— 它不是第二条通道, 平时一句都不走这里
- *
- * 与「正在想」那一句同一个去向 (`overlay` 那一个通道方法), 只是 op=reply: 应用那侧把它画进那块
- * 650 px 的文字框里 —— 问与答落在同一块框, 眼睛不必在浮标与页面之间来回找
- *
- * **通道没开着时那一句不丢**: 服务那边记着它 ([OverlayState.pendingReply]), 主人下次把通道张开
- * 时补上 (问完就去别的应用里是常态, 而"回来时回答不见了"是最让人恼火的那种丢)
- *
- * **`session` 是那条回复是哪一场发来的** (2026-10-06 加): 应用那一侧的回复框记住它, 之后从框里
- * 发出去的话就点名投回这一场 (见 `voiceTargetCandidates` 的第一条判据) —— 少了它, "接着回答"就只能
- * 靠那笔账撞运气
- *
- * 推不出去只记一行: 没装应用 / 应用在后台被杀掉的时候它本来就没有落脚处, 而不是一条要报给模型的错
- */
-function reportReply(text, session) {
-  const line = String(text ?? '').trim()
-  if (!line) return
-  const from = String(session ?? '').trim()
-  // 桌面上那一格也要看得见这一句 (2.7.8 批次 6): 与推给浮标那块框是**同一句**, 只是去向不同 ——
-  // 写不进去不影响下面那一跳, 所以两条互不等待
-  void writeDesktopChat('assistant', line)
-  void call('overlay', { op: 'reply', text: line, ...(from ? { session: from } : {}) })
-    .then((answer) => {
-      voiceReading.reply = { at: Date.now(), characters: line.length, channel: answer?.channel === true }
-    })
-    .catch((error) => {
-      voiceReading.replyError = `the reply did not reach the floating channel: ${error?.message ?? error}`
-    })
-}
-
-/**
  * 推一条"不是回答"的话给浮标那块框 (`overlay op=note`)
  *
  * 投递失败这件事实在屏幕上本来一个字都没有, 而主人看到的只是"我说了话, 没有回音" —— 这一批里最难查
  * 的一条就是这么来的 (2026-10-06: 12 句话卡在队列里, 界面上毫无痕迹). 所以被跳过的句子必须从浮标
- * 那侧说出来: 与 [reportReply] 同一个去向 (`overlay` 那一个通道方法), 只是记号不同, 应用那侧把它
- * 画成一条 `⚠` 提示
+ * 那侧说出来: `overlay op=note` 只画一条 `⚠`, 不是"她说话"那条路
  *
  * 推不出去只记一行: 没装应用 / 球被关掉的时候它本来就没有落脚处, 而不是一条要报给模型的错
  */
@@ -13886,8 +15112,131 @@ async function writeRouterJson(path, payload) {
   }
 }
 
-/** 读 `signals.jsonl` 的尾部若干行 (应用写的, 一行一件事) */
-async function readRouterSignals(path, limit) {
+/* ── 主动开口的节拍 (2026-11-28, R10) ───────────────────────────────────────
+ *
+ * 以前"到点"靠 `AlarmManager` (Kotlin 的 `RouterTick`), 而这台 vivo 会把后台闹钟冻住 —— 真机上
+ * 56 次之后彻底停摆 (`dumpsys alarm` 的 `Reason=frozen`). 现在把节拍搬进**宿主进程**:
+ * `DshHostService` 是前台服务, 进程活着 JS 计时器就走; AlarmManager 那条路照旧留着, 但它只是
+ * 一个额外的触发源 (冷却 30 分钟会挡住重复开口).
+ *
+ * `nextAt` 落 `router.json` (宿主单写): 重启续上, 过期只补一拍. 关着时 60 s 看一眼开关 ——
+ * 于是设置页打开之后最多一分钟就生效, 不用重启 host.
+ */
+
+const ROUTER_GAP_MIN_MS = 25 * 60_000
+const ROUTER_GAP_MAX_MS = 55 * 60_000
+const ROUTER_DAILY_CAP_DEFAULT = 6
+const ROUTER_DAILY_CAP_MIN = 1
+const ROUTER_DAILY_CAP_MAX = 12
+
+/** `sim.json` 整份 (读不到当空对象; 判断层只读它的 `wake` 与 `router` 两段) */
+async function readSimJson() {
+  const home = process.env.DSH_HOME
+  if (!home) return {}
+  return (await readRouterJson(join(home, 'lw', 'sim.json'))) ?? {}
+}
+
+/** 下一次隔多久: 与 Kotlin `RouterTick.gapFor` 同一组数 (sim.json 的 wake 段可改) */
+async function routerGapMs() {
+  const sim = await readSimJson()
+  const rawMin = Number(sim?.wake?.gapMinMs)
+  const rawMax = Number(sim?.wake?.gapMaxMs)
+  const min = Number.isFinite(rawMin) && rawMin > 0 ? rawMin : ROUTER_GAP_MIN_MS
+  const max = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : ROUTER_GAP_MAX_MS
+  const low = Math.min(min, max)
+  const high = Math.max(min, max)
+  return low + Math.floor(Math.random() * Math.max(1, high - low))
+}
+
+/** 每日开口上限 (设置页写 `sim.json.router.dailyCap`, 缺省 6, 夹 1..12) */
+async function routerDailyCap() {
+  const sim = await readSimJson()
+  const raw = Number(sim?.router?.dailyCap)
+  if (!Number.isFinite(raw)) return ROUTER_DAILY_CAP_DEFAULT
+  return Math.min(ROUTER_DAILY_CAP_MAX, Math.max(ROUTER_DAILY_CAP_MIN, Math.floor(raw)))
+}
+
+/** `router.json.budget` 里今天已经说了几句 (跨天自动归零) */
+function routerBudgetOf(state, day) {
+  const raw = state?.budget && typeof state.budget === 'object' ? state.budget : {}
+  const same = String(raw.day ?? '') === day
+  return {
+    day,
+    spoken: same ? Math.max(0, Number(raw.spoken) || 0) : 0,
+    cap: Math.max(0, Number(raw.cap) || 0),
+  }
+}
+
+/** 把下一拍写进 `router.json` (宿主单写; 别的键原样搬回去) */
+async function writeRouterNextAt(next, patch = {}) {
+  const state = (await readRouterJson(routerStatePath())) ?? {}
+  await writeRouterJson(routerStatePath(), { ...state, ...patch, nextAt: next, lastTickAt: Date.now() })
+}
+
+/**
+ * 判断层的节拍器: 开一次 `setTimeout` 链, 到点直接 `routerTick` (不再绕收件箱)
+ *
+ * 三种等待: 关着 → 60 s 后再看; 没排过 / 已过期 → 立刻一拍; 还没到 → 等到那一刻.
+ * 任何一拍失败都按 gap 继续排 (一次投不出去不该把节拍停掉)
+ */
+function startProactiveClock(ctx) {
+  let disposed = false
+  let timer = null
+  const clear = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+  const schedule = (waitMs) => {
+    if (disposed) return
+    clear()
+    timer = setTimeout(() => {
+      timer = null
+      void beat()
+    }, Math.max(250, Math.floor(waitMs)))
+    // 不拦进程退出: 宿主停的时候这一拍本来也不该把进程拖住
+    timer.unref?.()
+  }
+  const beat = async () => {
+    try {
+      const state = (await readRouterJson(routerStatePath())) ?? {}
+      if (state?.tick?.enabled !== true) {
+        schedule(60_000)
+        return
+      }
+      const now = Date.now()
+      const nextAt = Number(state?.nextAt) || 0
+      if (nextAt > now) {
+        schedule(nextAt - now)
+        return
+      }
+      await routerTick(ctx)
+    } catch (error) {
+      warn(ctx, `the judgement clock missed one beat: ${error?.message ?? error}`)
+    }
+    // 无论这一拍说没说, 下一拍都按同一个间隔排 (failed 也不许把节拍停掉)
+    try {
+      const next = Date.now() + await routerGapMs()
+      await writeRouterNextAt(next)
+      schedule(next - Date.now())
+    } catch (error) {
+      schedule(ROUTER_GAP_MIN_MS)
+    }
+  }
+  try {
+    ctx.effect(() => () => {
+      disposed = true
+      clear()
+    }, 'luwi-channel: the judgement clock')
+  } catch (error) {
+    warn(ctx, `the judgement clock could not be registered: ${error?.message ?? error}`)
+  }
+  // 起来先对一次账: 盘上有未来的 nextAt 就等它, 过期就补一拍, 关着就 60 s 后再看
+  void beat()
+}
+
+/** 读 `signals.jsonl` 的尾部若干行 (应用写的, 一行一件事) */async function readRouterSignals(path, limit) {
   try {
     const text = await readFile(path, 'utf8')
     return text
@@ -14294,6 +15643,13 @@ async function routerMarkSaid(decision, quota = { checkMessages: 1 }) {
   const now = Date.now()
   const day = routerDayKey(now)
   const state = (await readRouterJson(routerStatePath())) ?? {}
+  // 每日开口的账 (2026-11-28, R10): 真说出口了才 +1, 跨天从 0 起
+  const budgetBefore = routerBudgetOf(state, day)
+  const budget = {
+    day,
+    spoken: budgetBefore.spoken + 1,
+    cap: await routerDailyCap(),
+  }
   const saidBefore = (state?.checksSaid && typeof state.checksSaid === 'object') ? state.checksSaid : {}
   // 键来自判断那一侧 (usage / time 是当天, event 是 `日期@startMs`): 这里只负责照抄
   const saidKey = typeof decision?.key === 'string' && decision.key !== '' ? decision.key : day
@@ -14317,6 +15673,7 @@ async function routerMarkSaid(decision, quota = { checkMessages: 1 }) {
     chatMisses: 0,
     // 压住的那笔账真说出来了就清掉 (2.8.1 #29): 留着它会让 `lw_router op=status` 一直报"攒着"
     heldBack: null,
+    budget,
     ...(Object.keys(checksSaid).length > 0 ? { checksSaid } : {}),
   })
   if (decision?.kind !== 'wish' || !decision?.id) return
@@ -14461,31 +15818,39 @@ async function routerTick(ctx) {
     console.log(`luwi-channel: the router stayed quiet (he asked until ${new Date(mutedUntil).toISOString()})`)
     return { said: false, why: 'muted' }
   }
-  const opening = routerStartLine(decision, inputs.checks, inputs.checksSaid, quota)
-  const inBall = typeof voiceDelivery.current === 'string' && voiceDelivery.current.length > 0
-  const line = routerLine(decision)
-  if (inBall) {
-    // 球那一场在场 (2026-11-21): 那句话写进当前场的 lw/out —— 门户与浮标从同一份读到,
-    // 取代只往球那块只读区冒一句的 reportSay. 一行一 seq, 两端不会各画一遍
-    if (line) await lwOutAppend(voiceDelivery.current, { kind: 'text', text: line })
-  } else {
-    // 球那一场不在 (冷启动 / 宿主刚起来): 开一场只按步数跑的探索, 收尾时把挑好的那句顺带说出来.
-    // 按时间的排期场已撤, 主动开口这一档并进探索 (2026-11-21)
-    //
-    // 2026-11-22: 排期没了之后设置页那两格只剩她能用 —— **步数** 与 **下一次探索的任务**.
-    // 判断层这条路上没有人手写正文, 所以卡与步数在这里现读 (每场一次, 文件只有几百字节):
-    // 卡进正文 (空卡才落"自由探索这台手机"), 步数进预算 (设置值 10 就真的只跑 10 步)
-    const card = await readExploreTask()
-    const { steps } = await readExploreSchedule()
-    console.log(
-      `luwi-channel: the router opened an exploration (budget ${steps} steps, card ${card.length} chars)`,
-    )
-    await startExplore(ctx, { via: 'router', speakOnFinish: line || opening, text: card, steps })
+  // 每日上限 (2026-11-28, R10): 到顶就不开这一场 (省一次模型调用), 面板上写"今天 6/6"
+  const cap = await routerDailyCap()
+  const budget = routerBudgetOf((await readRouterJson(routerStatePath())) ?? {}, routerDayKey(Date.now()))
+  if (budget.spoken >= cap) {
+    console.log(`luwi-channel: the daily budget is used up (${budget.spoken}/${cap})`)
+    await writeRouterNextAt(Date.now() + await routerGapMs(), {
+      budget: { day: budget.day, spoken: budget.spoken, cap },
+    })
+    return { said: false, why: 'daily cap' }
   }
-  // 直推只写了一句, 开成探索才按 `quota` 派单记账
-  await routerMarkSaid(decision, inBall ? { checkMessages: 1 } : quota)
-  console.log(`luwi-channel: the router spoke (${decision.kind}: ${decision.brief})`)
-  return { said: true, kind: decision.kind, brief: decision.brief, via: inBall ? 'bubble' : 'explore' }
+  const opening = routerStartLine(decision, inputs.checks, inputs.checksSaid, quota)
+  const line = routerLine(decision)
+  // **到点就是一场对话** (2026-11-28, R10): 不再开探索 —— 探索是后台工作场 (读屏 / 写摘要), 不是
+  // "她来找你说话". 到点那一支只开主动场 (一天一场, 由 [startProactive] 复用), 探索仍由她自己叫
+  const started = await startProactive(ctx, {
+    text: opening,
+    via: 'router',
+    openLine: line,
+    openTopic: decision.kind,
+  })
+  await routerMarkSaid(decision, quota)
+  console.log(
+    `luwi-channel: the router spoke (${decision.kind}: ${decision.brief}) ->`
+      + ` proactive ${String(started?.session ?? '').slice(0, 8)}${started?.reused === true ? ' (reused)' : ''}`,
+  )
+  return {
+    said: true,
+    kind: decision.kind,
+    brief: decision.brief,
+    via: 'proactive',
+    session: started?.session ?? null,
+    reused: started?.reused === true,
+  }
 }
 
 /* ── 点「唤醒一下」那一下 (2.8.1 #8 / #31) ───────────────────────────────────
@@ -15534,6 +16899,8 @@ const PROACTIVE_STATE_FILE = 'proactive.json'
 // 这一场开在哪一档 (读数用; 判定每次都现读 `sim.json`, 见 [proactiveActing])
 const proactiveRun = {
   session: null, workspace: '', startedAt: 0, preset: null, presetWhy: null, acting: 'remind',
+  // 这一场属于哪一天 (2026-11-28, R10): 当天复用同一场, 跨天才新开
+  day: null,
 }
 
 /** 这次进程里开过几场 (读数) */
@@ -15594,8 +16961,9 @@ const PROACTIVE_SCREEN_DENIED = new Set([
   // 读屏
   'lw_screenshot', 'lw_ui', 'lw_ui_dump', 'lw_ocr', 'lw_wait_text',
   'lw_events_subscribe', 'lw_events_wait', 'lw_wait_for',
-  // 在屏上动手
+  // 在屏上动手 (`lw_script` 2.8.1 #54: 它把这一排工具串起来跑, 串起来也还是屏上动手)
   'lw_tap', 'lw_swipe', 'lw_type', 'lw_key', 'lw_key_combo', 'lw_gesture', 'lw_pinch', 'lw_scroll',
+  'lw_script',
 ])
 
 /**
@@ -15640,7 +17008,6 @@ const PROACTIVE_ACT_TABLE = new Map([
   ['lw_intent', new Set()],
   ['lw_download', new Set()],
   ['lw_share', new Set()],
-  ['lw_notify', new Set()],
   ['lw_mode', new Set()],
   ['lw_quickapp', new Set()],
   ['lw_vibrate', new Set()],
@@ -16228,6 +17595,8 @@ async function proactiveStateWriteNow() {
     v: 1,
     updatedAt: Date.now(),
     starts: proactiveStarts,
+    // 这一场属于哪一天 (2026-11-28): 重启之后仍认得"今天那场", 不新开
+    day: proactiveRun.day,
     run: proactiveRun.session === null ? null : { ...proactiveRun },
     // 最近那几场 (2.8.1 #8): 门户按它把连点漏掉的那一场也收进来 (见 [adoptProactiveRuns])
     recent: proactiveRecent.slice(-PROACTIVE_RECENT_MAX),
@@ -16276,6 +17645,7 @@ async function proactiveStateRestore() {
   proactiveRun.startedAt = Number(run.startedAt) || 0
   proactiveRun.preset = typeof run.preset === 'string' ? run.preset : null
   proactiveRun.presetWhy = typeof run.presetWhy === 'string' ? run.presetWhy : null
+  proactiveRun.day = typeof record?.day === 'string' ? record.day : (typeof run.day === 'string' ? run.day : null)
   console.log(`luwi-channel: the proactive conversation ${String(run.session).slice(0, 8)} came back after the restart`)
   return true
 }
@@ -16364,6 +17734,65 @@ async function startProactive(ctx, options = {}) {
       + ` (plan ${String(mood.plan?.lead ?? '?')}/${String(mood.plan?.avoid ?? '?')}`
       + `, episodes ${Array.isArray(mood.episodes) ? mood.episodes.length : 0})`)
   }
+  // 这一场属于哪一天 + 同一句"她先说出口"的写法 (新建那条与复用那条共用, 2026-11-28 R10)
+  const today = routerDayKey(startedAt)
+  const openLine = String(options?.openLine ?? '').trim()
+  const openTopic = String(options?.openTopic ?? '').trim()
+  const writeOpenLine = async (session) => {
+    if (openLine === '') return null
+    try {
+      return await lwOutAppend(session, {
+        kind: 'text',
+        text: openLine,
+        ...(openTopic === '' ? {} : { topicSource: openTopic }),
+        // 透明引用 (方案 §8.3): 这一句引的是哪一条记忆 —— 门户能顺着它查"她凭什么这么说"
+        ...(typeof mood?.memoryRef === 'string' && mood.memoryRef !== '' ? { memoryRef: mood.memoryRef } : {}),
+      })
+    } catch (error) {
+      console.warn(`luwi-channel: the wake line was not written: ${error?.message ?? error}`)
+      return null
+    }
+  }
+  const rememberRecent = (session) => {
+    const one = { session, startedAt, via }
+    const last = proactiveRecent[proactiveRecent.length - 1]
+    // 同一天复用同一场时别把同一个 id 记成一串 (门户按 session 补漏, 重复的会白取几遍)
+    if (last && last.session === session) proactiveRecent[proactiveRecent.length - 1] = one
+    else proactiveRecent.push(one)
+    while (proactiveRecent.length > PROACTIVE_RECENT_MAX) proactiveRecent.shift()
+  }
+  // **一天一场** (2026-11-28, R10): 当天那场还活着就接着说, 不新开 —— 历史里一天一条线,
+  // 会话表不再被"每拍一场"撑大; 跨天才新开
+  if (proactiveRun.session !== null && proactiveRun.day === today) {
+    const sessionId = proactiveRun.session
+    try {
+      const openRow = await writeOpenLine(sessionId)
+      await deliverToBall(
+        ctx,
+        controller,
+        sessionId,
+        { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, mood?.block ?? ''), via: 'proactive' },
+        { images: [] },
+      )
+      proactiveRun.startedAt = startedAt
+      rememberRecent(sessionId)
+      await proactiveStateWrite()
+      console.log(
+        `luwi-channel: proactive conversation ${sessionId} continued (via ${via}, tier ${acting}, day ${today})`,
+      )
+      return {
+        started: true, reused: true, session: sessionId, workspace: proactiveRun.workspace,
+        preset: proactiveRun.preset, presetWhy: proactiveRun.presetWhy, summary: summaryPath,
+        via, acting, screen: acting === PROACTIVE_ACTING_FULL,
+        open: openRow === null ? null : openRow.seq,
+      }
+    } catch (error) {
+      // 那一场不在了 / 投不进去: 退回"新开一场", 不把这一拍丢掉
+      console.warn(`luwi-channel: today's proactive conversation could not be reused (${error?.message ?? error})`)
+      proactiveRun.session = null
+      proactiveRun.day = null
+    }
+  }
   // 策略分布那本账 (方案 §12.1 第五个数) 挪到这一场真的开成之后再补 —— 见下面 `deliverToBall` 之后
   const request = {
     ...ballCreatePlace(workspace),
@@ -16389,6 +17818,7 @@ async function startProactive(ctx, options = {}) {
   proactiveRun.preset = presetId ?? null
   proactiveRun.presetWhy = presetWhy
   proactiveRun.acting = acting
+  proactiveRun.day = today
   proactiveStarts += 1
   // 快照的读数 (判据与真机验收都看这一行): 几条、多少字进了哪一场
   if (snapshot !== '') {
@@ -16396,30 +17826,14 @@ async function startProactive(ctx, options = {}) {
       + ` ${Array.from(snapshot).length} chars into ${sessionId}`)
   }
   // 这一场也记进"最近几场" (2.8.1 #8): `run` 会被下一场覆盖, 连点那几下里中间那一场就靠这一串
-  proactiveRecent.push({ session: sessionId, startedAt, via })
-  while (proactiveRecent.length > PROACTIVE_RECENT_MAX) proactiveRecent.shift()
+  rememberRecent(sessionId)
   await proactiveStateWrite()
   // 「唤醒一下」那一路: **先把那一句落进这一场的 jsonl, 再开轮** (2.8.1 #8)
   // 门户画的是 `lw/out` 那份文件, 于是这一行落完就有一颗气泡, 不必等模型那一轮跑完; 写不进去只
   // 记一行 —— 那一场照旧开, 不许因为这一句把整场拖死
   // `topicSource` (2.8.1 #31) 跟着行一起落盘: 门户把它透传成气泡的 `meta.topicSource`, 排障时看
   // 得出这句是从哪条信号里挑的, 也不必回头读 `router.json`
-  let openRow = null
-  const openLine = String(options?.openLine ?? '').trim()
-  const openTopic = String(options?.openTopic ?? '').trim()
-  if (openLine !== '') {
-    try {
-      openRow = await lwOutAppend(sessionId, {
-        kind: 'text',
-        text: openLine,
-        ...(openTopic === '' ? {} : { topicSource: openTopic }),
-        // 透明引用 (方案 §8.3): 这一句引的是哪一条记忆 —— 门户能顺着它查"她凭什么这么说"
-        ...(typeof mood?.memoryRef === 'string' && mood.memoryRef !== '' ? { memoryRef: mood.memoryRef } : {}),
-      })
-    } catch (error) {
-      console.warn(`luwi-channel: the wake line was not written: ${error?.message ?? error}`)
-    }
-  }
+  const openRow = await writeOpenLine(sessionId)
   try {
     await deliverToBall(
       ctx,
@@ -17084,16 +18498,30 @@ function exploreSummaryName(startedAt) {
  * 以及**上一份摘要的路径** —— 第 17 条 persona 要它先读那份, 而模型没有别的办法知道最新那份在哪
  * (宿主替它算, 不麻烦它再列一次目录)
  */
+/**
+ * 探索场的开工说明第一行 (2026-11-28, R6)
+ *
+ * 与 `presets/luwi-portal/lib/client.js` 的 `EXPLORE_START_MARK` **逐字相同**: 门户靠它把这一整段
+ * 认出来不画 (那是给模型的启动说明, 不是主人说的话), 历史窗里仍查得到. 改一个字两边一起改,
+ * `check-luwi-portal` 用 `expect` 对表
+ */
+const EXPLORE_START_MARK = '这行是探索场的开工说明, 不是主人发的'
+
 function exploreStartLine(text, run, summaryPath) {
   const asked = String(text ?? '').trim() || '自由探索这台手机'
+  // 摘要只给文件名 (2026-11-28, R6): 门户把这段画成"主人说的话"时, 沙盒绝对路径不该露在气泡里.
+  // 这里不用 `basename` —— 判据会把这一段摘出去在受限作用域里真跑 (`check-explore.mjs`)
+  const summary = String(summaryPath ?? '').trim()
+  const summaryName = summary === '' ? '' : summary.split(/[\\/]/u).pop()
   return [
+    EXPLORE_START_MARK,
     asked,
     '',
     `预算: ${Number(run?.minutes) || EXPLORE_MINUTES_DEFAULT} 分钟 / `
       + `${Number(run?.stepLimit) || EXPLORE_STEPS_DEFAULT} 步, 由宿主数`
       + ' —— 到步会收到一句插话 (只提醒, 不拒调用), 到点那一轮会被取消并收到"立刻收尾";',
     '收尾: nextTask + 至多 3 条 checks (没有就写明为什么)',
-    `上一份摘要: ${String(summaryPath ?? '') || '还没有 (这是第一场)'}`,
+    `上一份摘要: ${summaryName === '' ? '还没有 (这是第一场)' : summaryName}`,
   ].join('\n')
 }
 
@@ -17349,7 +18777,7 @@ async function exploreReleaseOwnedScreens(reason, sessionId = exploreRun.session
           released: true, releasedAt: at, reason: outcome.reason, missing: false, lastError: '',
         })
       } else {
-        // 用户先关屏 / 建新屏时已被替换: 只记 missing, 不当失败
+        // 用户先关屏 / (旧应用) 建新屏时已被替换: 只记 missing, 不当失败
         outcome.missing.push({ displayId: entry.displayId, why: String(answer?.error ?? 'the screen was already gone') })
         exploreMemoryDropDisplay(entry.displayId)
         exploreScreens = exploreScreenMarked(exploreScreens, entry.displayId, {
@@ -17370,8 +18798,9 @@ async function exploreReleaseOwnedScreens(reason, sessionId = exploreRun.session
 /**
  * `lw_screen_create` 在探索场成功时把 displayId 记进这本账 (2.8.0 B2-a ②)
  *
- * 只认**这一场**的建屏: 别的会话建的屏不登记, 于是收尾时那块屏不会被当成"探索的"关掉。建新屏把旧屏
- * 就地关掉时, 旧的那块如果也在这本账上, 直接记 `replaced` —— 不再去桥上问一次"它还在吗"
+ * 只认**这一场**的建屏: 别的会话建的屏不登记, 于是收尾时那块屏不会被当成"探索的"关掉。旧宿主/旧应用
+ * 还会在答案里带 `replaced` (那时建新屏会把旧屏就地关掉) —— 记着这条兼容, 旧那一块如果也在这本账上
+ * 就记 `replaced`; 2026-11-24 (2.8.1 #52) 起建屏不再关任何一块, 那个字段也就不再出现
  */
 async function exploreNoteCreatedScreen(created, sessionId) {
   if (created?.created !== true) return false

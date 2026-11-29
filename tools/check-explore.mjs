@@ -318,7 +318,8 @@ check('提醒只发一次 (置 reminded 再发)', [
 ], [true, true])
 check('guard 一个字符串都不返回 (不做硬闸, D9)', /\n {2}return `/u.test(guard), false)
 check('那道闸与到点那一拍都在 apply 里挂上', [
-  /ctx\.tools\.guard\(exploreStepGuard\)/u.test(host),
+  // 2026-11-25 (#54): 闸统一从 `registerGuard` 挂 —— 插件手里留同一份给 `lw_script` 的每一步重放
+  /registerGuard\(ctx, exploreStepGuard\)/u.test(host),
   /startExploreClock\(ctx\)/u.test(host),
 ], [true, true])
 check('到点那一下先取消再 followup (与双击打断同一条语义)', [
@@ -427,13 +428,20 @@ check('摘要按这一场开始那一刻起名 (yyyyMMdd-HHmm)', api.exploreSumm
 check('摘要名是 13 个字符且中间那条横线在', [
   /^\d{8}-\d{4}$/u.test(api.exploreSummaryName(Date.now())),
 ], [true])
-check('开场正文带预算那两行与上一份摘要的路径', (() => {
+check('开场正文带预算那两行, 第一行是开工标记, 摘要只留文件名', (() => {
   const line = api.exploreStartLine('看看新装了什么', run(false, 0, 60, now), '/x/lw/explore/20261018-2130.md')
-  return [line.startsWith('看看新装了什么'), line.includes('30 分钟'), line.includes('60 步'), line.includes('/x/lw/explore/20261018-2130.md')]
-})(), [true, true, true, true])
+  return [
+    line.split('\n')[0] === '这行是探索场的开工说明, 不是主人发的',
+    line.includes('看看新装了什么'),
+    line.includes('30 分钟'),
+    line.includes('60 步'),
+    line.includes('上一份摘要: 20261018-2130.md'),
+    !line.includes('/x/lw/explore/'),
+  ]
+})(), [true, true, true, true, true, true])
 check('没有正文与没有上一份摘要时如实说', (() => {
   const line = api.exploreStartLine('', run(false, 0, 60, now), '')
-  return [line.startsWith('自由探索这台手机'), line.includes('还没有 (这是第一场)')]
+  return [line.split('\n')[1] === '自由探索这台手机', line.includes('还没有 (这是第一场)')]
 })(), [true, true])
 check('摘要写文件时截 8000 字并记 truncated', [
   /const truncated = text\.length > EXPLORE_SUMMARY_CHARS/u.test(section),
@@ -632,11 +640,10 @@ check('应用与宿主的步数缺省 / 范围是同一对 (差一个数就是"�
   api.EXPLORE_STEPS_DEFAULT,
   api.EXPLORE_STEPS_RANGE[1],
 ])
-check('判断层开那场把卡与步数交给 startExplore (2026-11-21 二改)', [
-  /const card = await readExploreTask\(\)/u.test(host),
-  /const \{ steps \} = await readExploreSchedule\(\)/u.test(host),
-  /await startExplore\(ctx, \{ via: 'router', speakOnFinish: line \|\| opening, text: card, steps \}\)/u.test(host),
-], [true, true, true])
+check('判断层到点不再开探索, 改由 startProactive 开一场对话 (2026-11-28, R10)', [
+  /await startProactive\(ctx, \{[\s\S]{0,200}via: 'router'/u.test(host),
+  /await startExplore\(ctx, \{ via: 'router'/u.test(host),
+], [true, false])
 check('步数那一格的真值: 缺键 / 越界 / 坏值都落 60 与范围, 老键不再影响它', [
   api.exploreStepsFrom({}),
   api.exploreStepsFrom({ steps: 3000 }),

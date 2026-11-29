@@ -1,3 +1,9 @@
+# **2026-11-28 起已降级为兜底**: 正常推送走 `git push` (SSH over 443, `~/.ssh/config` 里的
+# `github-luwi`; 统一入口是 `pipeline\tools\push-remote.mjs`), 一分 REST 配额都不花。
+# 本脚本只在两种时候用: ① SSH 传输/凭据不可用; ② 发版要重放 main 与 tag (逐字节比对那条纪律)。
+# **注意配额**: 这把 classic token 被降到 60 次/小时, 且写接口另有节流 —— 别干跑 + 实跑各来一遍,
+# 分支已存在时直接 `PATCH /git/refs/heads/<b>` 指到已经建好的 commit。
+#
 # 用 GitHub API 把本地领先的提交送上远端 (github.com:443 被 SNI 挡住, api.github.com 通)
 #
 # 做法: 上传 blob -> 用 base_tree 建 tree -> 建 commit -> 最后才移动 ref

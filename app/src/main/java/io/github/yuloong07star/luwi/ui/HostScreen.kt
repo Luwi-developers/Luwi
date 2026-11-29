@@ -577,6 +577,12 @@ private fun MenuButton(
     backgroundColor: Color = Color.Unspecified,
     onExpandedChange: ((Boolean) -> Unit)? = null,
 ) {
+    // 2.8.1 #52 审查 major: 球菜单以前直读 `VirtualScreen.screens`，全仓只有 PortalMenu 会 reconcile ——
+    // 特权进程被回收后这里照列死屏，点「释放」只报错。展开这一刻补一次对账，状态回流后 entries 自然重算
+    var menuExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(menuExpanded) {
+        if (menuExpanded) withContext(Dispatchers.IO) { VirtualScreen.reconcile() }
+    }
     OverlayIconCascadingDropdownMenu(
         entries = mainMenu(
             selected = selected,
@@ -589,7 +595,10 @@ private fun MenuButton(
         ),
         modifier = modifier,
         backgroundColor = backgroundColor,
-        onExpandedChange = onExpandedChange,
+        onExpandedChange = { open ->
+            menuExpanded = open
+            onExpandedChange?.invoke(open)
+        },
     ) {
         Icon(
             imageVector = MiuixIcons.Tune,
@@ -933,17 +942,50 @@ private fun mainMenu(
     )
     // 「Luwi反馈」: 与设置页 ⋮ 里那一条是同一个窗, 只是把入口也摆到球菜单 (2026-10-29 主人)
     val feedbackLabel = stringResource(R.string.settings_menu_feedback)
+
+    /**
+     * 屏那两行点下去办什么 (2026-11-24, 2.8.1 #52)
+     *
+     * 点选中的那块 = 换预览 (再点一次收起预览), 点「释放 <名字>」= 只收那一块。读的是点下去那一刻的
+     * 清单而不是这一帧画出来的那份: 两块屏之间可能刚有人关过一块
+     */
+    fun pickScreenRow(row: ScreenMenu.Row) {
+        val screen = VirtualScreen.screens.firstOrNull { it.displayId == row.displayId } ?: return
+        when (row.act) {
+            ScreenMenu.Act.SELECT -> VirtualScreen.toggle(screen)
+            ScreenMenu.Act.RELEASE -> VirtualScreen.release(screen, byUser = true)
+        }
+    }
     return listOf(
         DropdownEntry(
             items = listOfNotNull(
                 DropdownItem(
-                    text = "虚拟屏",
-                    // 2026-11-17 主人: 触摸控制收进这一层; 屏名与「接受控制」那行刹车撤掉
+                    // 2026-11-24 (2.8.1 #52): 头顶那一行带块数, 名字那几行按屏数走 (与门户抽屉
+                    // 同一份 `ScreenMenu`: 排法 / 文案 / 点下去办什么都在那儿)
+                    text = ScreenMenu.headline(
+                        screens.size,
+                        stringResource(R.string.screen_menu_title),
+                        stringResource(R.string.screen_menu_count),
+                    ),
+                    // 2026-11-17 主人: 触摸控制收进这一层; 屏名那几行 2026-11-24 起回来了 (屏可以有多块),
+                    // 但「接受控制」那行刹车仍然不在
                     children = buildList {
                         if (screens.isEmpty()) {
                             add(DropdownItem(text = "还没有已创建的虚拟屏", enabled = false))
                         }
-                        // "现在这块画面能不能摸"要边看边切, 所以放在这一层第一条
+                        // 每块屏两行: 一行选中 (预览画那一块), 一行只释放它
+                        ScreenMenu.rows(screens, selected?.displayId ?: -1).forEach { row ->
+                            add(
+                                DropdownItem(
+                                    text = row.title,
+                                    summary = row.summary,
+                                    selected = row.on,
+                                    enabled = row.enabled,
+                                    onClick = { pickScreenRow(row) },
+                                ),
+                            )
+                        }
+                        // "现在这块画面能不能摸"要边看边切, 所以放在这一层 (屏那几行之后)
                         add(
                             DropdownItem(
                                 text = "虚拟屏触摸控制",
@@ -953,13 +995,6 @@ private fun mainMenu(
                             ),
                         )
                         // 建屏不在这里: 一块屏叫什么、多大, 是工具在造它的时候决定的, 界面只负责看和关
-                        add(
-                            DropdownItem(
-                                text = "释放虚拟屏",
-                                enabled = selected != null,
-                                onClick = { selected?.let { VirtualScreen.release(it, byUser = true) } },
-                            ),
-                        )
                         // 减号收起来的窗从这里叫回来: 它收得干净, 界面上不留把手
                         add(
                             DropdownItem(

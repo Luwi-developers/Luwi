@@ -54,9 +54,9 @@ class PickMediaActivity : ComponentActivity() {
     /**
      * 球上那条新路: 图片与文件一起挑, 一次多个
      *
-     * mime 给的是**全通配**那一条 (任何类型都列出来): 各类文件管理器对
-     * `application/vnd.openxmlformats-…` 那种通配的匹配很不一致, 而"收不收"本来就该由 [LwIn.EXTS]
-     * 那张白名单说了算 (与门户 `<input accept>` 同一份) —— 选择器少列一种扩展名不该让主人挑不到它
+     * **mime 收窄成白名单** (2.8.1 #55, 评审 B3): 以前给全通配, 于是"挑一个 apk" 也会先把 12 MB 整个
+     * 读进来再被 [LwIn.EXTS] 拒掉。现在列表本身就是 [LwIn.EXTS] 那一份的镜像 —— 各类文件管理器对
+     * openxmlformats 那种通配的匹配不一致, 所以几族都列出来, 收不收仍由 [LwIn.EXTS] 说了算
      */
     private val pickMany = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNullOrEmpty()) {
@@ -75,7 +75,8 @@ class PickMediaActivity : ComponentActivity() {
                 rejected.add(name)
                 continue
             }
-            val result = LwIn.put(root, name, bytes)
+            // 系统选择器交回来的那几份: 来源记 PICKER, 于是它们记进挑选台账, 云端 OCR 读得到 (2.8.1 #56)
+            val result = LwIn.put(root, name, bytes, LwIn.Origin.PICKER)
             val pick = result.pick
             if (pick != null) picks.add(pick) else rejected.add("$name: ${result.error}")
         }
@@ -95,7 +96,7 @@ class PickMediaActivity : ComponentActivity() {
             return
         }
         if (intent?.getStringExtra(EXTRA_MODE) == MODE_BALL) {
-            pickMany.launch(arrayOf("*/*"))
+            pickMany.launch(PICK_MIMES)
         } else {
             pickOneImage.launch("image/*")
         }
@@ -118,6 +119,23 @@ class PickMediaActivity : ComponentActivity() {
     }
 
     companion object {
+
+        /**
+         * 选择器看得到的那几族 (2.8.1 #55, 评审 B3: 收窄成全通配之外的白名单)
+         *
+         * 与 [LwIn.EXTS] 一张表: 图 / PDF / 两种旧 Office / 三种 openxmlformats / 纯文本
+         */
+        val PICK_MIMES = arrayOf(
+            "image/*",
+            "application/pdf",
+            "application/msword",
+            "application/vnd.ms-excel",
+            "application/vnd.ms-powerpoint",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "text/*",
+        )
 
         /** 走球那一套 (图片 + 文件, 多个) */
         const val MODE_BALL = "ball"
