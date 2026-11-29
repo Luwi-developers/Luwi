@@ -295,6 +295,10 @@
     <string name="settings_ocr_mixed">混跑</string>
     <string name="settings_ocr_probe">自检</string>
     <string name="settings_ocr_probe_busy">自检...</string>
+    <string name="settings_ocr_cloud">云 OCR</string>
+    <string name="settings_ocr_cloud_summary">只把 + 挑过的文件送云端</string>
+    <string name="settings_ocr_cloud_on">已开启云 OCR</string>
+    <string name="settings_ocr_cloud_off">已关闭云 OCR</string>
 
     <string name="mode_phone">手机模式</string>
     <string name="mode_video">视频模式</string>

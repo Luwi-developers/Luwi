@@ -296,6 +296,10 @@
     <string name="settings_ocr_mixed">mixed</string>
     <string name="settings_ocr_probe">Self check</string>
     <string name="settings_ocr_probe_busy">Checking...</string>
+    <string name="settings_ocr_cloud">Cloud OCR</string>
+    <string name="settings_ocr_cloud_summary">Reads the files you picked with + in the cloud</string>
+    <string name="settings_ocr_cloud_on">Cloud OCR is on</string>
+    <string name="settings_ocr_cloud_off">Cloud OCR is off</string>
 
     <string name="mode_phone">phone mode</string>
     <string name="mode_video">video mode</string>

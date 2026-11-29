@@ -485,6 +485,36 @@ export function apply(ctx) {
   } catch (error) {
     warn(ctx, `the lw/asr route was not registered: ${error?.message ?? error}`)
   }
+
+  // 云端 OCR 那条路 (2026-11-29 重做, 2.8.1 #55): 应用把**主人亲手挑过的那一份**交过来, 这一侧带上令牌
+  // 去打 DeepSeek 官方 `/v1/tools/ocr`, 按页回来的文字原样转回去。
+  //
+  // **这条路由自己不发牌**: 每次请求都拿那一枚一次性票回来问应用 (`call('ocrSpend')` → binder → 特权
+  // 进程的内存台账), 核不上就 403。落盘那枚口令已经删了 —— 同一台机器上任何进程都能 `cat` 它,
+  // 那条旁路把挑选台账与开关一起绕过去了 (评审 B2)
+  try {
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['webServer'], (webCtx) => {
+        if (!webCtx.webServer || typeof webCtx.webServer.register !== 'function') return
+        webCtx.effect(() => {
+          const off = webCtx.webServer.register({
+            kind: 'exact',
+            path: LW_OCR_ROUTE,
+            handler: serveLwOcr(ctx),
+          })
+          return () => {
+            try {
+              off()
+            } catch {
+              // 已经摘掉了
+            }
+          }
+        }, 'lw-ocr.routes')
+      })
+    }
+  } catch (error) {
+    warn(ctx, `the lw/ocr route was not registered: ${error?.message ?? error}`)
+  }
 }
 
 /**
@@ -2820,18 +2850,39 @@ const TOOLS = [
   defineTool({
     name: 'lw_ocr',
     description:
-      'Read the text on a screen from its pixels. This is the fallback for a screen whose controls '
+      'Read the text on a screen from its pixels, or the text in one file the user picked. This is'
+      + ' the fallback for a screen whose controls '
       + 'cannot be named: an app that draws its own interface - a game, a Unity or Cocos canvas, a '
       + 'WebGL view - has no control tree, but its text is still on the screen. Every line comes '
       + 'back with the rectangle it occupies in the screen\'s own pixels, so lw_tap(x=..., y=...) '
-      + 'can press it; the centre is given too. It reads Chinese and English, runs on the device '
-      + 'with no network and no cloud - the engine is always "local" and the picture never leaves '
-      + 'the phone, because 2.x has no cloud reader at all - and unlike lw_screenshot it does '
-      + '**not** scale the picture '
-      + 'down, so small text stays readable. Prefer lw_ui whenever that answers: it is exact and '
+      + 'can press it; the centre is given too. It reads Chinese and English, and unlike'
+      + ' lw_screenshot it does **not** scale the picture '
+      + 'down, so small text stays readable. Where it runs depends on where the picture came from:'
+      + ' reading a screen (`source=screen`, the default, and `frame` / `virtual`) always runs on'
+      + ' the device - those never leave the phone, whatever the settings say. Only a file the'
+      + ' person **picked** (`source=upload` with `path`, a path inside the workspace `lw-in/`) may'
+      + ' be read in the cloud, and only when they turned on "Cloud OCR" in Settings; even then the'
+      + ' device falls back to its own reader if the cloud answer never comes. Prefer lw_ui'
+      + ' whenever that answers: it is exact and '
       + 'free, while this is a reading of a picture, and it can mistake an icon for a character '
       + '(those come back with a low score).',
     parameters: {
+      source: {
+        type: 'string',
+        enum: ['screen', 'frame', 'virtual', 'upload'],
+        description: 'Where the picture comes from. `screen` (the default), `frame` and `virtual`'
+          + ' read the named screen and are always read on the device. `upload` reads the file'
+          + ' given by `path` instead - it is the only source that may use cloud OCR, and only when'
+          + ' the user turned that on; `displayId` is ignored then',
+      },
+      path: {
+        type: 'string',
+        description: 'With source="upload": the file to read, as an absolute path **inside the'
+          + ' workspace `lw-in/`** - the one the + picker writes into. Anything else, including a'
+          + ' file copied in by hand, is refused: only what the user picked may be read. Pictures'
+          + ' come back in that picture\'s pixels; PDF / Word / PPT / Excel come back as page'
+          + ' text with page-relative boxes (0-1000 on each page)',
+      },
       displayId: DISPLAY_ID,
       debug: {
         type: 'boolean',
@@ -8331,17 +8382,23 @@ function formatQuickOpened(result) {
 
 /** What reading a screen's pixels found */
 function formatOcr(result) {
-  const where = `displayId ${result.displayId}`
+  const where = result.source === 'upload'
+    ? 'the uploaded file'
+    : `displayId ${result.displayId}`
   if (result.error) return `could not read ${where}: ${result.error}`
   const lines = result.lines ?? []
-  // 引擎永远是 local: 屏幕画面默认不上传, 2.x 里连云端那一支代码都没有
+  // 这一次是谁算的: 屏图恒 local; 主人挑过的那一份在开关开着时可能走 cloud, 没成会带 fallback
   const engine = result.engine ?? 'local'
+  const cloud = result.cloud === true
+  const origin = cloud
+    ? 'engine "cloud" (the file was read online, which the settings allow for picked files)'
+    : `engine "${engine}"` + (result.fallback === true ? ' (the cloud did not answer, so it was read here instead)' : '')
   // recMs 是识别总时间, 不是每行平均值: 以前按每行报, 33 行的 330ms 会被说成 10ms
   const calls = Number(result.recCalls ?? 0)
   const cost = `${result.captureMs ?? 0}ms to capture, ${result.detMs ?? 0}ms to find the text, `
     + `${result.recMs ?? 0}ms to read it`
     + (calls > 0 ? ` in ${calls} pass${calls === 1 ? '' : 'es'}` : '')
-    + `, on ${result.backend}, engine "${engine}"`
+    + `, on ${result.backend}, ${origin}`
     // 分档路由：这一帧被判成哪一档，以及走的是分档还是旧单阈值（回退时一眼看得出）
     + (result.scene ? `, ${result.scene} tier on the ${result.route} filter` : '')
   const asleep = asleepLine(result)
@@ -8349,10 +8406,14 @@ function formatOcr(result) {
     return `no text was found on ${where} (${cost}). The screen may be blank or hold only`
       + ' pictures, and lw_screenshot shows it as it is.'
   }
+  const upload = result.source === 'upload'
   const report = [
-    `${lines.length} line${lines.length === 1 ? '' : 's'} read on ${where} (${cost}). The`
-    + ' rectangles are in the screen\'s own pixels, the same ones lw_tap and lw_swipe use: press a'
-    + ' line with lw_tap(x=..., y=...) at its centre.',
+    `${lines.length} line${lines.length === 1 ? '' : 's'} read on ${where} (${cost}). `
+    + (upload
+      ? 'The rectangles are page-relative: 0-1000 on each page, not phone pixels, so they are for'
+        + ' quoting a place in the document rather than for pressing'
+      : 'The rectangles are in the screen\'s own pixels, the same ones lw_tap and lw_swipe use:'
+        + ' press a line with lw_tap(x=..., y=...) at its centre.'),
   ]
   if (asleep) report.unshift(asleep)
   const dropped = Number(result.dropped ?? 0)
@@ -8374,6 +8435,11 @@ function formatOcr(result) {
       + ` score ${(line.score ?? 0).toFixed(2)} centre ${(line.center ?? []).join(',')}`)
   }
   report.push('A low score means it was probably not text - an icon, a picture or a stray mark.')
+  if (upload) {
+    report.push('Nothing here is on a screen, so nothing here can be pressed; quote the text'
+      + ' instead.')
+    return report.join('\n')
+  }
   report.push('Press one of these by name with lw_tap(text="...") and no coordinate at all, or by'
     + ' a point from its rectangle; pressing by name lands on a random point inside the rectangle'
     + ' rather than its exact centre.')
@@ -11059,6 +11125,332 @@ function serveLwAsr(ctx) {
       durationMs: Number(said?.duration_ms ?? 0),
       source: from,
     })
+  }
+}
+
+/* ── 云端 OCR (2026-11-29 重做, 2.8.1 #55) ───────────────────────────────────── */
+
+/**
+ * 云端 OCR 那条路由: 应用把一份挑过的图 / 文件交过来, 这一侧带上令牌去打 DeepSeek `POST /v1/tools/ocr`
+ *
+ * 与 `/lw-asr` / `/lw-tts` 同一套分工: 令牌只活在宿主进程里 (`deepseekAccount` 或手填的那把 Key), 应用
+ * 那边发的是**文件**、收的是**按页的文字**, 一个字节的凭据都不外带
+ *
+ * **这一份代码不判断"该不该发"** —— 那件事在应用那一侧 (请求档 + 开关), 以及更里面那一层 (特权进程的
+ * 内存台账 + 每小时预算)。这里只做三次核账:
+ *
+ * 1. **票**: 每个请求带一枚一次性票, 拿它回来 `call('ocrSpend')`; 票绑着这一个 sha256, 而且只能用一次
+ *    —— 核不上就 403, 不解释 (旧版本那枚落盘口令谁都能 `cat`, 那条旁路 2026-11-26 的评审点掉了)
+ * 2. **类型**: 名字在白名单上, 而且文件头与名字对得上 (只校验, 不猜; 认不出就是 400)
+ * 3. **预算**: 正文 ≤ [LW_OCR_BODY_MAX], 一小时最多 [LW_OCR_HOURLY_MAX] 次; 同一份内容第二次问直接回上次
+ *    那份 (`deduped: true`), 不再花一次钱
+ */
+const LW_OCR_ROUTE = '/lw-ocr'
+
+/** 官方那条接口 (multipart: `file` + `purpose`) */
+const LW_OCR_ENDPOINT = 'https://api.deepseek.com/v1/tools/ocr'
+
+/** 一份文件的上限: 应用那一侧压到 12 MiB 以内, 这里再留一倍余量 */
+const LW_OCR_BODY_MAX = 24 * 1024 * 1024
+
+/** 官方给 180 s 总时长 (上传 + 识别), 这里跟它一样 */
+const LW_OCR_TIMEOUT_MS = 180_000
+
+/** 一小时最多这么多次, 免得一条失控的重试把额度烧掉 (与控制进程里那份预算同数) */
+const LW_OCR_HOURLY_MAX = 120
+
+/** 去重表留几份: 一份答复是几十 KB, 八份足够覆盖一次连发的重试 */
+const LW_OCR_CACHE_MAX = 8
+
+/**
+ * `purpose`: 要框就要 `rich_layout_recognition`
+ *
+ * 逐页识别才带 `<｜ref｜>…<｜box｜>[[x1,y1,x2,y2]]<｜/box｜>` 那一串定位; 应用按它把每行还原成像素
+ * 坐标。纯文字的 Word 两种 purpose 都不带框, 应用按"整页一块"给
+ */
+const LW_OCR_PURPOSE = 'rich_layout_recognition'
+
+/**
+ * 这一侧认的那几族 (与 `OcrFiles.EXTS` 逐字同一串, 判据两边各核一次)
+ *
+ * **先按名字判, 再用文件头校验**: 名字不在表里就是 400, 连"认不出按 docx 交"那种兜底都没有 —— 那一条
+ * 会把随便一个 zip 当文档传给云端 (评审 B3)
+ */
+const LW_OCR_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'pdf', 'docx', 'pptx', 'xlsx']
+
+/** 那几族文件各自的 Content-Type (拼 multipart 的分段头时用) */
+const LW_OCR_MIME = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
+
+/** 去重表: sha256 → 上一次那份答复 */
+const lwOcrCache = new Map()
+
+/** 这一小时里已经发出去几次 */
+const lwOcrSent = []
+
+/**
+ * 这一趟交上来的那一份是什么
+ *
+ * @param {Buffer} bytes 这一趟的正文 (只用开头几个字节)
+ * @param {string} name 应用给的文件名 (只有扩展名有用)
+ * @returns {{mime: string, ext: string}|null} 认不出 / 名字与内容对不上就是 null
+ */
+function lwOcrFileKind(bytes, name) {
+  const ext = String(name).toLowerCase().match(/\.([a-z0-9]+)$/u)?.[1] ?? ''
+  if (!LW_OCR_EXTS.includes(ext)) return null
+  if (!lwOcrMagicOk(ext, bytes)) return null
+  return { mime: LW_OCR_MIME[ext], ext: ext === 'jpeg' ? '.jpg' : `.${ext}` }
+}
+
+/**
+ * 文件头与扩展名对不对得上 (只做一致性校验)
+ * @param {string} ext 已经在白名单上的扩展名
+ * @param {Buffer} bytes 正文
+ * @returns {boolean}
+ */
+function lwOcrMagicOk(ext, bytes) {
+  const at = (offset, ...values) => values.every((value, index) => bytes[offset + index] === value)
+  if (ext === 'png') return at(0, 0x89, 0x50, 0x4E, 0x47)
+  if (ext === 'jpg' || ext === 'jpeg') return at(0, 0xFF, 0xD8, 0xFF)
+  if (ext === 'webp') {
+    return bytes.length >= 12 && bytes.subarray(0, 4).toString('latin1') === 'RIFF'
+      && bytes.subarray(8, 12).toString('latin1') === 'WEBP'
+  }
+  if (ext === 'pdf') return bytes.subarray(0, 4).toString('latin1') === '%PDF'
+  // openxmlformats 三件都是 zip 容器: 分不出是哪一件, 但"是 zip"这一条要成立
+  return at(0, 0x50, 0x4B, 0x03, 0x04)
+}
+
+/**
+ * 把一份文件包成官方要的 `multipart/form-data` (两个必填字段: `purpose` 与 `file`)
+ *
+ * 手写而不是用 `FormData` + `Blob`: 与 `/lw-asr` 那个同一个理由 —— 随包那个 node 上那几个全局不一定齐,
+ * 而这一段的形状是固定的, 拼起来的字节还能被判据逐字量
+ */
+function lwOcrMultipart(bytes, boundary, filename, mime) {
+  const head = Buffer.from(
+    `--${boundary}\r\n`
+      + 'Content-Disposition: form-data; name="purpose"\r\n\r\n'
+      + `${LW_OCR_PURPOSE}\r\n`
+      + `--${boundary}\r\n`
+      + `Content-Disposition: form-data; name="file"; filename="${filename}"\r\n`
+      + `Content-Type: ${mime}\r\n\r\n`,
+    'utf8',
+  )
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8')
+  return Buffer.concat([head, bytes, tail])
+}
+
+/** 这一小时还能不能发 (顺带把过期的记账剪掉) */
+function lwOcrBudgetOk(now = Date.now()) {
+  while (lwOcrSent.length > 0 && now - lwOcrSent[0] > 3_600_000) lwOcrSent.shift()
+  return lwOcrSent.length < LW_OCR_HOURLY_MAX
+}
+
+/** 一张图念出来的那几页; 只留官方给的那两格 */
+function lwOcrPages(said) {
+  const pages = Array.isArray(said?.pages) ? said.pages : []
+  return pages.map((page) => (typeof page?.text === 'string' ? page.text : ''))
+}
+
+/** 这一趟用哪枚令牌 (账号优先, 没登录退 API Key; 与 `/lw-asr` 同一个顺序) */
+async function lwOcrToken(ctx) {
+  const account = ctx.get(ACCOUNT_SEAM)
+  if (account && typeof account.resolveToken === 'function') {
+    try {
+      const token = await account.resolveToken(LW_OCR_ENDPOINT)
+      if (typeof token === 'string' && token !== '') return { token, from: 'account' }
+    } catch (error) {
+      warn(ctx, `the account token could not be read for cloud OCR: ${error?.message ?? error}`)
+    }
+  }
+  const credentials = ctx.get('credentials')
+  if (credentials && typeof credentials.resolve === 'function') {
+    try {
+      const key = await credentials.resolve(LW_ACCOUNT_KEY_REF)
+      if (typeof key === 'string' && key !== '') return { token: key, from: 'key' }
+    } catch {
+      // 读不到就是没有: 调用方那句"还没登录"已经说清了
+    }
+  }
+  return { token: '', from: '' }
+}
+
+/**
+ * 一枚票换一个答案: 应用侧 (binder → 特权进程) 说了算
+ *
+ * 问的是**应用那条桥** (`call('ocrSpend')`), 不是任何文件: 台账与预算都在那边进程的内存里, 这一侧拿不
+ * 到也改不了
+ * @param {string} ticket 应用发请求时带上的那一枚
+ * @param {string} sha256 这一趟正文的 sha256 (票绑的就是它)
+ * @returns {Promise<boolean>} 核上了没有
+ */
+async function lwOcrSpend(ctx, ticket, sha256) {
+  if (ticket === '') return false
+  try {
+    const result = await call('ocrSpend', { ticket, sha256 })
+    return result?.admitted === true
+  } catch (error) {
+    warn(ctx, `the OCR ticket could not be checked: ${error?.message ?? error}`)
+    return false
+  }
+}
+
+/**
+ * `/lw-ocr`: 收一份图 / 文件, 回按页的文字
+ *
+ * 成功回 `{"ok":true,"id":…,"pageCount":n,"pages":[text…],"purpose":…,"source":"account"|"key","deduped":bool}`,
+ * 失败回一段 JSON (`{"ok":false,"error":"…"}`) —— 应用那边把 `error` 记进日志, 然后回本地再读一遍
+ */
+function serveLwOcr(ctx) {
+  return async (req, res) => {
+    const reply = (status, payload) => {
+      const text = JSON.stringify(payload)
+      res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': String(Buffer.byteLength(text)),
+        'Cache-Control': 'no-store',
+      })
+      res.end(text)
+    }
+    if (req.method !== 'POST') {
+      reply(405, { ok: false, error: 'only POST' })
+      return
+    }
+    if (!lwLoopback(req.socket?.remoteAddress) || !lwLoopback(req.socket?.localAddress)) {
+      reply(404, { ok: false, error: 'not found' })
+      return
+    }
+    const parts = []
+    let size = 0
+    try {
+      for await (const chunk of req) {
+        const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        size += piece.length
+        if (size > LW_OCR_BODY_MAX) {
+          reply(413, { ok: false, error: `the file is larger than ${LW_OCR_BODY_MAX} bytes` })
+          return
+        }
+        parts.push(piece)
+      }
+    } catch (error) {
+      reply(400, { ok: false, error: `unreadable body: ${error?.message ?? error}` })
+      return
+    }
+    const picture = Buffer.concat(parts)
+    if (picture.length === 0) {
+      reply(400, { ok: false, error: 'there is nothing to read: the body is empty' })
+      return
+    }
+    // 先把票核掉再谈别的: 这一趟的 sha 与票里那个必须一致, 而且票只能用一次
+    const hash = createHash('sha256').update(picture).digest('hex')
+    const claimed = String(req.headers['x-lw-ocr-sha256'] ?? '')
+    const ticket = String(req.headers['x-lw-ocr-ticket'] ?? '')
+    if (claimed !== hash || !(await lwOcrSpend(ctx, ticket, hash))) {
+      reply(403, { ok: false, error: 'this request was not admitted' })
+      return
+    }
+    const wanted = String(req.headers['x-lw-ocr-name'] ?? '').replace(/[^A-Za-z0-9._-]/gu, '')
+    const kind = lwOcrFileKind(picture, wanted)
+    if (kind === null) {
+      reply(400, { ok: false, error: 'that is not a picture, a PDF, or a Word/PPT/Excel file' })
+      return
+    }
+    // 去重先问: 同一份内容再问一次不该再花一次钱, 也不该再占一次预算
+    const cached = lwOcrCache.get(hash)
+    if (cached) {
+      reply(200, { ...cached, deduped: true })
+      return
+    }
+    if (!lwOcrBudgetOk()) {
+      reply(429, {
+        ok: false,
+        error: `more than ${LW_OCR_HOURLY_MAX} cloud OCR calls in the last hour`,
+      })
+      return
+    }
+    const { token, from } = await lwOcrToken(ctx)
+    if (token === '') {
+      reply(401, {
+        ok: false,
+        signedIn: false,
+        error: 'not signed in: sign in to the DeepSeek account in Luwi (or fill an API key) to use'
+          + ' cloud OCR',
+      })
+      return
+    }
+    const boundary = `----luwi${randomUUID().replace(/-/g, '')}`
+    // 文件名以**认出来的那一族**为准: 应用给的名字里扩展名对不上时, 交给官方的那个要能对上内容
+    const stem = wanted.replace(/\.[A-Za-z0-9]+$/u, '').replace(/[^A-Za-z0-9._-]/gu, '')
+    const filename = `${stem === '' ? 'upload' : stem}${kind.ext}`
+    lwOcrSent.push(Date.now())
+    let upstream = null
+    try {
+      upstream = await fetch(LW_OCR_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          ...lwToolsAuthHeader(token, from),
+          'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        },
+        body: lwOcrMultipart(picture, boundary, filename, kind.mime),
+        signal: AbortSignal.timeout(LW_OCR_TIMEOUT_MS),
+      })
+    } catch (error) {
+      warn(ctx, `the DeepSeek OCR request failed: ${error?.message ?? error}`)
+      reply(502, { ok: false, error: `the DeepSeek OCR could not be reached: ${error?.message ?? error}` })
+      return
+    }
+    if (!upstream.ok) {
+      // 官方那句原文带得出去 (它不含令牌), 但先把令牌抹一遍
+      const detail = await upstream.text().catch(() => '')
+      const safe = detail.split(token).join('***').slice(0, 400)
+      reply(502, {
+        ok: false,
+        status: upstream.status,
+        error: `the DeepSeek OCR answered ${upstream.status}${safe === '' ? '' : `: ${safe}`}`,
+      })
+      return
+    }
+    let said = null
+    try {
+      said = await upstream.json()
+    } catch (error) {
+      reply(502, { ok: false, error: `the DeepSeek OCR answer could not be read: ${error?.message ?? error}` })
+      return
+    }
+    // 识别开始之后状态码已经是 200, 失败装在正文里
+    if (said?.error) {
+      const message = String(said.error.message ?? 'the OCR did not finish')
+      reply(502, { ok: false, error: `the DeepSeek OCR failed: ${message}` })
+      return
+    }
+    const pages = lwOcrPages(said)
+    if (pages.length === 0) {
+      reply(502, { ok: false, error: 'the DeepSeek OCR read nothing in that file' })
+      return
+    }
+    const answer = {
+      ok: true,
+      id: typeof said?.id === 'string' ? said.id : '',
+      pageCount: pages.length,
+      pages,
+      purpose: typeof said?.purpose === 'string' ? said.purpose : LW_OCR_PURPOSE,
+      source: from,
+    }
+    lwOcrCache.set(hash, answer)
+    while (lwOcrCache.size > LW_OCR_CACHE_MAX) {
+      const oldest = lwOcrCache.keys().next().value
+      lwOcrCache.delete(oldest)
+    }
+    reply(200, { ...answer, deduped: false })
   }
 }
 

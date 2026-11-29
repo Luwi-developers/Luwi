@@ -111,8 +111,9 @@ check('2.8.0 那条判据链原样留在 LEGACY 里', [
 
 check('桥上一次请求就能退回旧阈值 (带 route=legacy 或 minScore)', [
   /request\["route"\]\?\.jsonPrimitive\?\.contentOrNull\?\.equals\("legacy", true\) == true/u.test(bridge),
-  /legacy \|\| !minScore\.isNaN\(\) -> LwOcr\.recognize\(/u.test(bridge),
-  /OcrRoute\.Mode\.LEGACY,/u.test(bridge),
+  // 2026-11-29 (#55 重做): 桥不再直接调 recognize, 而是把那一趟的 Options 拼出来交给 LwOcr.ocr / ocrFile
+  /if \(legacy \|\| !minScore\.isNaN\(\)\) OcrRoute\.Mode\.LEGACY else OcrRoute\.Mode\.CALIBRATED/u.test(bridge),
+  /LwOcr\.ocr\(frame!!, options\)/u.test(bridge),
 ], [true, true, true])
 
 check('插件把回退开关写进参数表 (模型自己也能退)', [

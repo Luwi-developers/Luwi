@@ -1,5 +1,6 @@
 package io.github.yuloong07star.luwi.tool
 
+import io.github.yuloong07star.luwi.channel.OcrPicks
 import java.io.File
 
 /**
@@ -22,11 +23,16 @@ internal object LwIn {
     /** 落在工作区里那一个子目录 (门户与球共用一个名字) */
     const val DIRECTORY = "lw-in"
 
-    /** 收的那几种扩展名 (与门户 `<input accept>` 那一串对齐, 写侧再挡一次) */
+    /**
+     * 收的那几种扩展名 (与门户 `<input accept>` 那一串对齐, 写侧再挡一次)
+     *
+     * **zip / apk 已移除** (2.8.1 #55, 评审 B3): 那两种既不是附件该收的东西, 也不是云端 OCR 认的一族,
+     * 留着只会让"挑一个 apk 试试"变成一次 12 MB 的整份读取
+     */
     val EXTS = setOf(
         "png", "jpg", "jpeg", "webp", "gif",
         "pdf", "txt", "md", "json", "csv", "log",
-        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", "apk",
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx",
     )
 
     /** 一份最大多少: 12 MB 够发一张原图或一份 PDF */
@@ -100,6 +106,10 @@ internal object LwIn {
         val isImage = target.extension.lowercase() in IMAGE_EXTS
         // 图顺手量一次原尺寸 (只解边界, 不解像素): 球那一格靠它算高度
         val size = if (isImage) imageSize(target) else null
+        // 记进台账: **只有主人真挑过的这一份**才可能被云端 OCR 读 (2.8.1 #55, 评审 B1)。台账只在特权进程
+        // 的内存里, 所以这一句是 binder 过去的一句告知, 不是写文件; 没通道/没记上不影响这一份落地,
+        // 只是它走不了云端那条路
+        OcrPicks.remember(target)
         return Result(
             Pick(
                 name = target.name,

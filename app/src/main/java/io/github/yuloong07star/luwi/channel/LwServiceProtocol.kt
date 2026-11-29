@@ -62,6 +62,23 @@ object LwServiceProtocol {
      */
     const val ASK_SCREEN = IBinder.FIRST_CALL_TRANSACTION + 28
 
+    /**
+     * 记一份"主人刚挑过"的文件 (2.8.1 #55)
+     *
+     * 台账只活在**这个进程的内存**里 (`PickLedger`): 应用进程写不快照、别的进程也读不到。旧做法是往
+     * 应用私有目录里那本 jsonl 追加一行, 同 uid 的进程 `cp` 一张屏图进去再 append 一行就绕过了 (评审 B1)
+     */
+    const val PICK_REMEMBER = IBinder.FIRST_CALL_TRANSACTION + 29
+
+    /** 这一份在不在台账上 (只问 sha256) */
+    const val PICK_QUERY = IBinder.FIRST_CALL_TRANSACTION + 30
+
+    /** 云端 OCR 的准入: 台账 + 开关 + 每小时预算, 放行时给一枚一次性票 (评审 B2) */
+    const val OCR_ADMIT = IBinder.FIRST_CALL_TRANSACTION + 31
+
+    /** 用掉那枚票: 只对发它的那个 sha 有效, 也只能用一次 */
+    const val OCR_SPEND = IBinder.FIRST_CALL_TRANSACTION + 32
+
     /** A whole press and lift on the screen, in the screen's own coordinates */
     const val INPUT_TAP = IBinder.FIRST_CALL_TRANSACTION + 8
 
@@ -670,6 +687,58 @@ class LwServiceProxy(private val remote: IBinder) {
             val code = readInt()
             code to output
         },
+    )
+
+    /* ── 挑选台账与云端 OCR 的准入 (2.8.1 #55) ─────────────────────────────── */
+
+    /**
+     * 把一份"主人刚挑过"的文件记进那本内存台账
+     *
+     * @return 记上了没有 (sha256 那格必须是 64 位十六进制)
+     */
+    fun pickRemember(sha256: String, path: String): Boolean = transact(
+        code = LwServiceProtocol.PICK_REMEMBER,
+        write = {
+            writeString(sha256)
+            writeString(path)
+        },
+        read = { readInt() == 1 },
+    )
+
+    /** 这一份在不在台账上 */
+    fun pickQuery(sha256: String): Boolean = transact(
+        code = LwServiceProtocol.PICK_QUERY,
+        write = { writeString(sha256) },
+        read = { readInt() == 1 },
+    )
+
+    /**
+     * 问一次"这一份能不能出网"
+     *
+     * @param cloudSwitch 设置里那颗开关 (由应用带进来: 特权进程不读那份设置文件)
+     */
+    fun ocrAdmit(sha256: String, cloudSwitch: Boolean): OcrAdmission.Grant = transact(
+        code = LwServiceProtocol.OCR_ADMIT,
+        write = {
+            writeString(sha256)
+            writeInt(if (cloudSwitch) 1 else 0)
+        },
+        read = {
+            val admitted = readInt() == 1
+            val ticket = readString().orEmpty()
+            val reason = readString().orEmpty()
+            OcrAdmission.Grant(admitted, ticket, reason)
+        },
+    )
+
+    /** 用掉一枚票 (只对发它的那个 sha 有效, 也只能用一次) */
+    fun ocrSpend(ticket: String, sha256: String): Boolean = transact(
+        code = LwServiceProtocol.OCR_SPEND,
+        write = {
+            writeString(ticket)
+            writeString(sha256)
+        },
+        read = { readInt() == 1 },
     )
 
     /**

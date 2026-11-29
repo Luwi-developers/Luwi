@@ -18,6 +18,7 @@ import io.github.yuloong07star.luwi.tool.LwEvents
 import io.github.yuloong07star.luwi.tool.LwFiles
 import io.github.yuloong07star.luwi.tool.LwForge
 import io.github.yuloong07star.luwi.tool.LwGallery
+import io.github.yuloong07star.luwi.tool.LwIn
 import io.github.yuloong07star.luwi.tool.LwKeepAwake
 import io.github.yuloong07star.luwi.tool.LwLinux
 import io.github.yuloong07star.luwi.tool.LwMedia
@@ -58,6 +59,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -965,63 +967,98 @@ object PrivilegedBridge {
             }
         }
 
-        // 端侧 OCR: 现在只到"加载 + 跑一遍看耗时", 认字那条路还没接。它读的是 assets 里的模型,
-        // 与特权进程无关, 挂在这条桥上只是因为这里是 host 唯一能说话的地方
-        // 端侧 OCR: 认这块屏上写着什么。与 `screenshot` 一样属于"看", 所以不碰主屏那道触摸刹车,
-        // 也不用管虚拟屏那两道闸 —— 它不改变任何东西
+        // OCR 两个后端 (2.8.1 #55): 这一次谁算由 `source` 与设置里那颗开关定 —— 读屏 (screen / frame /
+        // virtual) 恒本地; 只有 `source=upload` 且**主人挑过的那一份**、开关又开着, 才可能出网, 没成
+        // 回本地并带 `fallback=1`。桥只管取图与把答案转成 JSON: 选择在 `OcrGate`, 认字在 `LwOcr`
+        //
+        // 与 `screenshot` 一样属于"看", 所以不碰主屏那道触摸刹车, 也不用管虚拟屏那两道闸 —— 它不改变
+        // 任何东西
         "ocr" -> {
-            val screen = namedScreen(request)
-            val maxLines = request["maxLines"]?.jsonPrimitive?.intOrNull ?: 0
+            val source = (request["source"]?.jsonPrimitive?.contentOrNull ?: "screen").trim().lowercase()
+            // `upload` 那一档没有屏可看: 图是交进来的一条路径, 也就不去碰虚拟屏。**先过那两道闸**
+            // (白名单 + 台账) 再谈读: 没挑过的那一份连解码都不做
+            val upload = if (source == "upload") uploadFile(request) else null
+            val file = upload?.first
+            val screen = if (source == "upload") null else namedScreen(request)
             val captured = System.nanoTime()
-            val bitmap = VirtualScreen.capture(screen)
+            val bitmap = if (screen != null) VirtualScreen.capture(screen) else null
             val captureMs = (System.nanoTime() - captured) / 1_000_000
-            if (bitmap == null) {
+            val readable = bitmap != null || file != null
+            if (!readable) {
                 buildJsonObject {
-                    put("displayId", screen.displayId)
-                    // 引擎名与成功那条路一样: 读屏恒本地, 取帧失败也不换成别的路
-                    put("engine", LwOcr.ENGINE)
+                    if (screen != null) put("displayId", screen.displayId)
+                    put("source", source)
+                    // 什么都没有读到, 这一趟也没有任何东西出过网
+                    put("engine", OcrGate.ENGINE_LOCAL)
+                    put("cloud", false)
+                    put("fallback", false)
+                    put("where", if (source == "upload") OcrGate.Where.FILE.wire else OcrGate.Where.OCR.wire)
                     put("lines", buildJsonArray {})
-                    put("error", VirtualScreen.lastError ?: "capture failed")
+                    put(
+                        "error",
+                        when {
+                            screen != null -> VirtualScreen.lastError ?: "capture failed"
+                            upload != null && upload.second.isNotEmpty() -> upload.second
+                            else -> "the picture could not be decoded"
+                        },
+                    )
                 }
             } else {
                 try {
+                    val maxLines = request["maxLines"]?.jsonPrimitive?.intOrNull ?: 0
                     val minScore = request["minScore"]?.jsonPrimitive?.floatOrNull ?: Float.NaN
-                    // 回退开关 (2.8.1 #3): 带 `minScore` 或 `route=legacy` 就整条退回 2.8.0 那根单阈值,
-                    // 不带就走分档路由。**不用重装 APK** —— 这是出事时把它接回去的那颗开关
+                    // 回退开关 (2.8.1 #3): 带 `minScore` 或 `route=legacy` 就整条退回 2.8.0 那根单阈值
                     val legacy = request["route"]?.jsonPrimitive?.contentOrNull?.equals("legacy", true) == true
-                    val outcome = when {
-                        legacy || !minScore.isNaN() -> LwOcr.recognize(
-                            bitmap,
-                            maxLines.coerceAtLeast(1),
-                            if (minScore.isNaN()) OcrRoute.LEGACY_MIN_SCORE else minScore,
-                            captureMs,
-                            OcrRoute.Mode.LEGACY,
-                        )
-                        maxLines > 0 -> LwOcr.recognize(bitmap, maxLines, captureMs = captureMs)
-                        else -> LwOcr.recognize(bitmap, captureMs = captureMs)
+                    // 行数那一格的三种情况与 2.8.0 / 2.8.1 逐字相同: 老阈值那条路 0 就是 1 (旧行为),
+                    // 分档路由不带就是缺省 60
+                    val lines = when {
+                        legacy || !minScore.isNaN() -> maxLines.coerceAtLeast(1)
+                        maxLines > 0 -> maxLines
+                        else -> LwOcr.MAX_LINES
                     }
-                    // 调试图只在明确要的时候写: 350ms 一次的读屏轮询里每次都画一张全屏 PNG 太贵
+                    val options = LwOcr.Options(
+                        source = source,
+                        maxLines = lines,
+                        minScore = if (minScore.isNaN()) OcrRoute.LEGACY_MIN_SCORE else minScore,
+                        captureMs = captureMs,
+                        route = if (legacy || !minScore.isNaN()) OcrRoute.Mode.LEGACY else OcrRoute.Mode.CALIBRATED,
+                    )
+                    // 图走端侧那一条 (云端也是同一份 Options); 文档只能走 `ocrFile`
+                    val frame = bitmap
+                    val picked = if (file != null) LwOcr.ocrFile(file, options) else LwOcr.ocr(frame!!, options)
+                    val outcome = picked.outcome
+                    // 调试图只在明确要的时候写: 350ms 一次的读屏轮询里每次都画一张全屏 PNG 太贵。
+                    // 云端那一档没有 det 框, 画出来只有几块整页框, 所以不画
                     val debug = request["debug"]?.jsonPrimitive?.booleanOrNull == true
-                    val paths = if (debug) {
+                    val paths = if (debug && !picked.cloud && screen != null && frame != null) {
                         VirtualScreen.ocrDebugDir()?.let { dir ->
-                            OcrOverlay.write(dir, bitmap, outcome.lines, outcome.dropped)
+                            OcrOverlay.write(dir, frame, outcome.lines, outcome.dropped)
                         }
                     } else {
                         null
                     }
                     buildJsonObject {
-                        put("displayId", screen.displayId)
-                        put("label", screen.label)
-                        put("screen", VirtualScreen.displayPower(screen.displayId))
-                        put("width", bitmap.width)
-                        put("height", bitmap.height)
+                        if (screen != null) {
+                            put("displayId", screen.displayId)
+                            put("label", screen.label)
+                            put("screen", VirtualScreen.displayPower(screen.displayId))
+                        }
+                        put("source", source)
+                        // 文档没有"这张图的像素": 宽度那几格按它自己的坐标空间报 (0–1000); 上传的图按它
+                        // 自己的像素 (只解边界, 不解像素, 与球那一格同一个办法)
+                        put("width", frame?.width ?: file?.let { LwIn.imageSize(it)?.first } ?: OcrBackend.PAGE_UNITS)
+                        put("height", frame?.height ?: file?.let { LwIn.imageSize(it)?.second } ?: OcrBackend.PAGE_UNITS)
                         put("backend", outcome.backend)
-                        // 顶层那一格说清这次是谁算的: 读屏这条路恒为 local (云端档 2.x 不存在)
-                        put("engine", LwOcr.ENGINE)
+                        // 顶层这几格说清这一次是谁算的、从哪条路、有没有兜底: 真机判据按这一行读
+                        put("engine", picked.engine)
+                        put("cloud", picked.cloud)
+                        put("fallback", picked.fallback)
+                        put("where", if (file != null) OcrGate.Where.FILE.wire else OcrGate.Where.OCR.wire)
+                        put("confidence", picked.confidence)
                         put("captureMs", captureMs)
                         put("detMs", outcome.detMs)
                         put("recMs", outcome.recMs)
-                        put("boxes", LwOcr.lastBoxes)
+                        put("boxes", if (picked.cloud) outcome.lines.size else LwOcr.lastBoxes)
                         put("dropped", outcome.dropped.size)
                         put("segmented", outcome.segmented)
                         put("recCalls", outcome.recCalls)
@@ -1056,9 +1093,22 @@ object PrivilegedBridge {
                         })
                     }
                 } finally {
-                    bitmap.recycle()
+                    bitmap?.recycle()
                 }
             }
+        }
+
+        // 宿主那条 `/lw-ocr` 路由发出去之前拿准入票回来核一次 (2.8.1 #55, 评审 B2)
+        //
+        // 一枚票只能用一次, 而且只对发它的那个 sha 有效; 核不上就是 403 —— 没有这一问, 那条路由就成了
+        // "任何本机进程都能借宿主的令牌把一张屏图送出去"的旁路 (旧版本那枚落盘的 `ocr-token` 就是那样)
+        "ocrSpend" -> {
+            val ticket = request["ticket"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val sha = request["sha256"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val service = PrivilegedChannel.current()
+            val spent = service != null && runCatching { service.ocrSpend(ticket, sha) }.getOrDefault(false)
+            if (!spent) Log.w(TAG, "a cloud OCR ticket was refused")
+            buildJsonObject { put("admitted", spent) }
         }
 
         // 同一条路的诊断版: 拿合成输入跑两个模型, 报计算单元、耗时, 以及 NPU 与 CPU 的输出差
@@ -1324,6 +1374,46 @@ object PrivilegedBridge {
     } catch (problem: Throwable) {
         Log.w(TAG, "could not ask who answers ${intent.action}", problem)
         "unknown" to (problem.message ?: "the package manager did not answer")
+    }
+
+    /**
+     * `source=upload` 的那一份文件 (2.8.1 #55)
+     *
+     * 两道闸, 而且都在**读整份字节之前**:
+     *
+     * 1. 路径必须落在 `<工作区>/lw-in/` 里 (canonical 之后比父目录, `../` 与软链都过不去), 名字必须在
+     *    [OcrFiles] 那张白名单上
+     * 2. 它必须是**主人挑过的那一份**: 问特权进程那本内存台账 (`pickQuery(sha256)`) —— `lw-in/` 在共享
+     *    存储上是可写的, 同机 `cp` 一张屏图进去没有账, 这一条就是"同 uid 伪造不了"的那一半
+     *
+     * 拒了回一句人话 (`second`), 一个字节都不读; 不会静默换成云端
+     */
+    private fun uploadFile(request: JsonObject): Pair<File?, String> {
+        val path = request["path"]?.jsonPrimitive?.contentOrNull
+            ?: request["file"]?.jsonPrimitive?.contentOrNull
+            ?: return null to "this call names no path to read"
+        val context = PrivilegedChannel.context() ?: return null to "this app has no context yet"
+        val stash = runCatching { LwIn.dir(Workspace.resolve(context).directory).canonicalFile }.getOrNull()
+            ?: return null to "the workspace could not be resolved"
+        val file = runCatching { File(path).canonicalFile }.getOrNull()
+            ?: return null to "that path cannot be resolved"
+        if (!file.isFile) return null to "there is no file at that path"
+        if (file.parentFile?.path != stash.path) {
+            Log.w(TAG, "refusing to read an upload outside lw-in: ${file.parent}")
+            return null to "that file is not in the workspace lw-in/"
+        }
+        // 类型白名单: 不在表里的当场拒, 这里连文件头都还没读
+        val named = OcrFiles.byName(file.name)
+        if (!named.ok) return null to named.refusal
+        val sha = OcrBackend.sha256Of(file) ?: return null to "that file could not be read"
+        val service = PrivilegedChannel.current()
+            ?: return null to "the privileged channel is not up, so no pick can be checked"
+        val picked = runCatching { service.pickQuery(sha) }.getOrDefault(false)
+        if (!picked) {
+            Log.w(TAG, "refusing an upload the pick ledger does not hold: ${file.name}")
+            return null to "that file did not come from the + picker, so it is not read"
+        }
+        return file to ""
     }
 
     /**

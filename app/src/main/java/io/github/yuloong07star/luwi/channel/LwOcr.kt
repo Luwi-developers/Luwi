@@ -7,6 +7,7 @@ import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.os.Build
 import android.system.Os
@@ -50,16 +51,14 @@ object LwOcr {
     private const val TAG = "LwOcr"
 
     /**
-     * 云端 OCR 的开关: 名字留着, 值恒为 false
+     * 这一份**只认字**: 本地那两个模型 (det + rec) 与云的调用都在这里, 但"这一次该谁算"不在这里判
      *
-     * 主人 2026-11-15 12:45 拍板: 屏幕画面默认绝不上传, 读屏 (含连续帧与虚拟屏截图) 这条路只用端侧
-     * 模型, 也不做「本地优先 + 云端兜底」。这一格就是那道边界 —— `OcrBatchTest` 钉住它, 谁把它改成
-     * true 单测当场红; 2.x 也不给它界面, 所以它连设置项都不是
+     * 判在 [OcrGate.cloudAllowed] (纯函数, 单测钉住) —— 2.8.1 #55 之前这里挂着一格恒 false 的常量开关,
+     * 那条边界现在换成了"只有主人亲手挑过的那一份可能出网":
+     *
+     * - `source=screen|frame|virtual` 三档恒本地 (请求档是 [OcrGate.Route.LOCAL], 开关开着也一样)
+     * - `source=upload` 且设置里那颗开关开着, 才走 [OcrBackend] 那一跳; 没成回本地并记 `fallback=1`
      */
-    const val allowCloud: Boolean = false
-
-    /** 回给 host 的引擎名: 读屏恒本地, 云端那一支在 2.x 里不存在 */
-    const val ENGINE: String = "local"
 
     /** 解出来的模型放哪, 与 host 树一个套路: assets 里是打包产物, 首次用到才落到沙盒 */
     private const val DIR = "ocr"
@@ -70,8 +69,8 @@ object LwOcr {
     /** 识别词表: 直接从 assets 读, 不进沙盒 (很小, 而且读一次就缓存) */
     private const val DICT = "rec_dict.txt"
 
-    /** 一次最多报这么多行, 免得把模型的上下文冲掉 */
-    private const val MAX_LINES = 60
+    /** 一次最多报这么多行, 免得把模型的上下文冲掉; 桥不带 `maxLines` 时就是它 */
+    const val MAX_LINES = 60
 
     /** 2.8.0 那根单阈值, 出处与说明在 `OcrRoute.LEGACY_MIN_SCORE`; 分档路由的 `route=legacy` 用它 */
     private const val MIN_TEXT_SCORE = OcrRoute.LEGACY_MIN_SCORE
@@ -533,6 +532,230 @@ object LwOcr {
     )
 
     /**
+     * 调用方交进来的那一份要求 (2.8.1 #55)
+     *
+     * `source` 是**唯一**能改变后端的格子: `screen` / `frame` / `virtual` 三档就算设置里开着云端也留在
+     * 本机 ([OcrGate.routeOf] 把三者都收成 [OcrGate.Route.LOCAL]), 只有 `upload` 才可能出网
+     */
+    data class Options(
+        val source: String = "screen",
+        val maxLines: Int = MAX_LINES,
+        val minScore: Float = MIN_TEXT_SCORE,
+        val captureMs: Long = 0,
+        val route: OcrRoute.Mode = OcrRoute.Mode.CALIBRATED,
+    ) {
+        /** 这一次的请求档 (由 [OcrGate.routeOf] 一处决定) */
+        val request: OcrGate.Route get() = OcrGate.routeOf(source)
+    }
+
+    /** 一次识别的答案: 文本 / 引擎 / 有没有兜底 / 原来那份读数 */
+    data class Result(
+        val lines: List<Line>,
+        val confidence: Float,
+        val engine: String,
+        val cloud: Boolean,
+        val fallback: Boolean,
+        val outcome: Outcome,
+    ) {
+        /** 全部行按出现顺序拼起来的一整段 */
+        val text: String get() = lines.joinToString("\n") { it.text }
+
+        /** 与 [lines] 同一份: 名字对齐提案里那个 `blocks` */
+        val blocks: List<Line> get() = lines
+    }
+
+    /** 那颗开关现在是什么 (读不到按关处理) */
+    fun cloudSwitch(): Boolean = runCatching { OcrConfig.cloudOn(app()) }.getOrDefault(false)
+
+    /**
+     * **调用方唯一入口** (桥 / 界面 / 门户都不感知后端)
+     *
+     * 先过 [OcrGate.cloudAllowed] 那一道闸:
+     *
+     * - 不放行 (屏图那三档一律, 或开关关着): 原样走 [recognize], 一次网络请求都不发
+     * - 放行: 把图交给 [OcrBackend.read] (应用 → 特权进程要准入 → 回环 `/lw-ocr` → 宿主带令牌打官方)
+     * - 云端没成 (没准入 / 超时 / 429 / 断网 / 没登录 / 图太大): 回本地跑一遍并记 `fallback=1`
+     *
+     * 每次调用落**一行**读数 (`engine=… where=ocr …`, 见 [OcrGate.reading]), 真机判据就是按它读的
+     */
+    fun ocr(bitmap: Bitmap, options: Options = Options()): Result {
+        val switch = cloudSwitch()
+        if (!OcrGate.cloudAllowed(options.request, switch)) {
+            val outcome = recognize(bitmap, options.maxLines, options.minScore, options.captureMs, options.route)
+            Log.i(TAG, OcrGate.reading(OcrGate.ENGINE_LOCAL, OcrGate.Where.OCR, false, outcome.lines.size))
+            return Result(outcome.lines, confidenceOf(outcome.lines), OcrGate.ENGINE_LOCAL, false, false, outcome)
+        }
+        return try {
+            val answer = OcrBackend.read(bitmap, switch)
+            val kept = answer.lines.take(options.maxLines.coerceAtLeast(1))
+            if (kept.isEmpty()) {
+                throw OcrBackend.CloudUnavailable("the cloud read returned no lines", kind = "empty answer")
+            }
+            val outcome = Outcome(
+                lines = kept,
+                backend = OcrGate.ENGINE_CLOUD,
+                captureMs = options.captureMs,
+                detMs = 0,
+                recMs = answer.elapsedMs,
+                recTotalMs = answer.elapsedMs,
+                recCalls = 1,
+                route = OcrGate.ENGINE_CLOUD,
+            )
+            Log.i(
+                TAG,
+                OcrGate.reading(
+                    OcrGate.ENGINE_CLOUD,
+                    OcrGate.Where.OCR,
+                    false,
+                    kept.size,
+                    extra = "pages=${answer.pageCount}" + (if (answer.deduped) " deduped=1" else ""),
+                ),
+            )
+            Result(kept, 0f, OcrGate.ENGINE_CLOUD, true, false, outcome)
+        } catch (problem: Throwable) {
+            Log.w(TAG, "cloud read failed (${problem.message}), reading it on the device instead")
+            val outcome = recognize(bitmap, options.maxLines, options.minScore, options.captureMs, options.route)
+            Log.i(TAG, OcrGate.reading(OcrGate.ENGINE_LOCAL, OcrGate.Where.OCR, true, outcome.lines.size))
+            Result(outcome.lines, confidenceOf(outcome.lines), OcrGate.ENGINE_LOCAL, false, true, outcome)
+        }
+    }
+
+    /**
+     * 上传的那一份: 图或文档都从这里进
+     *
+     * 三条硬约束 ([OcrFiles]):
+     *
+     * 1. **名字先过白名单**: 不认的扩展名当场拒绝, 连打开都不打开 (挑一个 12 MB 的 apk 不该先被整个读进来)
+     * 2. **文件头只做一致性校验**: 名字说 png 而头是 zip 容器, 拒绝; 不再"认不出就按 docx 交"
+     * 3. **过完前两条才 `readBytes()`**: 这一份最多 [OcrBackend.CLOUD_MAX_BYTES]
+     *
+     * 出网那一跳发的是**文件原字节**: 台账上记的是这一份的 sha256, 换成重编码过的 JPEG 就对不上了
+     * (那一格正是"这一份是主人挑的"的全部凭证)
+     *
+     * 不放出网时: 图就地认字 (端侧读得动), 文档**如实说**"设备这一侧读不了这种文件", 不假装读到空
+     */
+    fun ocrFile(file: File, options: Options = Options()): Result {
+        val named = OcrFiles.byName(file.name)
+        if (!named.ok) return refusedFile(options, named.refusal)
+        val kind = named.kind!!
+        if (!file.isFile) return refusedFile(options, "文件不在了: ${file.name}")
+        if (file.length() > OcrBackend.CLOUD_MAX_BYTES) {
+            return refusedFile(
+                options,
+                "太大了: ${file.length() / (1024 * 1024)} MB, 一次最多 ${OcrBackend.CLOUD_MAX_BYTES / (1024 * 1024)} MB",
+            )
+        }
+        // 先看头 (十几个字节), 再决定要不要整份读进来
+        val head = runCatching {
+            file.inputStream().use { stream -> ByteArray(OcrFiles.HEAD_BYTES).also { stream.read(it) } }
+        }.getOrNull() ?: return refusedFile(options, "读不动: ${file.name}")
+        val verdict = OcrFiles.check(file.name, head)
+        if (!verdict.ok) return refusedFile(options, verdict.refusal)
+        val cloud = OcrGate.cloudAllowed(options.request, cloudSwitch())
+        // 图要解一份出来: 本地那一支靠它认字, 云端那一支靠它报坐标空间
+        val frame = if (kind.image) BitmapFactory.decodeFile(file.absolutePath) else null
+        if (kind.image && frame == null) return refusedFile(options, "这张图解不开: ${file.name}")
+        if (!cloud) {
+            if (frame == null) {
+                return refusedFile(options, "设备这一侧只读图, 这种文件要用云端那条路 (设置里打开「云 OCR」)")
+            }
+            return try {
+                val outcome = recognize(frame, options.maxLines, options.minScore, options.captureMs, options.route)
+                Log.i(TAG, OcrGate.reading(OcrGate.ENGINE_LOCAL, OcrGate.Where.FILE, false, outcome.lines.size))
+                Result(outcome.lines, confidenceOf(outcome.lines), OcrGate.ENGINE_LOCAL, false, false, outcome)
+            } finally {
+                frame.recycle()
+            }
+        }
+        return try {
+            val answer = OcrBackend.read(
+                file.readBytes(),
+                file.name,
+                kind.mime,
+                true,
+                frame?.width ?: OcrBackend.PAGE_UNITS,
+                frame?.height ?: OcrBackend.PAGE_UNITS,
+            )
+            val kept = answer.lines.take(options.maxLines.coerceAtLeast(1))
+            if (kept.isEmpty()) {
+                throw OcrBackend.CloudUnavailable("the cloud read returned no lines", kind = "empty answer")
+            }
+            val outcome = Outcome(
+                lines = kept,
+                backend = OcrGate.ENGINE_CLOUD,
+                captureMs = options.captureMs,
+                detMs = 0,
+                recMs = answer.elapsedMs,
+                recTotalMs = answer.elapsedMs,
+                recCalls = 1,
+                route = OcrGate.ENGINE_CLOUD,
+            )
+            Log.i(
+                TAG,
+                OcrGate.reading(
+                    OcrGate.ENGINE_CLOUD,
+                    OcrGate.Where.FILE,
+                    false,
+                    kept.size,
+                    extra = "pages=${answer.pageCount}" + (if (answer.deduped) " deduped=1" else ""),
+                ),
+            )
+            Result(kept, 0f, OcrGate.ENGINE_CLOUD, true, false, outcome)
+        } catch (problem: Throwable) {
+            Log.w(TAG, "cloud read failed (${problem.message})")
+            if (frame != null) {
+                // 图还能回本地再读一遍 (与读屏那条同一个兜底口径), 只是这一趟记 fallback=1
+                val outcome = recognize(frame, options.maxLines, options.minScore, options.captureMs, options.route)
+                Log.i(TAG, OcrGate.reading(OcrGate.ENGINE_LOCAL, OcrGate.Where.FILE, true, outcome.lines.size))
+                return Result(outcome.lines, confidenceOf(outcome.lines), OcrGate.ENGINE_LOCAL, false, true, outcome)
+            }
+            // 文档没有第二支: 端侧引擎打不开 PDF / Word
+            Log.i(TAG, OcrGate.reading(OcrGate.ENGINE_LOCAL, OcrGate.Where.FILE, true, 0))
+            Result(
+                emptyList(),
+                0f,
+                OcrGate.ENGINE_LOCAL,
+                false,
+                true,
+                Outcome(
+                    emptyList(),
+                    OcrGate.ENGINE_LOCAL,
+                    options.captureMs,
+                    0,
+                    0,
+                    error = problem.message ?: "the cloud read failed",
+                ),
+            )
+        } finally {
+            frame?.recycle()
+        }
+    }
+
+    /** 一份文件被拒时的那一份答案 (两条分支各一条读数: 这里永远是本地, 而且一个字节都没发出去) */
+    private fun refusedFile(options: Options, why: String): Result {
+        Log.i(TAG, OcrGate.reading(OcrGate.ENGINE_LOCAL, OcrGate.Where.FILE, false, 0, extra = "refused=1"))
+        return Result(
+            emptyList(),
+            0f,
+            OcrGate.ENGINE_LOCAL,
+            false,
+            false,
+            Outcome(
+                emptyList(),
+                OcrGate.ENGINE_LOCAL,
+                options.captureMs,
+                0,
+                0,
+                error = why,
+            ),
+        )
+    }
+
+    /** 留下那些行的平均分; 一行都没留下就是 0 */
+    private fun confidenceOf(lines: List<Line>): Float =
+        if (lines.isEmpty()) 0f else lines.sumOf { it.score.toDouble() }.toFloat() / lines.size
+
+    /**
      * 认一张图
      *
      * 与 `lw_screenshot` 那条路的区别是**这里不缩图**: 模型的像素预算是给"看的模型"定的
@@ -689,8 +912,8 @@ object LwOcr {
                 }
             }
             val recTotalMs = (System.nanoTime() - recStarted) / 1_000_000
-            // 出网边界的判据: 读到几行就打几行, 与桥回给 host 的那份 JSON 同源 (屏幕画面不上传)
-            Log.i(TAG, "engine=$ENGINE lines=${lines.size}")
+            // 认字这一层不写引擎那一行: `engine=… cloud=… where=…` 由 [ocr] / [ocrFile] 在选完后端之后
+            // 各写一次 —— 两个地方都写就是一次读屏两行读数, 而真机判据要的是"这一次到底谁算的"那一行
             // recMs 现在是**总时间**: 以前算的是"每次调用平均", 33 框 x 10ms 会被误读成 10ms,
             // 而它其实是 330ms 那一整块
             note = "det ${detMs}ms / rec ${recTotalMs}ms / ${boxes.size} 框 → ${lines.size} 行" +
