@@ -3244,10 +3244,8 @@ if (refsSource === '' || bubbleSource === '') {
     'normalizeCwdPath',
     `${takeFunction('terminalRows')}\nreturn terminalRows`,
   )(historyRows, 20, normalizeCwdPath)
-  // 2026-11-21 补: 进终端落「1h 内最近那一场」, 没有就新建; 退出回进门户那一场
-  const terminalRecentRow = new Function(
-    `${takeFunction('terminalRecentRow')}\nreturn terminalRecentRow`,
-  )()
+  // 2026-11-21 补: 退出回进门户那一场; 进终端落哪一场 2026-11-29 改成"只开新对话",
+  // 于是 `terminalRecentRow` 那道真值表跟着撤 (函数本身也删了, 见 client.js 的注释)
   const terminalReturnOf = new Function(
     'underShadow',
     `${takeFunction('terminalReturnOf')}\nreturn terminalReturnOf`,
@@ -3282,6 +3280,45 @@ if (refsSource === '' || bubbleSource === '') {
     note('underShadow: 影子根底下算电脑那几场 (两种 /data 写法都认), 前缀相似的目录与空根都不算')
   } else {
     fail('underShadow 判错了: 影子根 / 数据目录两种写法 / 前缀陷阱 / 空根')
+  }
+
+  // 2026-11-29 (主人: "发送消息没有收到回复"): 电脑那一场不写 `lw/out` (电脑上没装 `lw_say`),
+  // 照 11-28 的"正文不进门户"口径就只剩一行「这一轮只在后台说了话」—— 人永远看不见电脑答了什么。
+  // 判据两件: ① `inPeerWorkspaces` 只认路径里那一段 (两端斜杠都认, 前缀陷阱与空串都不算)
+  //          ② 补行只在"这一轮没有任何 `lw_say` 的行"时才做 (手机自己在影子根下也开过场)
+  const inPeerWorkspaces = new Function(
+    `${takeFunction('normalizeCwdPath')}\n${takeFunction('inPeerWorkspaces')}\nreturn inPeerWorkspaces`,
+  )()
+  const zoneCases = [
+    ['影子根底下 (Android)', `${shadowRoot}/PC/DSH`, true],
+    ['影子根底下 (/data/data 写法)', '/data/data/app/files/dsh-home/lw/peer-workspaces/PC', true],
+    ['影子根底下 (Windows 反斜杠)', 'D:\\apk\\.lwtmp\\lw\\peer-workspaces\\de010a0a-132e-4bd5-8a18-8daa090d746a', true],
+    ['手机自己的场', '/sdcard/DSH/Luwi', false],
+    ['工位目录', 'D:\\apk\\.lwtmp\\sa\\work\\toolchain-download-progress-1afd2bfb0133', false],
+    ['前缀陷阱', '/data/user/0/app/files/dsh-home/lw/peer-workspacesx/PC', false],
+    ['空串', '', false],
+  ]
+  const zoneWrong = zoneCases.filter(([, cwd, want]) => inPeerWorkspaces(cwd) !== want).map(([label]) => label)
+  if (zoneWrong.length === 0) {
+    note('inPeerWorkspaces: 只认路径里那一段 peer-workspaces (两种斜杠都认, 前缀陷阱 / 手机自己的场 / 工位目录都不算)')
+  } else {
+    fail(`inPeerWorkspaces 判错了: ${zoneWrong.join(', ')}`)
+  }
+
+  const nodesSource = takeFunction('nodesOf')
+  const peerWiring = [
+    ['peerZone 按 cwd 算', nodesSource.includes('inPeerWorkspaces(zoneRow.cwd)')],
+    ['电脑那头那一行收进 peerRows', nodesSource.includes('peerRows.push({')],
+    ['身份前缀 peer 与 lw/out 不撞', nodesSource.includes("id: 'peer")],
+    ['这一轮有 lw_say 的行就不补', nodesSource.includes('if (!spokeInOut)')],
+    ['补进来的正文也算她说了 (不再画 note)', nodesSource.includes('rows[pq].peer === true')],
+    ['换场记录不抄 peer 行', client.includes('if (one.peer === true) continue')],
+  ]
+  const peerMissing = peerWiring.filter(([, ok]) => ok !== true).map(([label]) => label)
+  if (peerMissing.length === 0) {
+    note('nodesOf: 电脑那一场的回答补成正文泡, 这一轮有 lw_say 的行时不补, note 也随之不画')
+  } else {
+    fail(`nodesOf: 电脑那一场正文那一条链缺了 ${peerMissing.join(' / ')}`)
   }
 
   const terminalIds = terminalRows(peerSnapshot, '', null, shadowRoot, 20).map((row) => row.id)
@@ -3340,55 +3377,36 @@ if (refsSource === '' || bubbleSource === '') {
     fail(`terminalGateState: install 那一格不对: ${JSON.stringify([unpaired.install, off.install, offline.install, online.install])}`)
   }
 
-  // ①b 进终端落哪一场 (2026-11-21): 1 小时窗口真跑一遍真值表
-  const nowAt = 1_700_000_000_000
-  const minute = 60 * 1000
-  const hour = 60 * minute
-  const recentRowOf = (list, window = hour) => terminalRecentRow(list, nowAt, window)
-  const fresh = recentRowOf([{ id: 'fresh', at: nowAt - 59 * minute }])
-  const stale = recentRowOf([{ id: 'stale', at: nowAt - 61 * minute }])
-  if (fresh && fresh.id === 'fresh') {
-    note('terminalRecentRow: 59 分钟前那一场算"最近"')
+  // ①b 进终端建不建场 (2026-11-29 主人: "没有发消息就不算新开一场, 只有发了消息才算真正新建会话"):
+  // 进终端**一步都不建** —— 挑最近那场、预开一场、20 秒冷却三样全撤; 终端里第一句由 [send] 建场,
+  // 而且建好就地把这一句发出去 (不再让人按第二次)
+  const enterSendSource = takeFunction('send')
+  const enterNewSource = takeFunction('terminalNew')
+  // 只查"声明/调用"那一层: 注释里留一句"这套已撤"是好事, 不许连注释一起算成违规
+  const goneWiring = ['function terminalEnter', 'function terminalRecentRow', 'var TERMINAL_RECENT_MS',
+    'var TERMINAL_ENTER_COOLDOWN_MS', 'var terminalAutoAt']
+  const stillThere = goneWiring.filter((one) => client.includes(one))
+  if (stillThere.length === 0) {
+    note('进终端不建场: 挑场 / 预开一场 / 冷却三样 (函数与常量) 已经整段撤掉')
   } else {
-    fail('terminalRecentRow: 窗口里的那一场没被选中')
+    fail(`client.js: 这些该撤的还留着 —— ${stillThere.join(', ')}`)
   }
-  if (stale === null) {
-    note('terminalRecentRow: 61 分钟前的不算 (过了 1 小时就新建)')
+  // 门禁那一拍探通之后只收门牌, 不许再顺手落场
+  const enterGateSource = takeFunction('renderTerminalGate')
+  if (!enterGateSource.includes('terminalEnter(') && !enterGateSource.includes('terminalNew(')) {
+    note('renderTerminalGate: 探通之后只收门牌, 不建场 (空场不算新会话)')
   } else {
-    fail('terminalRecentRow: 窗口外的那一场还是被拉起来了')
+    fail('renderTerminalGate 还在探通那一拍建场 / 落场')
   }
-  const mixed = recentRowOf([
-    { id: 'oldest', at: nowAt - 61 * minute },
-    { id: 'middle', at: nowAt - 50 * minute },
-    { id: 'newest', at: nowAt - 30 * minute },
-  ])
-  // 反过来再排一次: 只认"时间最大"的实现两趟都过, "取第一条 / 取最后一条"各会在其中一趟翻车
-  const mixedFlipped = recentRowOf([
-    { id: 'oldest', at: nowAt - 61 * minute },
-    { id: 'newest', at: nowAt - 30 * minute },
-    { id: 'middle', at: nowAt - 50 * minute },
-  ])
-  if (mixed && mixed.id === 'newest' && mixedFlipped && mixedFlipped.id === 'newest') {
-    note('terminalRecentRow: 混排时取时间最大的那个 (两种排法都不认数组顺序)')
+  if (enterSendSource.includes('terminalNew({ thenMode:') && enterSendSource.includes('!isTerminalSession(sessionId)')) {
+    note('send: 终端里第一句才建场, 并把这一句按同一个 mode 发出去')
   } else {
-    fail(`terminalRecentRow: 没取到最近那一场 (认数组顺序了: ${JSON.stringify([mixed && mixed.id, mixedFlipped && mixedFlipped.id])})`)
+    fail('send: 终端里那一支没走 terminalNew({ thenMode }) —— 第一句不会自己发出去')
   }
-  const exact = recentRowOf([{ id: 'exact', at: nowAt - hour }])
-  const oneMsLate = recentRowOf([{ id: 'late', at: nowAt - hour - 1 }])
-  if (exact && exact.id === 'exact' && oneMsLate === null) {
-    note('terminalRecentRow: 恰好 1 小时算在里面, 多 1 ms 就不算')
+  if (enterNewSource.includes("options.thenMode") && enterNewSource.includes('send(thenMode)')) {
+    note('terminalNew: land 之后把那一句发出去 (建场与发送合成一步)')
   } else {
-    fail('terminalRecentRow: 1 小时那条边界不对')
-  }
-  if (recentRowOf([{ id: 'unknown', at: 0 }]) === null
-    && recentRowOf([]) === null
-    && recentRowOf(null) === null
-    && terminalRecentRow([{ id: 'x', at: nowAt }], nowAt, 0) === null
-    && terminalRecentRow([{ id: 'x', at: nowAt }], nowAt, Number.NaN) === null
-    && terminalRecentRow([{ id: 'x', at: nowAt }], 0, hour) === null) {
-    note('terminalRecentRow: 没时间 / 空表 / 窗口无效 / 现在读不到, 一律不当"最近"')
-  } else {
-    fail('terminalRecentRow: 空表或无效参数那一档没兜住')
+    fail('terminalNew: 没有 thenMode 那一支 —— 建好场之后话还留在输入框')
   }
 
   const returnSnapshot = {
@@ -3508,32 +3526,15 @@ if (refsSource === '' || bubbleSource === '') {
   // 那颗钮的字归 `applyTerminalMode` 每进每出对一次 (页面重载 / 配对重启回来也走这一句)
   expect('client.js', client, 'applySyncTitle()\n        // 落到电脑那一场没有')
 
-  // ②b 进终端落哪一场 / 退出回哪一场的接线 (2026-11-21)
-  expect('client.js', client, 'var TERMINAL_RECENT_MS = 60 * 60 * 1000')
-  expect('client.js', client, 'var TERMINAL_ENTER_COOLDOWN_MS = 20 * 1000')
+  // ②b 退出回哪一场的接线
+  // 2026-11-29: 挑"1h 内最近那一场"与"进终端先预开一场"都撤了 (主人: "没有发消息就不算新开一场,
+  // 只有发了消息才算真正新建会话"), 那几条断言跟着撤; 新的四条在 ①b 那一段
   expect('client.js', client, 'if (!isTerminalSession(id)) rememberSession(id)')
   expect('client.js', client, 'writeStored(TERMINAL_KEY, { on: true, back: terminalReturn })')
   expect('client.js', client, 'terminalRestore(back)')
   expect('client.js', client, 'terminal auto-enter: no shadow workspace yet')
-  const enterSource = takeFunction('terminalEnter')
-  if (enterSource === '') fail('client.js: 抽不出 terminalEnter')
-  else {
-    expectOrder('terminalEnter: 已经在电脑那几场里就不动', enterSource, 'if (isTerminalSession(sessionId)) return', 'terminalRecentRow(')
-    expectOrder('terminalEnter: 自动那趟的冷却在挑场之前', enterSource, 'TERMINAL_ENTER_COOLDOWN_MS) return', 'terminalRecentRow(')
-    expect('client.js', enterSource, 'terminalAutoAt = Date.now()')
-    expectOrder('terminalEnter: 1h 内一场都没有 → 新建一场与电脑连的', enterSource, 'recent === null', 'terminalNew({ quiet: true })')
-    // 窗口得真的传下去: 只在注释里留个 `TERMINAL_RECENT_MS` 不算
-    const recentArgs = callArgs(enterSource, 'terminalRecentRow')
-    if (recentArgs !== null && recentArgs.length === 3
-      && recentArgs[0].startsWith('terminalRows(')
-      && recentArgs[1] === 'Date.now()'
-      && recentArgs[2] === 'TERMINAL_RECENT_MS') {
-      note('terminalEnter: 挑场用的是 1 小时那个窗口 (terminalRecentRow 三个实参对得上)')
-    } else {
-      fail(`client.js: terminalEnter 没把 1 小时窗口传下去 (${JSON.stringify(recentArgs)})`)
-    }
-  }
-  const newSource = takeFunction('terminalNew')
+  // 本段后面还要用 `newSource` 那几条 (静默 / 两道闸), 从 ①b 抽好的那一份复用
+  const newSource = enterNewSource
   if (newSource === '') fail('client.js: 抽不出 terminalNew')
   else {
     expect('client.js', newSource, 'options.quiet === true')
@@ -3596,10 +3597,13 @@ if (refsSource === '' || bubbleSource === '') {
   }
   const setTerminalSource = takeFunction('setTerminal')
   if (setTerminalSource === '') fail('client.js: 抽不出 setTerminal')
-  else if (setTerminalSource.includes('terminalAutoAt = 0')) {
-    note('setTerminal: 人再点一次「终端」就清冷却 (失败了当场能再试)')
+  // 2026-11-29: 冷却那套已撤 (进终端不再建场, 没有"失败后 20 秒内点不动"这回事),
+  // 现在只要求: 已经在终端里时再点一次就重探 + 重画门牌, 不再重复记返回点
+  else if (setTerminalSource.includes('probeTerminal()') && setTerminalSource.includes('renderTerminalGate()')
+    && setTerminalSource.includes('openTerminal()') && setTerminalSource.includes('closeTerminal()')) {
+    note('setTerminal: 已在终端里就只重探一次, 不在就开 / 在就关 (幂等)')
   } else {
-    fail('client.js: setTerminal 不清冷却 —— 失败后 20 秒内再点「终端」什么都不发生')
+    fail('client.js: setTerminal 那四条路 (重探 / 重画门牌 / 开 / 关) 不全')
   }
   // 会话表那条跟随也要两扇门互不串 (mainView 落在电脑那一场时不许把普通门户拽过去)
   expectExactLine('listUnsub: 两扇门互不串只用同一个判据 (不许再追加 `|| terminalMode`)', client, 'var sameKind = isTerminalSession(id) === terminalMode')
@@ -4121,99 +4125,39 @@ if (inputHeightWrites === 1) {
 // 第二轮按轮内审查 12 条重写; 第三轮再按 12 条把**兜底生命周期**与**阈值取值**钉进判据
 // (第二轮只钉了符号名: 阈值改 99 / 同义 CSS 规则都能蒙混过关):
 //
-// ① 实时层节点 + `aria-live` + `role=log` 逐格追加 (整段重写会让读屏反复重播) + 显隐真机制
-// ② 显隐钮只切层不动录音, **且命中小录条三兄弟的 auto 行数恰好 1 行、必须带 data-on="on"**
+// ① **录音条上不再报字** (2026-11-29 主人: "只删那个显示字体的部分"): 实时文字层节点 / 显隐钮 /
+//    预览小字全部撤掉 —— 流式那一趟仍在跑, 但认出来的字只攒在 `voiceLiveText` 里当兜底, 不上屏
+// ② 收起的录音条不许收事件: 命中小录条两兄弟 (`wave-row` / `wave`) 的 auto 规则恰好 1 条、必须带 data-on="on"
 // ③ `VOICE_CHUNK_MS = 0` 一块都不送: 闸在送块之前 + 切块纯函数真跑 (cursor 严格前进、不越界)
 // ④ 块回来先比 `generation`; 失败块与空串分得开; **两侧背压阈值都钉取值** (页面 2 / 宿主 3);
 //    busy 不记失败、成功清零连败、连败上限钉 3
 // ⑤ 两处上限同值, 且不越过上游 (120 s / 8 MiB), 节拍同值 (1500 ms)
 // ⑥ 超长分支不再回旧拒绝; 草稿只认整段转写, **兜底与迟到的整段不许双写** (voiceLanded + 抬号),
-//    同步被拒也要把实时层那句接住并说出原因
+//    同步被拒也要把攒下的那句接住并说出原因
 
-// ① 实时层: 节点 / 无障碍 / 两行封顶 / 挂在录音条里波形行下面 / 显隐的真机制 / 逐格追加 / 预览小字
-expect('client.js', client, "els.recLive = h('div', 'lwp-rec-live')")
-expect('client.js', client, "els.recLive.id = 'lwp-voice-live'")
-expect('client.js', client, "els.recLive.setAttribute('aria-live', 'polite')")
-expect('client.js', client, "els.recLive.setAttribute('role', 'log')")
-expect('client.js', client, "'#lwp-voice-live{position:relative;order:-1;flex:none;width:100%;'")
-expect('client.js', client, 'font-size:15px;line-height:21px;letter-spacing:.01em;color:rgba(255,255,255,.97);')
-expectOrder('实时层挂在波形行下面', client, 'els.rec.appendChild(els.recWaveRow)', 'els.rec.appendChild(els.recLive)')
-expect('client.js', client, 'function paintRecLive')
-expect('client.js', client, 'els.recLive.scrollTop = els.recLive.scrollHeight')
-// 预览那一行小字 (审查 ⑪): 3 s 硬切不带重叠, 不写这句人会逐字比对, 以为丢字
-expect('client.js', client, "var REC_LIVE_NOTE = '实时文字 · 以松手后的整段为准'")
-expect('client.js', client, 'els.recLiveNote = h(\'div\', \'lwp-rec-live-note\', REC_LIVE_NOTE)')
-expect('client.js', client, "'.lwp-rec-live-note{flex:none;font-size:10.5px;line-height:14px;letter-spacing:.02em;'")
-// 两行封顶 = 2 × 18px 行高: 再多也不许把录音条撑高 (只往上滚)
-if (client.includes("'#lwp-voice-live{position:relative;order:-1;")
-  && client.includes('max-height:72px;overflow-y:auto;overscroll-behavior:contain;pointer-events:none;')) {
-  notes.push('ok   实时层排在录音条最上方 (order:-1, 72px 封顶, 只往上滚)')
-} else {
-  failures.push('client.js: 实时层不再排在录音条最上方 (order:-1 + 72px 上限)')
+// ① 显示层撤干净: 节点、显隐钮、预览小字一个都不许回来 (回来了就是"又在条上报字")
+for (const gone of ["els.recLive = h('div', 'lwp-rec-live')", "els.recLiveBtn = h('button', 'lwp-rec-live-btn')",
+  'var REC_LIVE_NOTE', "'#lwp-voice-live{", '.lwp-rec-live-note{', 'function paintRecLive']) {
+  if (client.includes(gone)) {
+    failures.push(`client.js: 录音条的实时文字层又回来了 ("${gone}") —— 2026-11-29 主人要求只删那一层`)
+  }
 }
-// 显隐真机制: 记号 (applyRecLive 写 data-live) + CSS 只认它 + 钮只调 applyRecLive —— 三处少一处就红
-const applyLiveSource = sliceFunction('applyRecLive')
-const recLiveToggle = sliceFunction('toggleRecLive')
-if (applyLiveSource === '' || recLiveToggle === '') {
-  failures.push('client.js: 抽不出 applyRecLive / toggleRecLive (显隐机制那一段)')
-} else if (!applyLiveSource.includes("setAttribute('data-live', voiceLiveOn ? 'on' : 'off')")
-  || !client.includes("'#lwp-rec[data-live=\"off\"] #lwp-voice-live{display:none}'")
-  || !recLiveToggle.includes('applyRecLive()')) {
-  failures.push('client.js: 显隐机制链断了 —— data-live 记号 / CSS 藏层的规则 / 钮调 applyRecLive 少一处')
+if (client.includes('function appendRecLive') && !/'\.lwp-rec-live|#lwp-voice-live/u.test(client)) {
+  notes.push('ok   录音条不再报字: 实时层节点 / 显隐钮 / 预览小字都撤了, 只留攒字那个函数给兜底用')
 } else {
-  notes.push('ok   显隐真机制: applyRecLive 写 data-live, CSS 按它藏这一层, 钮只调 applyRecLive')
-}
-// 逐格追加 (审查 ⑩): 每块一格 span, 读屏只念新加的那几个字; 整段那份才整句重画
-const appendLiveSource = sliceFunction('appendRecLive')
-const chunkAnswerSource = sliceFunction('voiceChunkAnswer')
-if (appendLiveSource === '' || chunkAnswerSource === '') {
-  failures.push('client.js: 抽不出 appendRecLive / voiceChunkAnswer (实时层的两条写路)')
-} else if (!appendLiveSource.includes("appendChild(h('span', 'lwp-live-part'")
-  || !appendLiveSource.includes('voiceLiveJoin(voiceLiveText, text)')
-  || !chunkAnswerSource.includes('appendRecLive(')
-  || chunkAnswerSource.includes('paintRecLive(')) {
-  failures.push('client.js: 实时层不是逐格追加 —— 每 1.5 s 整段重写会让读屏反复念同一句')
-} else {
-  notes.push('ok   实时层逐格追加 (role=log 只念增量, 整段那份才整句重画)')
-}
-// 转写中波形让位给三个点, 但实时文字**留着**: 松手那一刻屏上还看得见那句话
-if (client.includes("'#lwp-rec[data-busy=\"on\"] .lwp-rec-wave-row{display:none}'")
-  && !client.includes('#lwp-rec[data-busy="on"] #lwp-voice-live{display:none}')) {
-  notes.push('ok   转写中实时层仍留着 (波形那一行让位, 文字不闪掉)')
-} else {
-  failures.push('client.js: 转写中把实时层藏了 —— 松手那一刻屏上就看不到那句话了')
+  failures.push('client.js: 攒字那条腿也没了 —— 整段认不出来时就没有任何兜底了')
 }
 
-// ② 显隐钮: 波形行右侧一颗 24px, 点波形本身也是同一件事; **只切那一层, 录音一动不动**
-const recLiveWire = sliceFunction('wireRecLiveToggle')
-if (recLiveWire === '') {
-  failures.push('client.js: 抽不出 wireRecLiveToggle (显隐开关的接线)')
-} else if (/stopRecording|releaseVoiceCapture|voiceState\s*=|voiceStream\s*=/u.test(recLiveToggle)) {
-  failures.push('client.js: 显隐钮碰到了录音态 —— 它只许切那一层文字, 不许停录 / 释放采集')
-} else {
-  notes.push('ok   显隐钮只切文字层 (toggleRecLive 不碰录音 / 不释放采集 / 不改 voiceState)')
-}
-expect('client.js', client, "els.recLiveBtn = h('button', 'lwp-rec-live-btn')")
-if (client.includes("'.lwp-rec-live-btn{display:grid;place-items:center;flex:none;align-self:center;width:24px;height:24px;'")) {
-  notes.push('ok   显隐钮是 24px 的圆钮 (贴波形行右侧)')
-} else {
-  failures.push('client.js: 显隐钮的尺寸不是 24px')
-}
-expectOrder('波形行与那颗钮共用一个 handler', recLiveWire, 'var onTapLive = function', "els.recWave.addEventListener('pointerup', onTapLive)")
-expect('client.js', client, "els.recWave.addEventListener('pointerup', onTapLive)")
-expect('client.js', client, "els.recLiveBtn.addEventListener('click', onTapLive)")
-expectOrder('那颗钮的 handler 里真的切了层', recLiveWire, 'var onTapLive = function', 'toggleRecLive()')
 // **收起态不许收事件** (审查 ①): 条子收起只是 opacity:0, 命中区还在输入卡顶上就点不进输入框 ——
-// 钮与波形默认 `pointer-events:none`, 只有 `[data-on="on"]` (条子升起来) 才 auto.
+// 波形默认 `pointer-events:none`, 只有 `[data-on="on"]` (条子升起来) 才 auto.
 // 第三轮补反向断言 (审查 B2): 光查"有没有那两条 auto 行"挡不住有人在别处补一条同义规则
 // (specificity 更高、pointer-events 又是继承属性, 收起态命中区原样回来)
 // **#F10 判据单第四轮: 不数行, 数规则.** 数行有两处躲得过 —— 同义规则写在**同一行**上行数不变;
 // 就算抽成规则, 往那条规则的选择器表里**加一条不带闸的选择器**也是全绿 (选择器表命中任意一条就生效).
-// 所以从 client.js 里抽出所有 CSS 规则, 要求: 命中小录条三兄弟且声明 `pointer-events:auto` 的规则
+// 所以从 client.js 里抽出所有 CSS 规则, 要求: 命中小录条两兄弟且声明 `pointer-events:auto` 的规则
 // **恰好 1 条**, 而且它的**每一条**选择器都从 `#lwp-rec[data-on="on"]` 起头
 const waveRule = grab(client, /'\.lwp-rec-wave\{([^']*)'/u) ?? ''
 const waveRowRule = grab(client, /'\.lwp-rec-wave-row\{([^']*)'/u) ?? ''
-const liveBtnRule = /'\.lwp-rec-live-btn\{[\s\S]{0,240}?pointer-events:none/u.test(client)
 // 规则抽法: 先把 CSS 数组那些 `',\n      '` 的拼接缝抹平 (数组是 join('') 进去的), 再去掉注释,
 // 剩下的 `选择器{声明}` 就是真规则
 const flatCss = client
@@ -4229,7 +4173,7 @@ const cssRules = []
     cssRules.push({ selector: one[1], body: one[2] })
   }
 }
-const REC_HIT_CLASSES = ['.lwp-rec-wave-row', '.lwp-rec-wave', '.lwp-rec-live-btn']
+const REC_HIT_CLASSES = ['.lwp-rec-wave-row', '.lwp-rec-wave']
 const autoRules = cssRules.filter((rule) => /pointer-events\s*:\s*auto/u.test(rule.body)
   && REC_HIT_CLASSES.some((one) => rule.selector.includes(one)))
 const autoParts = autoRules.length === 1
@@ -4237,9 +4181,9 @@ const autoParts = autoRules.length === 1
   : []
 const autoGated = autoParts.length > 0 && autoParts.every((one) => one.startsWith('#lwp-rec[data-on="on"]'))
 const autoCovers = autoRules.length === 1 && REC_HIT_CLASSES.every((one) => autoRules[0].selector.includes(one))
-if (waveRule.includes('pointer-events:none') && liveBtnRule && waveRowRule.includes('pointer-events:none')
+if (waveRule.includes('pointer-events:none') && waveRowRule.includes('pointer-events:none')
   && autoRules.length === 1 && autoGated && autoCovers) {
-  notes.push(`ok   收起态不收事件: 三兄弟默认 none, 命中它们的 pointer-events:auto 规则恰好 1 条`
+  notes.push(`ok   收起态不收事件: 两兄弟默认 none, 命中它们的 pointer-events:auto 规则恰好 1 条`
     + ` (${String(autoParts.length)} 条选择器, 每条都带 data-on="on" 的闸)`)
 } else {
   const why = autoRules.length !== 1
@@ -5102,6 +5046,7 @@ if (failures.length > 0) {
   process.exit(1)
 }
 console.log(`\ncheck-luwi-portal: 全部通过 (${String(notes.length)} 条)`)
+
 
 
 
