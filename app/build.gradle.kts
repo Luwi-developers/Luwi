@@ -407,6 +407,11 @@ android {
             isDebuggable = false
             // 签名仍是那把旧 debug key (理由见上面 signingConfigs 前那一段): 2.8.0 要能被 2.7.10 覆盖安装,
             // 用户数据不能靠卸载重装来换一个"好看的证书主体"
+            //
+            // **2026-11-30 主人**: "以后打包必须要以能给之前版本覆盖安装为前提打包" —— gradle 这一次签名
+            // 只是半成品: 发版前必须再跑 `pwsh -File tools\lw-sign-release.ps1` 补上 v3 的
+            // SigningCertificateLineage (旧 debug key 签字授权新 release key)。只带新 key 的包在老用户
+            // 身上装不上, 那是"要卸载重装"的意思 —— 数据全丢
             signingConfig = signingConfigs.getByName("debug")
         }
     }
