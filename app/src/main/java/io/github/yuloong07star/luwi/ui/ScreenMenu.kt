@@ -24,6 +24,17 @@ internal object ScreenMenu {
     /** 只释放一块屏那一行的 id 前缀, 后面接 displayId */
     const val RELEASE = "screen-release-"
 
+    /**
+     * 空态那一行的 id: 点它建一块 (2.8.1 #F6)
+     *
+     * 名字里带 `screen-` 但接的不是数字, 于是「数块数」那条正则 (`^screen-\d+$`) 不把它算成一块屏
+     */
+    const val CREATE = "screen-create"
+
+    /** 屏行尾部那枚徽标的档 (页面照它上色): 这块正在看 / 这块闲着 */
+    const val BUSY = "busy"
+    const val IDLE = "idle"
+
     /** 一行点下去办的那件事 */
     enum class Act { SELECT, RELEASE }
 
@@ -44,10 +55,6 @@ internal object ScreenMenu {
         val enabled: Boolean,
         val displayId: Int,
         val act: Act,
-        /** 行尾那枚小字 (2.8.1 #F6): 正在看那一块说「正在看」, 别的说「待选」, 释放行留空 */
-        val badge: String = "",
-        /** 这一行要不要留一格 32 dp 缩略 (2.8.1 #F6): 只有选中那一行留 */
-        val thumb: Boolean = false,
     )
 
     /** 选中那一块的 id */
@@ -100,8 +107,6 @@ internal object ScreenMenu {
                     enabled = true,
                     displayId = screen.displayId,
                     act = Act.SELECT,
-                    badge = if (chosen) "正在看" else "待选",
-                    thumb = chosen,
                 ),
             )
             add(
@@ -113,10 +118,42 @@ internal object ScreenMenu {
                     enabled = true,
                     displayId = screen.displayId,
                     act = Act.RELEASE,
-                    badge = "",
-                    thumb = false,
                 ),
             )
         }
     }
+
+    /**
+     * 一行尾部那枚状态徽标 (2.8.1 #F6)
+     *
+     * 只有**选中那一行**带: 它说的是"这块正在看 / 这块闲着", 而释放那一行说的是动作, 再挂一句状态
+     * 只会让人以为那两个字也能点。徽标带字, 不只用颜色 —— 色盲与灰度截图里也要读得出来
+     * @param row 这一行
+     * @param busy 正在看那一块时写的那一句 (`screen_state_busy`)
+     * @param idle 闲着那一块时写的那一句 (`screen_state_idle`)
+     * @returns 徽标 (文字 + 档), 释放行回 null
+     */
+    fun badgeOf(row: Row, busy: String, idle: String): Badge? = when {
+        row.act != Act.SELECT -> null
+        row.on -> Badge(busy, BUSY)
+        else -> Badge(idle, IDLE)
+    }
+
+    /** 一枚徽标: 写什么字, 哪一档 (页面照档上色) */
+    data class Badge(val text: String, val state: String)
+
+    /**
+     * 空态那一行 (2.8.1 #F6): 建屏在途时不可点, 字也换成「正在建」
+     *
+     * 建屏要等特权通道一秒上下, 而这一行在页面那一侧长得一模一样 —— 不在途时它可点, 在途时再点一下
+     * 就会排第二个 create, 把刚建好的那块按"又建了一块"的账搅乱
+     * @param creating 手上那一趟建屏还没收尾
+     * @param hint 可点时那一句 (`screens_create_hint`)
+     * @param pending 在途时那一句 (`screens_creating`)
+     */
+    fun createRow(creating: Boolean, hint: String, pending: String): CreateRow =
+        if (creating) CreateRow(pending, false) else CreateRow(hint, true)
+
+    /** 空态那一行: 写什么字, 点不点得动 */
+    data class CreateRow(val title: String, val enabled: Boolean)
 }

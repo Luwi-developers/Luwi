@@ -1,5 +1,9 @@
 package io.github.yuloong07star.luwi.ui
 
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.util.Base64
+import android.util.Log
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.foundation.background
@@ -26,6 +30,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import io.github.yuloong07star.luwi.channel.PreviewControl
 import io.github.yuloong07star.luwi.channel.ScreenState
 import io.github.yuloong07star.luwi.channel.VirtualScreen
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 /**
  * The virtual screen, as a picture that can be touched
@@ -148,3 +155,156 @@ fun VirtualScreenPreview(
 
 /** 竖屏画面最多占的高度, 相对可用宽度 */
 private const val PORTRAIT_LIMIT = 0.75f
+
+/**
+ * 抽屉里那一格缩略 (2.8.1 #F6)
+ *
+ * 图源与预览是同一份: 屏从建出来那一刻就画进 `FrameCache`, 预览只是从同一处镜像出去, 所以缩略也
+ * 取那一帧 —— 不必新拍一张, 也不经过特权进程
+ *
+ * 合成放在单线程池上: 取帧最多等一帧 (`VirtualScreen.frameOf` 等的 1.2 s), 而菜单那一趟跑在
+ * WebView 的 JavaBridge 线程上, 在那里等一帧就是整页卡一下. 于是 [peek] 只读现成的那几格,
+ * [warm] 把缺的交给后台; 页面开抽屉之后 500 ms 再拉一次清单, 那一格就画上了
+ */
+internal object ScreenThumb {
+
+    /**
+     * 现在手上有的那几格
+     *
+     * 两条口径不同, 别混成一个"能不能交出去":
+     *
+     * 1. **尺寸对不上就不交** —— 屏改过尺寸之后缓存里是上一块屏大小的那张图, 拿它当缩略会把画面拉歪
+     * 2. **过期了照交** —— 静止的屏一分钟也不画一帧, 于是"超过 [THUMB_TTL_MS]"在它身上是常态;
+     *    把过期当"没有"的话, 那种屏每次开抽屉都先空 500 ms, 补拍次数用完之后就再也不回来.
+     *    旧帧先画上去, 重拍交给 [warm] 排的那一趟
+     * @returns displayId 到 data URL, 还没合成好的那几块不给键
+     */
+    fun peek(screens: List<ScreenState>): Map<Int, String> = synchronized(lock) {
+        val found = linkedMapOf<Int, String>()
+        screens.forEach { screen ->
+            val cell = cells[screen.displayId] ?: return@forEach
+            if (!thumbSized(cell.width, cell.height, screen)) return@forEach
+            if (cell.url.isEmpty()) return@forEach
+            found[screen.displayId] = cell.url
+        }
+        found
+    }
+
+    /**
+     * 把该重拍的那几格排到后台去合成 (同一块屏一趟只排一个)
+     *
+     * 一格有两种"已经记过": 拿到图了, 以及**这一趟拿不到** (屏还没画东西 / 帧源刚换). 两种都受
+     * [THUMB_TTL_MS] 管 —— 只管前者的话, 一直拿不到缩略的那块屏会让抽屉每一拍都排一个新任务, 而每个
+     * 任务都要等满取帧超时, 单线程队列只增不减
+     */
+    fun warm(screens: List<ScreenState>) {
+        val now = SystemClock.uptimeMillis()
+        val fresh = synchronized(lock) {
+            cells.keys.retainAll(screens.map { it.displayId }.toSet())
+            screens.filter { screen ->
+                val cell = cells[screen.displayId]
+                val current = cell != null &&
+                    thumbFresh(cell.width, cell.height, cell.at, screen, now, THUMB_TTL_MS)
+                !current && busy.add(screen.displayId)
+            }
+        }
+        fresh.forEach { screen -> worker.execute { compose(screen) } }
+    }
+
+    private fun compose(screen: ScreenState) {
+        try {
+            val url = urlOf(screen)
+            // 拿不到也记一格 (url 空着): 它的 `at` 就是"这一趟问过"的记号, 于是 TTL 对它同样生效
+            synchronized(lock) {
+                cells[screen.displayId] = Cell(screen.width, screen.height, url, SystemClock.uptimeMillis())
+            }
+        } finally {
+            synchronized(lock) { busy.remove(screen.displayId) }
+        }
+    }
+
+    /** 一块屏的一格: 取最近一帧, 缩到短边 [THUMB_TARGET_PX], 再编成 data URL */
+    private fun urlOf(screen: ScreenState): String {
+        // `frameOf` 而不是 `capture`: 屏上还没画东西是正常状态, 一次缩略不该把 `lastError`
+        // 写成"取图失败" (那一句会让主页弹一个错窗)
+        val frame = VirtualScreen.frameOf(screen) ?: return ""
+        var small: Bitmap? = null
+        return try {
+            val short = minOf(frame.width, frame.height).coerceAtLeast(1)
+            val scale = THUMB_TARGET_PX.toFloat() / short
+            val wide = (frame.width * scale).roundToInt().coerceAtLeast(1)
+            val high = (frame.height * scale).roundToInt().coerceAtLeast(1)
+            small = if (wide == frame.width && high == frame.height) {
+                frame
+            } else {
+                Bitmap.createScaledBitmap(frame, wide, high, true)
+            }
+            val bytes = ByteArrayOutputStream()
+            small.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+            PREFIX + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        } catch (problem: Throwable) {
+            Log.w(TAG, "could not draw a ${THUMB_TARGET_PX}px thumbnail for display ${screen.displayId}", problem)
+            ""
+        } finally {
+            if (small != null && small !== frame) small.recycle()
+            frame.recycle()
+        }
+    }
+
+    private const val TAG = "LwScreen"
+
+    /** 32 dp 的缩略按 3 倍屏画: 96 px 短边, 再大的屏幕上那一格也只有 32 dp (判据钉着这个数) */
+    internal const val THUMB_TARGET_PX = 96
+
+    private const val PREFIX = "data:image/png;base64,"
+
+    /**
+     * 同一块屏的缩略多久之后重拍一张 (拿不到的那一趟也照这个退避)
+     *
+     * 这个数是产品口径的一部分 (`openDrawer` 就靠"开抽屉即重拍一次"把画面带过来): 调大成分钟级会让
+     * 静止屏的缩略停在很久以前, 所以判据钉着它, 单测也从这里取值而不是自己写一个字面量
+     */
+    internal const val THUMB_TTL_MS = 1_500L
+
+    private val lock = Any()
+
+    private val cells = HashMap<Int, Cell>()
+
+    private val busy = HashSet<Int>()
+
+    private val worker = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "lw-screen-thumb").apply { isDaemon = true }
+    }
+
+    /** 一格缩略: 它是哪块屏的哪个尺寸, 什么时候拍的 (url 空着 = 那一趟没拿到) */
+    private data class Cell(val width: Int, val height: Int, val url: String, val at: Long)
+
+    /**
+     * 这一格画的是不是这块屏现在那个尺寸 (纯函数, `ScreenPanelTest` 直接量)
+     *
+     * 屏改过尺寸之后缓存里是上一块屏大小的那张图, 拿它当缩略会把画面拉歪 —— 这一条与"多久以前拍的"
+     * 无关: 过期只是"该重拍", 尺寸不对才是"不能画"
+     */
+    internal fun thumbSized(cellWidth: Int, cellHeight: Int, screen: ScreenState): Boolean =
+        cellWidth == screen.width && cellHeight == screen.height
+
+    /**
+     * 这一格是不是该重拍了 (纯函数, `ScreenPanelTest` 直接量)
+     *
+     * 两条都要: **尺寸对上**, 且**没超过 [ttl]** (同一块屏一拍一次重编一张 96 px 的 PNG 会把帧源拖慢)
+     * @param cellWidth 那一格是屏的哪个宽拍的
+     * @param cellHeight 同上的高
+     * @param at 那一格是什么时候拍的 (拿不到的那一趟也记这个)
+     * @param screen 现在这块屏
+     * @param now 现在
+     * @param ttl 多久之后重拍 (调用方传 [THUMB_TTL_MS])
+     */
+    internal fun thumbFresh(
+        cellWidth: Int,
+        cellHeight: Int,
+        at: Long,
+        screen: ScreenState,
+        now: Long,
+        ttl: Long,
+    ): Boolean = thumbSized(cellWidth, cellHeight, screen) && now - at < ttl
+}

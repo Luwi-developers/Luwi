@@ -200,7 +200,7 @@ export function collectLiveEntries(events, options = {}) {
       const source = data.source !== null && typeof data.source === 'object' ? /** @type {Record<string, unknown>} */ (data.source) : {}
       // 只有"主人自己说的"才算一条用户消息 (注入的上下文行与插件通知都不算)
       if (source.kind !== 'user') continue
-      const text = textOfContent(data.content)
+      const text = stripHarnessNotice(textOfContent(data.content))
       // 2026-11-22: 只有一张图、没有一句话的那种也是用户消息 (以前整条丢掉, 手机端连"他说了什么"
       // 都看不见)。附件清单空且正文空才算"什么都没说"
       const media = mediaOf(data.content, text)
@@ -280,6 +280,22 @@ export function collectLiveEntries(events, options = {}) {
  * @param {{maxEntries?: number, maxChars?: number, running?: boolean, extra?: Array<{seq: number, role: string, text: string, at: number, media?: Array<object>}>}} [options] - 窗口 (缺省取 LIVE_LIMITS 的下界与常量缺省)、"这一场此刻在不在跑" (在跑则最后那一轮的回答进 draft, 否则它也算落定), 以及**合成条目** (2026-11-22 问答中继: 手机要看的那一行问题; 只进 entries, 不进 all)
  * @returns {{entries: Array<{seq: number, role: string, text: string, at: number}>, draft: {seq: number, text: string}|null, truncated: boolean, all: Array<{seq: number, role: string, text: string, at: number}>}} 投影内容 (外加**不截窗口**的那一份 `all`: 对话账 conv/ 用它)。
  */
+/**
+ * 剥掉宿主塞在主人那句话前面的权限通知 (2026-11-30, 2.8.1 终端收发)。
+ *
+ * dsh 在审批策略变化之后，会把 `The user changed the approval policy from "…" to "…".`
+ * 这一句**并进下一条用户消息**（`source.kind` 仍是 `user`，所以按来源筛不掉）。折到手机上的
+ * 终端里就是气泡里多出一段英文 —— 主人只看自己说的那句
+ * @param {string} text - 原始正文。
+ * @returns {string} 剥掉通知之后的正文。
+ */
+function stripHarnessNotice(text) {
+  const marker = 'The user changed the approval policy'
+  if (!text.startsWith(marker)) return text
+  const at = text.indexOf('\n')
+  return at < 0 ? '' : text.slice(at).replace(/^\n+/u, '')
+}
+
 export function condense(events, options = {}) {
   const maxEntries = clampInt(options.maxEntries, LIVE_LIMITS.MIN_MAX_ENTRIES, LIVE_LIMITS.MAX_MAX_ENTRIES, 40)
   const maxChars = clampInt(options.maxChars, LIVE_LIMITS.MIN_MAX_CHARS, LIVE_LIMITS.MAX_MAX_CHARS, 16000)

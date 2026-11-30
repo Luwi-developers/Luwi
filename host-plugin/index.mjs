@@ -2086,12 +2086,18 @@ async function writeModelCatalog(ctx) {
   const payload = { v: 1, at: Date.now(), ok: false, current: { provider: '', model: '' }, items: [] }
   try {
     const defaults = ctx.get('agentDefaultModel')
-    const current = typeof defaults?.currentSelection === 'function' ? defaults.currentSelection() : null
-    if (current) payload.current = { provider: String(current.provider ?? ''), model: String(current.model ?? '') }
     const controller = ctx.get('sessionController')
+    let groups = []
     if (controller && typeof controller.modelCatalog === 'function') {
       const catalog = await controller.modelCatalog()
-      payload.items = (catalog?.groups ?? []).flatMap((group) => (group?.models ?? []).map((model) => ({
+      groups = catalog?.groups ?? []
+      // 先兜底再读 current: 修好之后写出去的 current 才是新选的 (首启那个问题的修法, 见下面)
+      await ensureDefaultModelUsable(ctx, groups)
+    }
+    const current = typeof defaults?.currentSelection === 'function' ? defaults.currentSelection() : null
+    if (current) payload.current = { provider: String(current.provider ?? ''), model: String(current.model ?? '') }
+    if (controller && typeof controller.modelCatalog === 'function') {
+      payload.items = groups.flatMap((group) => (group?.models ?? []).map((model) => ({
         provider: String(group.id ?? ''),
         model: String(model.id ?? ''),
         label: `${group.name ?? group.id} · ${model.name ?? model.id}`,
@@ -2116,6 +2122,45 @@ async function writeModelCatalog(ctx) {
   }
   if (payload.ok) modelCatalogState.settled = true
   return payload.ok
+}
+
+/**
+ * 首启兜底: 默认那一对模型在目录里不可用时, 换一个能用的 (真机 issue #42, 2026-11-13)
+ *
+ * dsh-base 把默认定成 `deepseek-official/deepseek-flash`, 这条路由要 API key; 刚装好、只登录了
+ * 账号的手机上发第一句就报 "no API key", 必须去模型选择器里点一下才正常。dsh 自己有一处
+ * `initializeDefaultModel()`, 但它只在登录那一帧调一次, 而且"已经存过任何 API key"时直接
+ * return —— 这里按目录兜一层: 当前这一对不可用时优先换成账号路线, 否则换成目录里第一个有
+ * 模型的组。**本进程里只试成一次** (`done`), 之后不再动, 不覆盖主人后来手动改的选择。
+ */
+const defaultModelFix = { done: false, lastError: null }
+
+async function ensureDefaultModelUsable(ctx, groups) {
+  if (defaultModelFix.done) return
+  const list = Array.isArray(groups) ? groups : []
+  if (list.length === 0) return
+  const defaults = ctx.get('agentDefaultModel')
+  if (defaults === void 0 || typeof defaults.saveSelection !== 'function') return
+  const current = typeof defaults.currentSelection === 'function' ? defaults.currentSelection() : null
+  const usable = (pair) => {
+    if (pair === null || typeof pair !== 'object') return false
+    const group = list.find((item) => item?.id === pair.provider)
+    return Array.isArray(group?.models) && group.models.some((model) => model?.id === pair.model)
+  }
+  if (usable(current)) {
+    defaultModelFix.done = true
+    return
+  }
+  const account = list.find((item) => item?.id === 'deepseek-account' && Array.isArray(item.models) && item.models.length > 0)
+  const pick = account ?? list.find((item) => Array.isArray(item?.models) && item.models.length > 0)
+  if (pick === void 0) return
+  try {
+    await defaults.saveSelection({ provider: String(pick.id), model: String(pick.models[0].id) })
+    defaultModelFix.done = true
+    console.info(`luwi-channel: the default model was pointed at ${pick.id}/${pick.models[0].id} (the previous choice was not in the catalog)`)
+  } catch (error) {
+    defaultModelFix.lastError = `fixing the default model failed: ${error?.message ?? error}`
+  }
 }
 
 /** 应用那个"现在刷一次目录"的记号是不是刚写的 (30 s 之内) */
@@ -11718,8 +11763,16 @@ function lwLocalHost(req) {
  * 宿主进程的 `HOME` 与 cwd 都是工作区根 (与 [channelWorkspace] 同一条约定), 所以这里只取根下一个名字
  */
 function lwInDir() {
-  const root = process.env.HOME || process.cwd()
-  return root ? join(root, 'lw-in') : null
+  // 2026-11-30 (2.8.1 终端收发): 电脑发来的图与文件落在 `$DSH_HOME/lw-in`, 而这条路由从前按
+  // `$HOME/lw-in` 找 —— 安卓上 `$HOME` 是继承来的怪值 (`C:Users30216`), 于是一律 404,
+  // 门户只剩一行路径。两条根都留着: 桌面版的 `+` 传上来那几份仍在工作区根的 `lw-in/`
+  const candidates = []
+  const dshHome = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  if (dshHome !== '') candidates.push(join(dshHome, 'lw-in'))
+  const home = typeof process.env.HOME === 'string' ? process.env.HOME.trim() : ''
+  if (home !== '') candidates.push(join(home, 'lw-in'))
+  candidates.push(join(process.cwd(), 'lw-in'))
+  return candidates
 }
 
 /**
@@ -11824,8 +11877,8 @@ async function serveLwOut(req, res) {
     // 要这一条是因为会话里只留 attachment 引用 —— 门户拿不回自己发过的那些字节, 于是自己发过的
     // 图与文件都从这一条画回来
     const wanted = rel.slice('in/'.length)
-    const root = lwInDir()
-    if (root === null || wanted === '' || wanted.includes('..') || wanted.includes('\\') || wanted.includes('/')) {
+    const roots = lwInDir()
+    if (wanted === '' || wanted.includes('..') || wanted.includes('\\') || wanted.includes('/')) {
       reply(404, 'not found')
       return
     }
@@ -11835,17 +11888,22 @@ async function serveLwOut(req, res) {
       reply(404, 'not found')
       return
     }
-    const absolute = resolve(join(root, wanted))
-    if (!absolute.startsWith(`${resolve(root)}${sep}`)) {
+    // 2026-11-30: 几条根按顺序找 (先 `$DSH_HOME/lw-in`, 再 `$HOME/lw-in`, 最后 cwd 那条);
+    // 命中第一条存在的就是它, 一条都没有才 404
+    let found = null
+    for (const root of roots) {
+      const absolute = resolve(join(root, wanted))
+      if (!absolute.startsWith(`${resolve(root)}${sep}`)) continue
+      const info = await stat(absolute).catch(() => null)
+      if (info === null || !info.isFile()) continue
+      found = absolute
+      break
+    }
+    if (found === null) {
       reply(404, 'not found')
       return
     }
-    const info = await stat(absolute).catch(() => null)
-    if (info === null || !info.isFile()) {
-      reply(404, 'not found')
-      return
-    }
-    const body = await readFile(absolute).catch(() => null)
+    const body = await readFile(found).catch(() => null)
     if (body === null) {
       reply(404, 'not found')
       return
