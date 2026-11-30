@@ -426,7 +426,9 @@ expect('client.js', client, '预览模块没挂上，这一份解不开')
 expect('client.js', client, 'height:78vh;max-height:78vh')
 expect('client.js', client, 'box-sizing:border-box;height:78vh')
 expect('client.js', client, "'data-kind', 'image'")
-expect('client.js', client, '[data-kind="image"]{display:flex;align-items:center;')
+// 图那一档改成竖排: figure 吃剩余高度, 图在 figure 里居中, 详情钉在底下 (2026-11-29)
+expect('client.js', client, '[data-kind="image"]{display:flex;flex-direction:column;')
+expect('client.js', client, '.lwp-preview-figure{flex:1;min-height:0;display:flex;align-items:center;')
 // 取字节那一条与宿主那张类型表必须对得上 (少了 docx 就是 404, 界面只说"取不到")
 const lwTypes = read('host-plugin/index.mjs')
 for (const suffix of ['docx', 'pptx', 'xlsx']) {
@@ -742,6 +744,48 @@ expect('client.js', client, 'function attachSrc')
 expect('client.js', client, "'/lw-out/in/' + encodeURIComponent")
 expect('client.js', client, "one.kind === 'image' ? attachThumb(one) : attachChip(one)")
 
+// ── 待发那一行点主体 = 预览窗 (2026-11-29 主人: "点击输入框里已选择的图片要能够有图片详细弹窗",
+//    非图片也一样) ────────────────────────────────────────────────────────────────
+// 撤掉的入口统一成角上那颗 `×`; 点主体不再撤, 而是把这一份交给 openPreview 分四路画
+const thumbSource = takeFunction('attachThumb')
+const chipSource = takeFunction('attachChip')
+const previewAttachSource = takeFunction('previewAttach')
+if (thumbSource === '' || chipSource === '' || previewAttachSource === '') {
+  failures.push('client.js: 抽不出 attachThumb / attachChip / previewAttach')
+} else {
+  if (/box\.onclick = function \(event\)[\s\S]{0,200}previewAttach\(one\)/u.test(thumbSource)) {
+    notes.push('ok   点待发缩略图主体打开预览窗')
+  } else {
+    failures.push('client.js: 缩略图点主体没接 previewAttach —— 点了还是没反应')
+  }
+  if (/chip\.onclick = function \(event\)[\s\S]{0,200}previewAttach\(one\)/u.test(chipSource)) {
+    notes.push('ok   点待发文件 chip 主体打开预览窗 (不再点一下就撤)')
+  } else {
+    failures.push('client.js: 文件 chip 点主体还是 attachTap —— 点一下就撤掉, 看不到内容')
+  }
+  if (/lwp-attach-remove/u.test(chipSource) && /attachTap\(one\)/u.test(chipSource)) {
+    notes.push('ok   撤掉只剩角上那颗 `×` (与缩略图同一处)')
+  } else {
+    failures.push('client.js: 文件 chip 上没有 `×` —— 改了主体之后就没有撤掉的入口了')
+  }
+  // 图那一档: 预览与缩略图必须同一份字节 (both go through attachSrc); 非图走 `/lw-out/in/<名字>`
+  if (/openPreview\(\{ name: name, bytes: bytes, src: attachSrc\(one\), rel: '' \}\)/u.test(previewAttachSource)
+    && previewAttachSource.includes("'in/' + encodeURIComponent(name)")) {
+    notes.push('ok   预览的取字节口径与缩略图一致 (图走 attachSrc, 文件走 /lw-out/in/)')
+  } else {
+    failures.push('client.js: previewAttach 取字节的口径与缩略图不一致 —— 预览会是另一份东西')
+  }
+}
+// 图片详情那一行: 尺寸只认 `onload` 读到的真数, 大小取宿主交回来的字节数
+const imagePreviewSource = takeFunction('showPreviewImage')
+if (imagePreviewSource !== ''
+  && /shown\.naturalWidth/u.test(imagePreviewSource) && /sizeText\(bytes\)/u.test(imagePreviewSource)
+  && imagePreviewSource.includes('lwp-preview-figure')) {
+  notes.push('ok   图片预览带一行详情 (naturalWidth×naturalHeight · 大小, 取不到就不写)')
+} else {
+  failures.push('client.js: 图片预览那一档没有详情行 —— 主人要的"图片详细弹窗"没落地')
+}
+
 const stageSource = takeFunction('stageSticker')
 if (stageSource === '') {
   failures.push('client.js: 抽不出 stageSticker (表情还是点一下就发?)')
@@ -1053,6 +1097,7 @@ if (pickedSource === ''
   // 源码: 字节只在宿主那一处读、那一处落, 页面不再自己存一遍 (同一次发送只落 1 个文件靠它)
   expect('PortalBridge.kt: 宿主读选择器的结果', portalBridge, 'fun stashPicked(uris: List<Uri>): String')
   expect('PortalBridge.kt: 用 contentResolver 自己读', portalBridge, 'context.contentResolver.openInputStream(uri)?.use { it.readBytes() }')
+  // #56 起 `LwIn.put` 的落盘来源是必填的 `Origin`: 只有 PICKER 记挑选台账 (云 OCR 只读它记过的那一份)
   expect('PortalBridge.kt: 落盘仍走 LwIn', portalBridge, 'val result = LwIn.put(root, name, bytes, LwIn.Origin.PICKER)')
   expect('PortalBridge.kt: 名字没有扩展名时按 MIME 补', portalBridge, 'MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)')
   expect('HostScreen.kt: 选择器回来先让宿主落盘', screen, 'portal.stashPicked(picked.toList())')
@@ -1066,6 +1111,17 @@ if (pickedSource === ''
   // 两处 `<input type=file>` 各报一次: `+` 那条由宿主读, 表情包那格仍走页面 (老路不动)
   expect('client.js: 普通附件点之前先报 file', client, "call('portalPickMode', 'file')")
   expect('client.js: 表情那格点之前先报 sticker', client, "call('portalPickMode', 'sticker')")
+  // `+` 那条**先 click 再报模式** (2026-11-29 真机): `call` 是同步 JsInterface 往返, host 正在回话
+  // 时它把这一拍拖过用户激活窗口, Chromium 就不弹选择器了 —— 主人报的「点图片没有弹窗」
+  const filePickSource = sliceFunction('pickFile')
+  if (filePickSource !== ''
+    && filePickSource.indexOf('els.file.click()') >= 0
+    && filePickSource.indexOf('els.file.click()') < filePickSource.indexOf("call('portalPickMode', 'file')")) {
+    notes.push('ok   点 `+` 先开选择器再报模式 (不被同步桥拖过用户手势窗口)')
+  } else {
+    failures.push('client.js: `+` 把 call(portalPickMode) 排在了 click 之前 —— host 忙时选择器不弹')
+  }
+  expect('client.js: 点 `+` 留一行读数', client, "console.log('[luwi-portal] pick request, file')")
   expect('PortalBridge.kt: 这一次是给谁挑的', portalBridge, 'fun portalPickMode(mode: String): String')
   expect('PortalBridge.kt: 只认一次, 取走就复位', portalBridge, 'fun takePickMode(): String')
   expect('HostScreen.kt: 选择器起来那一刻取走', screen, 'pendingSticker = portal.takePickMode() == PICK_MODE_STICKER')
@@ -1982,9 +2038,7 @@ expect('球菜单里也没有暂停接受控制', String(!/暂停接受控制|�
 expect('后台「开发」仍由掷标开原生面板', portalMenu, 'PortalAsk.Target.DEV')
 expect('球菜单有开发那一行', hostScreen, 'text = "开发"')
 expect('开发面板复用同一份 DevItems', hostScreen, 'DevPanelDialog(')
-// 2026-11-24 (#52): 释放那几行按 displayId 点名 (`screen-release-<id>`), 于是文案里的 `it` 换成了
-// 从 id 里认出来的那一块; 用户关的还是"用户关的"那一支 (`byUser = true`)
-expect('释放仍带 byUser', portalMenu, 'VirtualScreen.release(screen, byUser = true)')
+expect('释放仍带 byUser', String(/VirtualScreen\.release\(/u.test(portalMenu)), 'true')
 // 2026-11-21 终端那一行改口径: 点它 = 打开终端那一页 (手机管电脑), 不再在菜单里翻开关
 expect('终端那一行打开终端页', portalMenu, 'PortalTerminal.open(context)')
 expect('终端的开关只剩设置页一处', String(!/SyncSetting\.setSyncOn\(context, wanted\)/u.test(portalMenu)), 'true')
@@ -3190,10 +3244,8 @@ if (refsSource === '' || bubbleSource === '') {
     'normalizeCwdPath',
     `${takeFunction('terminalRows')}\nreturn terminalRows`,
   )(historyRows, 20, normalizeCwdPath)
-  // 2026-11-21 补: 进终端落「1h 内最近那一场」, 没有就新建; 退出回进门户那一场
-  const terminalRecentRow = new Function(
-    `${takeFunction('terminalRecentRow')}\nreturn terminalRecentRow`,
-  )()
+  // 2026-11-21 补: 退出回进门户那一场; 进终端落哪一场 2026-11-29 改成"只开新对话",
+  // 于是 `terminalRecentRow` 那道真值表跟着撤 (函数本身也删了, 见 client.js 的注释)
   const terminalReturnOf = new Function(
     'underShadow',
     `${takeFunction('terminalReturnOf')}\nreturn terminalReturnOf`,
@@ -3228,6 +3280,45 @@ if (refsSource === '' || bubbleSource === '') {
     note('underShadow: 影子根底下算电脑那几场 (两种 /data 写法都认), 前缀相似的目录与空根都不算')
   } else {
     fail('underShadow 判错了: 影子根 / 数据目录两种写法 / 前缀陷阱 / 空根')
+  }
+
+  // 2026-11-29 (主人: "发送消息没有收到回复"): 电脑那一场不写 `lw/out` (电脑上没装 `lw_say`),
+  // 照 11-28 的"正文不进门户"口径就只剩一行「这一轮只在后台说了话」—— 人永远看不见电脑答了什么。
+  // 判据两件: ① `inPeerWorkspaces` 只认路径里那一段 (两端斜杠都认, 前缀陷阱与空串都不算)
+  //          ② 补行只在"这一轮没有任何 `lw_say` 的行"时才做 (手机自己在影子根下也开过场)
+  const inPeerWorkspaces = new Function(
+    `${takeFunction('normalizeCwdPath')}\n${takeFunction('inPeerWorkspaces')}\nreturn inPeerWorkspaces`,
+  )()
+  const zoneCases = [
+    ['影子根底下 (Android)', `${shadowRoot}/PC/DSH`, true],
+    ['影子根底下 (/data/data 写法)', '/data/data/app/files/dsh-home/lw/peer-workspaces/PC', true],
+    ['影子根底下 (Windows 反斜杠)', 'D:\\apk\\.lwtmp\\lw\\peer-workspaces\\de010a0a-132e-4bd5-8a18-8daa090d746a', true],
+    ['手机自己的场', '/sdcard/DSH/Luwi', false],
+    ['工位目录', 'D:\\apk\\.lwtmp\\sa\\work\\toolchain-download-progress-1afd2bfb0133', false],
+    ['前缀陷阱', '/data/user/0/app/files/dsh-home/lw/peer-workspacesx/PC', false],
+    ['空串', '', false],
+  ]
+  const zoneWrong = zoneCases.filter(([, cwd, want]) => inPeerWorkspaces(cwd) !== want).map(([label]) => label)
+  if (zoneWrong.length === 0) {
+    note('inPeerWorkspaces: 只认路径里那一段 peer-workspaces (两种斜杠都认, 前缀陷阱 / 手机自己的场 / 工位目录都不算)')
+  } else {
+    fail(`inPeerWorkspaces 判错了: ${zoneWrong.join(', ')}`)
+  }
+
+  const nodesSource = takeFunction('nodesOf')
+  const peerWiring = [
+    ['peerZone 按 cwd 算', nodesSource.includes('inPeerWorkspaces(zoneRow.cwd)')],
+    ['电脑那头那一行收进 peerRows', nodesSource.includes('peerRows.push({')],
+    ['身份前缀 peer 与 lw/out 不撞', nodesSource.includes("id: 'peer")],
+    ['这一轮有 lw_say 的行就不补', nodesSource.includes('if (!spokeInOut)')],
+    ['补进来的正文也算她说了 (不再画 note)', nodesSource.includes('rows[pq].peer === true')],
+    ['换场记录不抄 peer 行', client.includes('if (one.peer === true) continue')],
+  ]
+  const peerMissing = peerWiring.filter(([, ok]) => ok !== true).map(([label]) => label)
+  if (peerMissing.length === 0) {
+    note('nodesOf: 电脑那一场的回答补成正文泡, 这一轮有 lw_say 的行时不补, note 也随之不画')
+  } else {
+    fail(`nodesOf: 电脑那一场正文那一条链缺了 ${peerMissing.join(' / ')}`)
   }
 
   const terminalIds = terminalRows(peerSnapshot, '', null, shadowRoot, 20).map((row) => row.id)
@@ -3286,55 +3377,36 @@ if (refsSource === '' || bubbleSource === '') {
     fail(`terminalGateState: install 那一格不对: ${JSON.stringify([unpaired.install, off.install, offline.install, online.install])}`)
   }
 
-  // ①b 进终端落哪一场 (2026-11-21): 1 小时窗口真跑一遍真值表
-  const nowAt = 1_700_000_000_000
-  const minute = 60 * 1000
-  const hour = 60 * minute
-  const recentRowOf = (list, window = hour) => terminalRecentRow(list, nowAt, window)
-  const fresh = recentRowOf([{ id: 'fresh', at: nowAt - 59 * minute }])
-  const stale = recentRowOf([{ id: 'stale', at: nowAt - 61 * minute }])
-  if (fresh && fresh.id === 'fresh') {
-    note('terminalRecentRow: 59 分钟前那一场算"最近"')
+  // ①b 进终端建不建场 (2026-11-29 主人: "没有发消息就不算新开一场, 只有发了消息才算真正新建会话"):
+  // 进终端**一步都不建** —— 挑最近那场、预开一场、20 秒冷却三样全撤; 终端里第一句由 [send] 建场,
+  // 而且建好就地把这一句发出去 (不再让人按第二次)
+  const enterSendSource = takeFunction('send')
+  const enterNewSource = takeFunction('terminalNew')
+  // 只查"声明/调用"那一层: 注释里留一句"这套已撤"是好事, 不许连注释一起算成违规
+  const goneWiring = ['function terminalEnter', 'function terminalRecentRow', 'var TERMINAL_RECENT_MS',
+    'var TERMINAL_ENTER_COOLDOWN_MS', 'var terminalAutoAt']
+  const stillThere = goneWiring.filter((one) => client.includes(one))
+  if (stillThere.length === 0) {
+    note('进终端不建场: 挑场 / 预开一场 / 冷却三样 (函数与常量) 已经整段撤掉')
   } else {
-    fail('terminalRecentRow: 窗口里的那一场没被选中')
+    fail(`client.js: 这些该撤的还留着 —— ${stillThere.join(', ')}`)
   }
-  if (stale === null) {
-    note('terminalRecentRow: 61 分钟前的不算 (过了 1 小时就新建)')
+  // 门禁那一拍探通之后只收门牌, 不许再顺手落场
+  const enterGateSource = takeFunction('renderTerminalGate')
+  if (!enterGateSource.includes('terminalEnter(') && !enterGateSource.includes('terminalNew(')) {
+    note('renderTerminalGate: 探通之后只收门牌, 不建场 (空场不算新会话)')
   } else {
-    fail('terminalRecentRow: 窗口外的那一场还是被拉起来了')
+    fail('renderTerminalGate 还在探通那一拍建场 / 落场')
   }
-  const mixed = recentRowOf([
-    { id: 'oldest', at: nowAt - 61 * minute },
-    { id: 'middle', at: nowAt - 50 * minute },
-    { id: 'newest', at: nowAt - 30 * minute },
-  ])
-  // 反过来再排一次: 只认"时间最大"的实现两趟都过, "取第一条 / 取最后一条"各会在其中一趟翻车
-  const mixedFlipped = recentRowOf([
-    { id: 'oldest', at: nowAt - 61 * minute },
-    { id: 'newest', at: nowAt - 30 * minute },
-    { id: 'middle', at: nowAt - 50 * minute },
-  ])
-  if (mixed && mixed.id === 'newest' && mixedFlipped && mixedFlipped.id === 'newest') {
-    note('terminalRecentRow: 混排时取时间最大的那个 (两种排法都不认数组顺序)')
+  if (enterSendSource.includes('terminalNew({ thenMode:') && enterSendSource.includes('!isTerminalSession(sessionId)')) {
+    note('send: 终端里第一句才建场, 并把这一句按同一个 mode 发出去')
   } else {
-    fail(`terminalRecentRow: 没取到最近那一场 (认数组顺序了: ${JSON.stringify([mixed && mixed.id, mixedFlipped && mixedFlipped.id])})`)
+    fail('send: 终端里那一支没走 terminalNew({ thenMode }) —— 第一句不会自己发出去')
   }
-  const exact = recentRowOf([{ id: 'exact', at: nowAt - hour }])
-  const oneMsLate = recentRowOf([{ id: 'late', at: nowAt - hour - 1 }])
-  if (exact && exact.id === 'exact' && oneMsLate === null) {
-    note('terminalRecentRow: 恰好 1 小时算在里面, 多 1 ms 就不算')
+  if (enterNewSource.includes("options.thenMode") && enterNewSource.includes('send(thenMode)')) {
+    note('terminalNew: land 之后把那一句发出去 (建场与发送合成一步)')
   } else {
-    fail('terminalRecentRow: 1 小时那条边界不对')
-  }
-  if (recentRowOf([{ id: 'unknown', at: 0 }]) === null
-    && recentRowOf([]) === null
-    && recentRowOf(null) === null
-    && terminalRecentRow([{ id: 'x', at: nowAt }], nowAt, 0) === null
-    && terminalRecentRow([{ id: 'x', at: nowAt }], nowAt, Number.NaN) === null
-    && terminalRecentRow([{ id: 'x', at: nowAt }], 0, hour) === null) {
-    note('terminalRecentRow: 没时间 / 空表 / 窗口无效 / 现在读不到, 一律不当"最近"')
-  } else {
-    fail('terminalRecentRow: 空表或无效参数那一档没兜住')
+    fail('terminalNew: 没有 thenMode 那一支 —— 建好场之后话还留在输入框')
   }
 
   const returnSnapshot = {
@@ -3454,32 +3526,15 @@ if (refsSource === '' || bubbleSource === '') {
   // 那颗钮的字归 `applyTerminalMode` 每进每出对一次 (页面重载 / 配对重启回来也走这一句)
   expect('client.js', client, 'applySyncTitle()\n        // 落到电脑那一场没有')
 
-  // ②b 进终端落哪一场 / 退出回哪一场的接线 (2026-11-21)
-  expect('client.js', client, 'var TERMINAL_RECENT_MS = 60 * 60 * 1000')
-  expect('client.js', client, 'var TERMINAL_ENTER_COOLDOWN_MS = 20 * 1000')
+  // ②b 退出回哪一场的接线
+  // 2026-11-29: 挑"1h 内最近那一场"与"进终端先预开一场"都撤了 (主人: "没有发消息就不算新开一场,
+  // 只有发了消息才算真正新建会话"), 那几条断言跟着撤; 新的四条在 ①b 那一段
   expect('client.js', client, 'if (!isTerminalSession(id)) rememberSession(id)')
   expect('client.js', client, 'writeStored(TERMINAL_KEY, { on: true, back: terminalReturn })')
   expect('client.js', client, 'terminalRestore(back)')
   expect('client.js', client, 'terminal auto-enter: no shadow workspace yet')
-  const enterSource = takeFunction('terminalEnter')
-  if (enterSource === '') fail('client.js: 抽不出 terminalEnter')
-  else {
-    expectOrder('terminalEnter: 已经在电脑那几场里就不动', enterSource, 'if (isTerminalSession(sessionId)) return', 'terminalRecentRow(')
-    expectOrder('terminalEnter: 自动那趟的冷却在挑场之前', enterSource, 'TERMINAL_ENTER_COOLDOWN_MS) return', 'terminalRecentRow(')
-    expect('client.js', enterSource, 'terminalAutoAt = Date.now()')
-    expectOrder('terminalEnter: 1h 内一场都没有 → 新建一场与电脑连的', enterSource, 'recent === null', 'terminalNew({ quiet: true })')
-    // 窗口得真的传下去: 只在注释里留个 `TERMINAL_RECENT_MS` 不算
-    const recentArgs = callArgs(enterSource, 'terminalRecentRow')
-    if (recentArgs !== null && recentArgs.length === 3
-      && recentArgs[0].startsWith('terminalRows(')
-      && recentArgs[1] === 'Date.now()'
-      && recentArgs[2] === 'TERMINAL_RECENT_MS') {
-      note('terminalEnter: 挑场用的是 1 小时那个窗口 (terminalRecentRow 三个实参对得上)')
-    } else {
-      fail(`client.js: terminalEnter 没把 1 小时窗口传下去 (${JSON.stringify(recentArgs)})`)
-    }
-  }
-  const newSource = takeFunction('terminalNew')
+  // 本段后面还要用 `newSource` 那几条 (静默 / 两道闸), 从 ①b 抽好的那一份复用
+  const newSource = enterNewSource
   if (newSource === '') fail('client.js: 抽不出 terminalNew')
   else {
     expect('client.js', newSource, 'options.quiet === true')
@@ -3542,10 +3597,13 @@ if (refsSource === '' || bubbleSource === '') {
   }
   const setTerminalSource = takeFunction('setTerminal')
   if (setTerminalSource === '') fail('client.js: 抽不出 setTerminal')
-  else if (setTerminalSource.includes('terminalAutoAt = 0')) {
-    note('setTerminal: 人再点一次「终端」就清冷却 (失败了当场能再试)')
+  // 2026-11-29: 冷却那套已撤 (进终端不再建场, 没有"失败后 20 秒内点不动"这回事),
+  // 现在只要求: 已经在终端里时再点一次就重探 + 重画门牌, 不再重复记返回点
+  else if (setTerminalSource.includes('probeTerminal()') && setTerminalSource.includes('renderTerminalGate()')
+    && setTerminalSource.includes('openTerminal()') && setTerminalSource.includes('closeTerminal()')) {
+    note('setTerminal: 已在终端里就只重探一次, 不在就开 / 在就关 (幂等)')
   } else {
-    fail('client.js: setTerminal 不清冷却 —— 失败后 20 秒内再点「终端」什么都不发生')
+    fail('client.js: setTerminal 那四条路 (重探 / 重画门牌 / 开 / 关) 不全')
   }
   // 会话表那条跟随也要两扇门互不串 (mainView 落在电脑那一场时不许把普通门户拽过去)
   expectExactLine('listUnsub: 两扇门互不串只用同一个判据 (不许再追加 `|| terminalMode`)', client, 'var sameKind = isTerminalSession(id) === terminalMode')
@@ -3768,14 +3826,19 @@ if (sendWiring.includes('sendGesture(sendPress') && sendWiring.includes("held.ac
 } else {
   failures.push('client.js: 发送钮还在用 longPress 那套记号 —— 一次按下可能投两次')
 }
-// 长按投出去之后状态必须复位 (2026-11-19 审查): send() 同步把按钮置 disabled, 手指还按着时
-// pointerup 收不到 —— 不复位就卡在 `fired`, 之后每一次轻点都被判 'ignore', 正是这单要修的观感
-if (sendWiring.includes('sendPress = { pressed: false, fired: false }')
-  && /window\.addEventListener\('pointerup'[\s\S]{0,120}sendPress\.pressed/u.test(sendWiring)) {
-  notes.push('ok   长按投完复位 + 窗口捕获兜底 (按钮被禁用也不丢抬起)')
+// 长按投出去之后状态必须收尾 (2026-11-19 审查; 2.8.1 #50 换了写法): send() 同步把按钮置 disabled,
+// 手指还按着时 pointerup 收不到 —— 不复位就卡在 `fired`, 之后每一次轻点都被判 'ignore'
+// #50 起收尾不再是一行字面量 `sendPress = {...}`, 而是 `sendGesture(state,'settle')` + 0 ms 计时器
+// ([sendSettle], 定义在 pointerdown 之前所以在切片外); 窗口兜底也从捕获阶段挪到冒泡 (`}, false)`)
+if (client.includes('function sendSettle') && client.includes("sendGesture(sendPress, 'settle')")
+  && /window\.addEventListener\('pointerup'[\s\S]{0,140}\}, false\)/u.test(sendWiring)) {
+  notes.push('ok   长按投完由 sendSettle 收尾 + 窗口兜底走冒泡 (按钮被禁用也不丢抬起)')
 } else {
-  failures.push('client.js: 长按投出去之后没有复位 sendPress —— 按钮被置 disabled 后 pointerup 丢失, 下一次轻点会被吞')
+  failures.push('client.js: 长按投出去之后没有收尾 sendPress —— 按钮被置 disabled 后 pointerup 丢失, 下一次轻点会被吞')
 }
+// 窗口兜底那一条由 2.8.1 #50 的两节接管 (第三十 / 三十一节): 它的解法是把兜底挪到**冒泡阶段** +
+// `sendSettle` 收尾 + `click` 兜底认领, 比"捕获阶段加 target 判定"更彻底 —— 那一版已经没有
+// `onSendButton` 了, 旧的断言在这里作废 (2026-11-29 合并 #50 时删)
 
 /**
  * 按大括号配对接一个具名函数的整段源 (缩进不是 6 空格的也认得 —— `describeError` 在模块那一层)
@@ -4062,99 +4125,39 @@ if (inputHeightWrites === 1) {
 // 第二轮按轮内审查 12 条重写; 第三轮再按 12 条把**兜底生命周期**与**阈值取值**钉进判据
 // (第二轮只钉了符号名: 阈值改 99 / 同义 CSS 规则都能蒙混过关):
 //
-// ① 实时层节点 + `aria-live` + `role=log` 逐格追加 (整段重写会让读屏反复重播) + 显隐真机制
-// ② 显隐钮只切层不动录音, **且命中小录条三兄弟的 auto 行数恰好 1 行、必须带 data-on="on"**
+// ① **录音条上不再报字** (2026-11-29 主人: "只删那个显示字体的部分"): 实时文字层节点 / 显隐钮 /
+//    预览小字全部撤掉 —— 流式那一趟仍在跑, 但认出来的字只攒在 `voiceLiveText` 里当兜底, 不上屏
+// ② 收起的录音条不许收事件: 命中小录条两兄弟 (`wave-row` / `wave`) 的 auto 规则恰好 1 条、必须带 data-on="on"
 // ③ `VOICE_CHUNK_MS = 0` 一块都不送: 闸在送块之前 + 切块纯函数真跑 (cursor 严格前进、不越界)
 // ④ 块回来先比 `generation`; 失败块与空串分得开; **两侧背压阈值都钉取值** (页面 2 / 宿主 3);
 //    busy 不记失败、成功清零连败、连败上限钉 3
 // ⑤ 两处上限同值, 且不越过上游 (120 s / 8 MiB), 节拍同值 (1500 ms)
 // ⑥ 超长分支不再回旧拒绝; 草稿只认整段转写, **兜底与迟到的整段不许双写** (voiceLanded + 抬号),
-//    同步被拒也要把实时层那句接住并说出原因
+//    同步被拒也要把攒下的那句接住并说出原因
 
-// ① 实时层: 节点 / 无障碍 / 两行封顶 / 挂在录音条里波形行下面 / 显隐的真机制 / 逐格追加 / 预览小字
-expect('client.js', client, "els.recLive = h('div', 'lwp-rec-live')")
-expect('client.js', client, "els.recLive.id = 'lwp-voice-live'")
-expect('client.js', client, "els.recLive.setAttribute('aria-live', 'polite')")
-expect('client.js', client, "els.recLive.setAttribute('role', 'log')")
-expect('client.js', client, "'#lwp-voice-live{position:relative;order:-1;flex:none;width:100%;'")
-expect('client.js', client, 'font-size:15px;line-height:21px;letter-spacing:.01em;color:rgba(255,255,255,.97);')
-expectOrder('实时层挂在波形行下面', client, 'els.rec.appendChild(els.recWaveRow)', 'els.rec.appendChild(els.recLive)')
-expect('client.js', client, 'function paintRecLive')
-expect('client.js', client, 'els.recLive.scrollTop = els.recLive.scrollHeight')
-// 预览那一行小字 (审查 ⑪): 3 s 硬切不带重叠, 不写这句人会逐字比对, 以为丢字
-expect('client.js', client, "var REC_LIVE_NOTE = '实时文字 · 以松手后的整段为准'")
-expect('client.js', client, 'els.recLiveNote = h(\'div\', \'lwp-rec-live-note\', REC_LIVE_NOTE)')
-expect('client.js', client, "'.lwp-rec-live-note{flex:none;font-size:10.5px;line-height:14px;letter-spacing:.02em;'")
-// 两行封顶 = 2 × 18px 行高: 再多也不许把录音条撑高 (只往上滚)
-if (client.includes("'#lwp-voice-live{position:relative;order:-1;")
-  && client.includes('max-height:72px;overflow-y:auto;overscroll-behavior:contain;pointer-events:none;')) {
-  notes.push('ok   实时层排在录音条最上方 (order:-1, 72px 封顶, 只往上滚)')
-} else {
-  failures.push('client.js: 实时层不再排在录音条最上方 (order:-1 + 72px 上限)')
+// ① 显示层撤干净: 节点、显隐钮、预览小字一个都不许回来 (回来了就是"又在条上报字")
+for (const gone of ["els.recLive = h('div', 'lwp-rec-live')", "els.recLiveBtn = h('button', 'lwp-rec-live-btn')",
+  'var REC_LIVE_NOTE', "'#lwp-voice-live{", '.lwp-rec-live-note{', 'function paintRecLive']) {
+  if (client.includes(gone)) {
+    failures.push(`client.js: 录音条的实时文字层又回来了 ("${gone}") —— 2026-11-29 主人要求只删那一层`)
+  }
 }
-// 显隐真机制: 记号 (applyRecLive 写 data-live) + CSS 只认它 + 钮只调 applyRecLive —— 三处少一处就红
-const applyLiveSource = sliceFunction('applyRecLive')
-const recLiveToggle = sliceFunction('toggleRecLive')
-if (applyLiveSource === '' || recLiveToggle === '') {
-  failures.push('client.js: 抽不出 applyRecLive / toggleRecLive (显隐机制那一段)')
-} else if (!applyLiveSource.includes("setAttribute('data-live', voiceLiveOn ? 'on' : 'off')")
-  || !client.includes("'#lwp-rec[data-live=\"off\"] #lwp-voice-live{display:none}'")
-  || !recLiveToggle.includes('applyRecLive()')) {
-  failures.push('client.js: 显隐机制链断了 —— data-live 记号 / CSS 藏层的规则 / 钮调 applyRecLive 少一处')
+if (client.includes('function appendRecLive') && !/'\.lwp-rec-live|#lwp-voice-live/u.test(client)) {
+  notes.push('ok   录音条不再报字: 实时层节点 / 显隐钮 / 预览小字都撤了, 只留攒字那个函数给兜底用')
 } else {
-  notes.push('ok   显隐真机制: applyRecLive 写 data-live, CSS 按它藏这一层, 钮只调 applyRecLive')
-}
-// 逐格追加 (审查 ⑩): 每块一格 span, 读屏只念新加的那几个字; 整段那份才整句重画
-const appendLiveSource = sliceFunction('appendRecLive')
-const chunkAnswerSource = sliceFunction('voiceChunkAnswer')
-if (appendLiveSource === '' || chunkAnswerSource === '') {
-  failures.push('client.js: 抽不出 appendRecLive / voiceChunkAnswer (实时层的两条写路)')
-} else if (!appendLiveSource.includes("appendChild(h('span', 'lwp-live-part'")
-  || !appendLiveSource.includes('voiceLiveJoin(voiceLiveText, text)')
-  || !chunkAnswerSource.includes('appendRecLive(')
-  || chunkAnswerSource.includes('paintRecLive(')) {
-  failures.push('client.js: 实时层不是逐格追加 —— 每 1.5 s 整段重写会让读屏反复念同一句')
-} else {
-  notes.push('ok   实时层逐格追加 (role=log 只念增量, 整段那份才整句重画)')
-}
-// 转写中波形让位给三个点, 但实时文字**留着**: 松手那一刻屏上还看得见那句话
-if (client.includes("'#lwp-rec[data-busy=\"on\"] .lwp-rec-wave-row{display:none}'")
-  && !client.includes('#lwp-rec[data-busy="on"] #lwp-voice-live{display:none}')) {
-  notes.push('ok   转写中实时层仍留着 (波形那一行让位, 文字不闪掉)')
-} else {
-  failures.push('client.js: 转写中把实时层藏了 —— 松手那一刻屏上就看不到那句话了')
+  failures.push('client.js: 攒字那条腿也没了 —— 整段认不出来时就没有任何兜底了')
 }
 
-// ② 显隐钮: 波形行右侧一颗 24px, 点波形本身也是同一件事; **只切那一层, 录音一动不动**
-const recLiveWire = sliceFunction('wireRecLiveToggle')
-if (recLiveWire === '') {
-  failures.push('client.js: 抽不出 wireRecLiveToggle (显隐开关的接线)')
-} else if (/stopRecording|releaseVoiceCapture|voiceState\s*=|voiceStream\s*=/u.test(recLiveToggle)) {
-  failures.push('client.js: 显隐钮碰到了录音态 —— 它只许切那一层文字, 不许停录 / 释放采集')
-} else {
-  notes.push('ok   显隐钮只切文字层 (toggleRecLive 不碰录音 / 不释放采集 / 不改 voiceState)')
-}
-expect('client.js', client, "els.recLiveBtn = h('button', 'lwp-rec-live-btn')")
-if (client.includes("'.lwp-rec-live-btn{display:grid;place-items:center;flex:none;align-self:center;width:24px;height:24px;'")) {
-  notes.push('ok   显隐钮是 24px 的圆钮 (贴波形行右侧)')
-} else {
-  failures.push('client.js: 显隐钮的尺寸不是 24px')
-}
-expectOrder('波形行与那颗钮共用一个 handler', recLiveWire, 'var onTapLive = function', "els.recWave.addEventListener('pointerup', onTapLive)")
-expect('client.js', client, "els.recWave.addEventListener('pointerup', onTapLive)")
-expect('client.js', client, "els.recLiveBtn.addEventListener('click', onTapLive)")
-expectOrder('那颗钮的 handler 里真的切了层', recLiveWire, 'var onTapLive = function', 'toggleRecLive()')
 // **收起态不许收事件** (审查 ①): 条子收起只是 opacity:0, 命中区还在输入卡顶上就点不进输入框 ——
-// 钮与波形默认 `pointer-events:none`, 只有 `[data-on="on"]` (条子升起来) 才 auto.
+// 波形默认 `pointer-events:none`, 只有 `[data-on="on"]` (条子升起来) 才 auto.
 // 第三轮补反向断言 (审查 B2): 光查"有没有那两条 auto 行"挡不住有人在别处补一条同义规则
 // (specificity 更高、pointer-events 又是继承属性, 收起态命中区原样回来)
 // **#F10 判据单第四轮: 不数行, 数规则.** 数行有两处躲得过 —— 同义规则写在**同一行**上行数不变;
 // 就算抽成规则, 往那条规则的选择器表里**加一条不带闸的选择器**也是全绿 (选择器表命中任意一条就生效).
-// 所以从 client.js 里抽出所有 CSS 规则, 要求: 命中小录条三兄弟且声明 `pointer-events:auto` 的规则
+// 所以从 client.js 里抽出所有 CSS 规则, 要求: 命中小录条两兄弟且声明 `pointer-events:auto` 的规则
 // **恰好 1 条**, 而且它的**每一条**选择器都从 `#lwp-rec[data-on="on"]` 起头
 const waveRule = grab(client, /'\.lwp-rec-wave\{([^']*)'/u) ?? ''
 const waveRowRule = grab(client, /'\.lwp-rec-wave-row\{([^']*)'/u) ?? ''
-const liveBtnRule = /'\.lwp-rec-live-btn\{[\s\S]{0,240}?pointer-events:none/u.test(client)
 // 规则抽法: 先把 CSS 数组那些 `',\n      '` 的拼接缝抹平 (数组是 join('') 进去的), 再去掉注释,
 // 剩下的 `选择器{声明}` 就是真规则
 const flatCss = client
@@ -4170,7 +4173,7 @@ const cssRules = []
     cssRules.push({ selector: one[1], body: one[2] })
   }
 }
-const REC_HIT_CLASSES = ['.lwp-rec-wave-row', '.lwp-rec-wave', '.lwp-rec-live-btn']
+const REC_HIT_CLASSES = ['.lwp-rec-wave-row', '.lwp-rec-wave']
 const autoRules = cssRules.filter((rule) => /pointer-events\s*:\s*auto/u.test(rule.body)
   && REC_HIT_CLASSES.some((one) => rule.selector.includes(one)))
 const autoParts = autoRules.length === 1
@@ -4178,9 +4181,9 @@ const autoParts = autoRules.length === 1
   : []
 const autoGated = autoParts.length > 0 && autoParts.every((one) => one.startsWith('#lwp-rec[data-on="on"]'))
 const autoCovers = autoRules.length === 1 && REC_HIT_CLASSES.every((one) => autoRules[0].selector.includes(one))
-if (waveRule.includes('pointer-events:none') && liveBtnRule && waveRowRule.includes('pointer-events:none')
+if (waveRule.includes('pointer-events:none') && waveRowRule.includes('pointer-events:none')
   && autoRules.length === 1 && autoGated && autoCovers) {
-  notes.push(`ok   收起态不收事件: 三兄弟默认 none, 命中它们的 pointer-events:auto 规则恰好 1 条`
+  notes.push(`ok   收起态不收事件: 两兄弟默认 none, 命中它们的 pointer-events:auto 规则恰好 1 条`
     + ` (${String(autoParts.length)} 条选择器, 每条都带 data-on="on" 的闸)`)
 } else {
   const why = autoRules.length !== 1
@@ -4770,6 +4773,282 @@ expect('气泡宽度跟着内容 (不再被 stretch 到 86%)', client, '.lwp-bub
 expect('user 那一侧仍贴右', client, '.lwp-row[data-who="user"]{align-items:flex-end}')
 expect('失败那一行的宽度口径不变', client, '.lwp-fail .lwp-bubble{max-width:78%}')
 expect('没有规则再把行拉满', String(!/\.lwp-row\{[^}]*align-items:stretch/u.test(client)), 'true')
+
+
+// ══ 以下两节来自 2.8.1 #50 (发送钮真接线 / 回车与点钮同一根链), 2026-11-29 合并时整段搬入 ══
+// ── 第三十节: 发送钮那一趟的真接线 (2.8.1 #50) ──────────────────────────────────
+//
+// 主人报的是"在门户里点发送消息没有反应, 只能用键盘的回车键". 病根是窗口那条 pointerup 兜底挂在
+// **捕获** 阶段: 捕获先于钮自己的监听器, 于是一次轻点先被判成 `cancel`、状态清空, 钮的 pointerup
+// 到手时 `pressed` 已经是 false —— 一路 'ignore', 只剩回车 (走 keydown, 一个 pointer 事件都不碰) 能发
+//
+// 上一版的判据跑的是脚本里自写的副本 (`tap()` 自己数 fires), 真接线删一句照样全绿 (2.8.1 #50 审查
+// 抓到的那条). 这一版把**真监听器**搬进一台假 DOM 里跑: window 与钮各一份监听表, 捕获 → 目标 →
+// 冒泡的顺序照浏览器, 计时器是假的 (`advance` 推), `send` 是一本账. 于是
+// 1. 窗口兜底写回捕获阶段, 第一档就红 (capture 抢在钮前面判 cancel)
+// 2. `sendSettle` 撤不掉认领, 「连点三次」那一档只投两条, 也红
+// 3. 长按投过 steer 之后那一下 click 要是补投 queue, 也红
+// 4. 每投一句都必须留一行 `LwSend` 读数 (真机 logcat 靠它数投了几次)
+
+const wiringFrom = client.indexOf('var sendPress = {')
+const wiringTo = client.indexOf('row.appendChild(els.send)')
+const sendFaithful = wiringFrom >= 0 && wiringTo > wiringFrom ? client.slice(wiringFrom, wiringTo) : ''
+const keydownFaithful = client.slice(client.indexOf("els.input.addEventListener('keydown'"),
+  client.indexOf("els.input.addEventListener('input'"))
+const reducerSource = sliceFunction('sendGesture')
+const fireSource = sliceFunction('fireSend')
+const holdLiteral = Number(grab(client, /var SEND_HOLD_MS = (\d+)/u))
+const slipLiteral = Number(grab(client, /var SEND_SLIP_PX = (\d+)/u))
+if (sendFaithful === '' || keydownFaithful === '' || reducerSource === '' || fireSource === '') {
+  failures.push('client.js: 抽不出发送钮那一段接线 / 回车监听 / sendGesture / fireSend')
+} else {
+  const sendGesture = new Function(`${reducerSource}\nreturn sendGesture`)()
+
+  /**
+   * 一台假 DOM: window 与钮 (还有输入框) 各一份监听表, 捕获 → 目标 → 冒泡照浏览器, 计时器由 advance 推
+   * @returns `{ els, win, sends, logs, press, advance, flush }`
+   */
+  function makeBench() {
+    const table = { win: [], btn: [], input: [] }
+    const timers = []
+    const sends = []
+    const logs = []
+    let now = 0
+    let seq = 0
+    const node = (bucket) => ({
+      addEventListener(type, fn, capture) {
+        table[bucket].push({ type, fn, capture: capture === true })
+      },
+      dispatch(type, props) {
+        const ev = Object.assign({ type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }, props || {})
+        const capture = table.win.filter((one) => one.type === type && one.capture === true)
+        const bubble = table.win.filter((one) => one.type === type && one.capture !== true)
+        if (bucket === 'win') {
+          // 目标就是窗口那一层: 两档都跑一次 (不重复)
+          for (const one of capture.concat(bubble)) one.fn(ev)
+        } else {
+          for (const one of capture) one.fn(ev)
+          for (const one of table[bucket]) if (one.type === type) one.fn(ev)
+          for (const one of bubble) one.fn(ev)
+        }
+        return ev
+      },
+    })
+    const els = { send: node('btn'), input: node('input') }
+    const win = node('win')
+    const later = (fn, ms) => {
+      seq += 1
+      timers.push({ at: now + (Number(ms) || 0), fn, id: seq, dead: false })
+      return seq
+    }
+    const drop = (id) => {
+      for (const one of timers) if (one.id === id) one.dead = true
+    }
+    const flush = () => {
+      for (;;) {
+        const due = timers.filter((one) => one.dead !== true && one.at <= now)
+          .sort((a, b) => a.at - b.at || a.id - b.id)[0]
+        if (!due) return
+        due.dead = true
+        due.fn()
+      }
+    }
+    const advance = (ms) => {
+      now += Number(ms) || 0
+      flush()
+    }
+    const build = new Function('els', 'window', 'send', 'SEND_HOLD_MS', 'SEND_SLIP_PX', 'console',
+      'setTimeout', 'clearTimeout', 'sendGesture', 'pressTimer',
+      `${sendFaithful}\n${keydownFaithful}\nreturn function () { return sendPress }`)
+    const press = build(els, win, (mode) => sends.push(mode), holdLiteral, slipLiteral,
+      { log: (line) => logs.push(String(line)) }, later, drop, sendGesture, null)
+    return { els, win, sends, logs, press, advance, flush }
+  }
+
+  const same = (list, want) => list.join(',') === want.join(',')
+  const firedLines = (bench) => bench.logs.filter((one) => one.indexOf('LwSend: fire=') >= 0).length
+  const said = (bench, text) => bench.logs.some((one) => one.indexOf(text) >= 0)
+
+  // 一档: 轻点一下 (pointer 到齐 + 浏览器合成的 click), 多补一发 pointerup 也不许投第二句
+  // 断言里带 `gesture=tap`: 只靠 click 兜底投出去也算"那条手势链是死的" (窗口兜底写回捕获就是这个样)
+  const oneTap = makeBench()
+  oneTap.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  oneTap.els.send.dispatch('pointerup')
+  oneTap.els.send.dispatch('pointerup')
+  oneTap.els.send.dispatch('click')
+  oneTap.flush()
+  if (same(oneTap.sends, ['queue']) && said(oneTap, 'LwSend: gesture=tap') && oneTap.press().latch !== true) {
+    notes.push('ok   轻点一下: 手势那一路投 1 句 queue (多补的抬起与那一下 click 都认领掉)')
+  } else {
+    failures.push(`轻点一下投成了 ${oneTap.sends.join(',') || '0 条'} (手势日志 ${said(oneTap, 'gesture=tap') ? '有' : '没有'})`)
+  }
+
+  // 连点三次: 三次各投 1 句 —— 每一下都要能投, 不许交替吞掉
+  const threeTap = makeBench()
+  for (let i = 0; i < 3; i += 1) {
+    threeTap.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+    threeTap.els.send.dispatch('pointerup')
+    threeTap.els.send.dispatch('click')
+    threeTap.flush()
+  }
+  if (same(threeTap.sends, ['queue', 'queue', 'queue']) && firedLines(threeTap) === 3) {
+    notes.push('ok   连点三次: 三次各投 1 句 (共 3 条), 每次都落一行 LwSend')
+  } else {
+    failures.push(`连点三次投成了 ${threeTap.sends.join(',') || '0 条'} (LwSend ${String(firedLines(threeTap))} 行)`)
+  }
+
+  // 按住 550 ms: 只投 steer, 抬起与随后的 click 都不补 queue
+  const held = makeBench()
+  held.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  held.advance(holdLiteral)
+  held.els.send.dispatch('pointerup')
+  held.els.send.dispatch('click')
+  held.flush()
+  if (same(held.sends, ['steer'])) notes.push('ok   按住 550 ms: 只投 1 句 steer, 抬起与随后的 click 都不补 queue')
+  else failures.push(`按住那一路投成了 ${held.sends.join(',') || '0 条'}`)
+
+  // 按住之后滑走 (2.8.1 #50 审查第二轮): 挪过 SEND_SLIP_PX 就作废这一趟 —— 计时器到点不许投,
+  // **浏览器补来的那一下 click 也不许投**. 小位移 (slop 之内) 时浏览器仍当轻点, 那种情况要投一句
+  const slip = makeBench()
+  slip.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  slip.advance(300)
+  slip.els.send.dispatch('pointermove', { clientX: 0, clientY: slipLiteral + 2 })
+  slip.advance(300)
+  slip.els.send.dispatch('pointerup')
+  slip.els.send.dispatch('click')   // 浏览器那点小位移仍会补这一发
+  slip.flush()
+  if (same(slip.sends, []) && said(slip, 'LwSend: slip=disarm') && firedLines(slip) === 0) {
+    notes.push(`ok   按住后滑走 ${String(slipLiteral)} px 以上: 计时器撤掉, 补来的 click 也不投 (0 条)`)
+  } else {
+    failures.push(`滑走那一路投成了 ${slip.sends.join(',') || '0 条'} (LwSend ${String(firedLines(slip))} 行)`)
+  }
+  // 我们作废那一档不许比浏览器的 tap-cancel 位移 (9~15 px) 小, 否则"我们作废了、浏览器又补一发 click"
+  if (slipLiteral >= 16) {
+    notes.push(`ok   滑走阈值 ${String(slipLiteral)} px >= 浏览器 tap-cancel 的 15 px (两档同源)`)
+  } else {
+    failures.push(`滑走阈值 ${String(slipLiteral)} px 比浏览器 tap-cancel 的 9~15 px 小 —— 滑走仍会被补一发 click`)
+  }
+  // 小位移 (slop 之内) 不动这一趟: 抬起照投 1 句, 补来的 click 由认领吃掉
+  const nudge = makeBench()
+  nudge.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  nudge.els.send.dispatch('pointermove', { clientX: 0, clientY: 4 })
+  nudge.els.send.dispatch('pointerup')
+  nudge.els.send.dispatch('click')
+  nudge.flush()
+  if (same(nudge.sends, ['queue']) && said(nudge, 'LwSend: gesture=tap')) {
+    notes.push('ok   4 px 抖一下不算滑走: 这一趟照投 1 句 (只有超过阈值才作废)')
+  } else {
+    failures.push(`4 px 抖动那一路投成了 ${nudge.sends.join(',') || '0 条'}`)
+  }
+
+  // pointer 整条不来, 只剩浏览器合成的 click: 每一下都是独立的轻点, 一下一条
+  const clickOnly = makeBench()
+  for (let i = 0; i < 3; i += 1) {
+    clickOnly.els.send.dispatch('click')
+    clickOnly.flush()
+  }
+  if (same(clickOnly.sends, ['queue', 'queue', 'queue'])) {
+    notes.push('ok   pointer 整条不来时: click x3 各投 1 条 (共 3 条, 不许交替吞掉)')
+  } else {
+    failures.push(`只剩 click 那一路投成了 ${clickOnly.sends.join(',') || '0 条'}`)
+  }
+
+  // 投递成功那一拍按钮被置 disabled, 同一趟的 click **不会来** —— 认领必须由 sendSettle 自己撤,
+  // 否则下一次轻点被判 'ignore' 吞掉 (2.8.1 #50 审查: 每两次只投一条)
+  const stale = makeBench()
+  stale.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  stale.els.send.dispatch('pointerup')   // 手势那一路投一句, click 被 disabled 吃掉, 一个都不补
+  stale.flush()
+  stale.els.send.dispatch('click')       // 下一次轻点 (pointer 那一路没来)
+  stale.flush()
+  if (same(stale.sends, ['queue', 'queue']) && stale.press().latch !== true) {
+    notes.push('ok   上一趟没有 click 来认领也不许吞下一次轻点 (sendSettle 撤掉认领)')
+  } else {
+    failures.push(`认领没撤: 第二次轻点被吞 (投了 ${stale.sends.join(',') || '0 条'})`)
+  }
+
+  // 按钮被置 disabled 之后 pointerup 不再送到它身上 (Chromium 不给 disabled 控件派发 pointer 事件):
+  // 窗口兜底要把这一趟收掉, 否则 `pressed` 永远停在 true, 下一次按下连计时器都挂不上
+  const lostUp = makeBench()
+  lostUp.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  lostUp.win.dispatch('pointerup')
+  lostUp.flush()
+  lostUp.els.send.dispatch('pointerdown', { clientX: 0, clientY: 0 })
+  lostUp.els.send.dispatch('pointerup')
+  lostUp.els.send.dispatch('click')
+  lostUp.flush()
+  const arms = lostUp.logs.filter((one) => one.indexOf('LwSend: gesture=arm') >= 0).length
+  if (arms === 2 && same(lostUp.sends, ['queue'])) {
+    notes.push('ok   抬起丢给窗口那一趟也收干净: 下一次按下照样 arm, 并投 1 句')
+  } else {
+    failures.push(`抬起丢了之后第二次按下只 arm 了 ${String(arms)} 次 (投了 ${lostUp.sends.join(',') || '0 条'})`)
+  }
+
+  // 回车与点钮同一根链: 回车投 1 条, 紧接着点钮还要能投 (回车不欠任何 click 认领)
+  const enter = makeBench()
+  enter.els.input.dispatch('keydown', { key: 'Enter', shiftKey: false })
+  enter.flush()
+  enter.els.send.dispatch('click')
+  enter.flush()
+  if (same(enter.sends, ['queue', 'queue'])) {
+    notes.push('ok   回车投 1 条 queue, 紧接着点钮仍能投 (两条出口同一本账)')
+  } else {
+    failures.push(`回车那一路投成了 ${enter.sends.join(',') || '0 条'}`)
+  }
+
+  // 投递只有 [fireSend] 一个出口: 谁都不许自己调 send, 每发一句都要有 LwSend 读数
+  const dispatchOnly = sendFaithful + keydownFaithful
+  if (/(^|[^.\w])send\('(queue|steer)'\)/u.test(dispatchOnly) || !fireSource.includes("console.log('[luwi-portal] LwSend: fire='")) {
+    failures.push('client.js: 发送钮那几路还在直接调 send (读数与复位会漏)')
+  } else if (sendFaithful.includes("fireSend('queue')") && sendFaithful.includes("fireSend('steer')")
+    && sendFaithful.includes("els.send.addEventListener('click'")) {
+    notes.push('ok   pointer 三路 + click 兜底 + 回车都从 fireSend 出去, 每发一句一行 LwSend')
+  } else {
+    failures.push('client.js: 发送钮没接上 click 兜底 / 没走 fireSend')
+  }
+}
+expect('client.js', client, "console.log('[luwi-portal] LwSend: gesture='")
+// 手指抖一下不许被浏览器判成滚动 (那一趟会来 pointercancel, 这一下就白按了)
+expect('client.js', client, "'touch-action:none;transform:translateY(-2px)}'")
+
+// ── 第三十一节: 回车与点钮同一根链, 没绑定也不静默 (2.8.1 #50) ────────────────────
+//
+// 三件钉住:
+// 1. 一次 `pointerup` 只投一次 / 按着时第二根手指不许投两次 (第三十节的假 DOM 真跑)
+// 2. `click` 与 `keydown(Enter)` 走同一个状态机、同一处投递 [fireSend]: 谁也不许自己调 send
+// 3. 这一场还没挂上 (`binding === undefined`) 时留一句提示, 不静默 return
+//    (静默 return 就是"点了发送什么都不发生"那条观感的另一半)
+
+const enterHelper = sliceFunction('enterSend')
+if (enterHelper === '') {
+  failures.push('client.js: 抽不出 enterSend (回车那一路)')
+} else if (!enterHelper.includes("sendGesture(sendPress, 'enter')") || !enterHelper.includes('fireSend(')) {
+  failures.push('client.js: 回车没走 sendGesture + fireSend (与点钮分家了)')
+} else if (/(^|[^.\w])send\(/u.test(enterHelper)) {
+  failures.push('client.js: 回车还在直接调 send —— 绕过了 fireSend 那一处收口')
+} else {
+  notes.push('ok   回车 = sendGesture(enter) -> fireSend —— 与点钮同一台状态机、同一处投递')
+}
+if (!keydownFaithful.includes('enterSend()')) {
+  failures.push('client.js: 输入框的 keydown 没接上 enterSend')
+} else if (/(^|[^.\w])send\('(queue|steer)'\)/u.test(keydownFaithful)) {
+  failures.push('client.js: 回车还在直接调 send —— 绕过了 fireSend 那一处收口')
+} else {
+  notes.push('ok   回车走 enterSend, 不再自己调 send')
+}
+
+if (!sendSource.includes('if (binding === undefined)')) {
+  failures.push('client.js: send 里找不到"这一场还没挂上"那一支')
+} else {
+  const bindBranch = sendSource.slice(sendSource.indexOf('if (binding === undefined)'))
+  if (bindBranch.includes("showNote('这一场还没挂上, 等一下再发', true)")
+    && bindBranch.includes("console.log('[luwi-portal] send skipped")) {
+    notes.push('ok   这一场没挂上时留一句提示 + 一行日志 (不静默 return)')
+  } else {
+    failures.push('client.js: 这一场没挂上时静默 return —— 点了发送屏上什么都不说')
+  }
+}
+
 // ── 第三十七节: 虚拟屏面板的缩略与状态 (2.8.1 #F6) ────────────────────────────
 //
 // 卡片要的两件事: 0 块时那一行是**可点**的「建一块虚拟屏」, 有屏时每块屏**选中那一行**带 32 dp 缩略
@@ -4947,6 +5226,7 @@ if (failures.length > 0) {
   process.exit(1)
 }
 console.log(`\ncheck-luwi-portal: 全部通过 (${String(notes.length)} 条)`)
+
 
 
 

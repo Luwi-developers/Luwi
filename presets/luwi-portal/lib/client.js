@@ -167,14 +167,9 @@ window.__ModuleLoader__.load({
     var TERMINAL_GATE_GRACE_MS = 3000
     /** 电脑那几场会话的 cwd 的根 (`$DSH_HOME/lw/peer-workspaces`), 由原生报上来 */
     var TERMINAL_ROOT_KEY = 'shadowRoot'
-    /**
-     * 进终端时"最近那一场"的窗口 = 1 小时 (2026-11-21 主人: "进入终端时打开1h内最近终端对话, 没有要新建")
-     *
-     * 只决定**自动**落哪一场: 窗口外的那几场仍在终端历史里, 点一下照样接着聊
-     */
-    var TERMINAL_RECENT_MS = 60 * 60 * 1000
-    /** 自动进终端那一趟之间至少隔这么久 (建不出来时别每个探测拍都重试一趟, 新建那条一等就是 10 秒) */
-    var TERMINAL_ENTER_COOLDOWN_MS = 20 * 1000
+    // 2026-11-29: "进终端时打开 1h 内最近那一场"与"进终端先预开一场"两条都撤了 —— 主人:
+    // "没有发消息就不算新开一场, 只有发了消息才算真正新建会话". 于是终端里没有自动落场这一步,
+    // 第一句发出时才建场 (见 [send] 与 [terminalNew] 的 `thenMode`)
     /**
      * 终端里"还没落到电脑那一场"时 `#lwp-flow` 的内容签名 (2026-11-21 主人: "进入终端时门户的对话仍显示在终端")
      *
@@ -492,24 +487,6 @@ window.__ModuleLoader__.load({
       '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">',
       '<path d="M8 3.2v9.4M4.2 8.8L8 12.6l3.8-3.8" stroke="currentColor" stroke-width="1.5"',
       ' stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    ].join('')
-
-    /**
-     * 实时文字层那颗显隐钮的两副形状 (2.8.1 #F10)
-     *
-     * 开 = 三行字 (说的话正在这层里长出来); 关 = 同一个字形加一道斜杠 —— 与头栏那颗喇叭
-     * "开加声波 / 关加斜杠" 同一套读法, 不另造形状
-     */
-    var LIVE_ON_ICON = [
-      '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">',
-      '<path d="M2.4 4.2h11.2M2.4 8h11.2M2.4 11.8h7.2" stroke="currentColor" stroke-width="1.4"',
-      ' stroke-linecap="round"/></svg>',
-    ].join('')
-    var LIVE_OFF_ICON = [
-      '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">',
-      '<path d="M2.4 4.2h11.2M2.4 8h11.2M2.4 11.8h7.2" stroke="currentColor" stroke-width="1.4"',
-      ' stroke-linecap="round"/>',
-      '<path d="M3 13L13 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
     ].join('')
 
     /** 发送钮的两副面孔: 箭头与转圈 (dsh 的 `.primary` 用的就是这两条 path) */
@@ -1261,9 +1238,14 @@ window.__ModuleLoader__.load({
       'background:var(--dsw-alias-button-contrast-fill,rgba(15,23,42,.62));color:#fff;cursor:pointer}',
       '.lwp-attach-thumb[data-state="reading"] .lwp-attach-x{opacity:.5}',
       // 非图片文件: 一颗 chip (名字 + 大小 + 状态), 点一下撤掉
-      '#lwp-attach{font-size:12px;line-height:18px;padding:2px 10px;border-radius:999px;max-width:70vw;',
-      'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;',
+      '#lwp-attach{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:18px;',
+      'padding:2px 6px 2px 10px;border-radius:999px;max-width:70vw;cursor:pointer;',
       'color:var(--dsw-alias-label-secondary,#6b7280);background:rgba(15,23,42,.06)}',
+      '#lwp-attach .lwp-attach-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '#lwp-attach .lwp-attach-remove{flex:none;display:grid;place-items:center;width:16px;height:16px;',
+      'border:0;border-radius:50%;padding:0;background:transparent;color:inherit;opacity:.7;',
+      'font:inherit;font-size:13px;line-height:1}',
+      '@media (hover:hover){#lwp-attach .lwp-attach-remove:hover{opacity:1;background:rgba(15,23,42,.1)}}',
       '#lwp-attach[data-state="ready"]{color:var(--dsw-alias-state-business-primary,#3964fe);',
       'background:rgba(57,100,254,.12)}',
       '#lwp-attach[data-state="error"]{color:var(--dsw-alias-state-error-primary,#b91c1c);',
@@ -1342,9 +1324,15 @@ window.__ModuleLoader__.load({
       '@media (hover:hover){#lwp-preview .lwp-preview-close:hover{background:var(--dsw-alias-interactive-bg-hover)}}',
       '#lwp-preview .lwp-preview-body{flex:1;min-height:0;overflow:auto;padding:0 18px 16px}',
       // 图: 窗是固定大小的, 图就在那一块里居中 (不贴顶、也不把窗撑高)
-      '#lwp-preview .lwp-preview-body[data-kind="image"]{display:flex;align-items:center;',
-      'justify-content:center;padding:0 18px 18px}',
+      // **下面再跟一行详情** (2026-11-29 主人: 点待发里那张图要"图片详细弹窗"): 尺寸 · 大小,
+      // 于是改成竖排 —— figure 吃掉剩余高度, 图在 figure 里居中, 详情钉在底下
+      '#lwp-preview .lwp-preview-body[data-kind="image"]{display:flex;flex-direction:column;',
+      'align-items:stretch;gap:10px;padding:0 18px 18px}',
+      '#lwp-preview .lwp-preview-figure{flex:1;min-height:0;display:flex;align-items:center;',
+      'justify-content:center}',
+      '#lwp-preview .lwp-preview-body[data-kind="image"] .lwp-preview-note{flex:none;text-align:center}',
       '#lwp-preview .lwp-preview-body img{display:block;max-width:100%;max-height:100%;margin:0 auto;border-radius:12px}',
+      '#lwp-preview .lwp-preview-figure img{max-height:100%}',
       '#lwp-preview .lwp-preview-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;',
       'font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--dsw-alias-label-primary)}',
       '#lwp-preview .lwp-preview-note{font-size:12px;line-height:1.7;color:var(--dsw-alias-label-caption)}',
@@ -1510,36 +1498,14 @@ window.__ModuleLoader__.load({
       '#lwp-rec-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;',
       'height:20px}',
       '#lwp-rec[data-busy="on"] .lwp-rec-wave{opacity:0;height:0;flex:none}',
-      // 实时文字层 (2.8.1 #F10; 2026-11-27 主人: "语音输入出现的字应当显示在上方")
-      // **浮在录音条上方的一层**, 不再挤在贴底那条里: `position:fixed` 自己定位, 与录音条的高度无关,
-      // `--lwp-live-bottom` 由 [showRecPanel] 按录音条实测顶边写进来 (条高随输入卡变, 写死会叠在一起)
-      '#lwp-voice-live{position:relative;order:-1;flex:none;width:100%;',
-      'max-height:72px;overflow-y:auto;overscroll-behavior:contain;pointer-events:none;',
-      'padding:2px 2px 4px;background:transparent;',
-      'backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);',
-      'text-shadow:0 1px 2px rgba(0,0,0,.28);',
-      'font-size:15px;line-height:21px;letter-spacing:.01em;color:rgba(255,255,255,.97);',
-      'transition:opacity .16s ease}',
-      '#lwp-voice-live:empty{display:none}',
-      // 一行小字: 这一层是预览, 以松手后的整段为准 (不说的话人会以为是最终结果)
-      '.lwp-rec-live-note{flex:none;font-size:10.5px;line-height:14px;letter-spacing:.02em;',
-      'color:rgba(255,255,255,.62);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-      '#lwp-rec[data-live="off"] .lwp-rec-live-note{display:none}',
-      '#lwp-voice-live .lwp-live-part{display:inline}',
-      '#lwp-rec[data-live="off"] #lwp-voice-live{display:none}',
-      // 波形那一行自带一颗 24px 显隐钮; 行与钮只在**条子升起来**时收事件 —— 收起态整条只是
-      // opacity:0 (仍占位置), 那时候还收事件就是一条隐形命中区横在输入卡顶上 (点不进输入框)
+      // 波形那一行 (2026-11-29 拆掉实时文字层之后, 这一行只剩波形; 显隐钮与那层字一起撤了)
+      // 行只在**条子升起来**时收事件 —— 收起态整条只是 opacity:0 (仍占位置), 那时候还收事件就是
+      // 一条隐形命中区横在输入卡顶上 (点不进输入框)
       '.lwp-rec-wave-row{display:flex;align-items:stretch;gap:8px;flex:1;min-height:24px;pointer-events:none}',
-      '.lwp-rec-live-btn{display:grid;place-items:center;flex:none;align-self:center;width:24px;height:24px;',
-      'padding:0;border:0;border-radius:999px;background:rgba(255,255,255,.16);color:rgba(255,255,255,.96);',
-      'pointer-events:none;cursor:pointer;transition:opacity .16s ease,background .16s ease}',
       // **只有条子升起来才收事件**: 收起态只是 opacity:0 (还占着位置), 那时候也收事件就是一条
       // 隐形命中区横在输入卡顶上 —— 点不进输入框, 长按也开不了录音 (2026-11-27 审查 ①)
-      '#lwp-rec[data-on="on"] .lwp-rec-wave-row,#lwp-rec[data-on="on"] .lwp-rec-wave,',
-      '#lwp-rec[data-on="on"] .lwp-rec-live-btn{pointer-events:auto}',
-      '@media (hover:hover){.lwp-rec-live-btn:hover{background:rgba(255,255,255,.26)}}',
-      '#lwp-rec[data-live="off"] .lwp-rec-live-btn{opacity:.6}',
-      // 转写中: 波形那一行让位给三个点, 实时文字**留着** —— 松手那一刻屏上与草稿里是同一句, 人看得见
+      '#lwp-rec[data-on="on"] .lwp-rec-wave-row,#lwp-rec[data-on="on"] .lwp-rec-wave{pointer-events:auto}',
+      // 转写中: 波形那一行让位给三个点
       '#lwp-rec[data-busy="on"] .lwp-rec-wave-row{display:none}',
       // 红点归动画管 (`animation` 会盖住普通的 `opacity`), 所以要连 animation 一起停
       '#lwp-rec[data-busy="on"] .lwp-rec-dot{animation:none;opacity:0}',
@@ -1607,7 +1573,8 @@ window.__ModuleLoader__.load({
       '#lwp-send{display:grid;place-items:center;flex:none;width:34px;height:34px;border:0;',
       'border-radius:999px;background:var(--dsw-alias-button-info-fill,#3964fe);color:#fff;',
       'font:inherit;font-size:13px;cursor:pointer;transition:background-color .1s ease;',
-      'transform:translateY(-2px)}',
+      // 2.8.1 #50: 手指抖一下不该被浏览器判成页面滚动 (那一趟会来一发 pointercancel, 这一下就白按了)
+      'touch-action:none;transform:translateY(-2px)}',
       '@media (hover:hover){#lwp-send:hover:not(:disabled){background:var(--dsw-alias-button-info-hover,#4a72fe)}}',
       '#lwp-send:disabled{opacity:.4;cursor:default}',
       '#lwp-send .lwp-spin{animation:lwp-send-spin .8s linear infinite}',
@@ -1757,8 +1724,6 @@ window.__ModuleLoader__.load({
       var terminalGateTimer = null
       /** 进终端之前那一场 (`{id}`), 退出回它; 也写进 `TERMINAL_KEY` 的 `back`, 页面重载之后回得去 */
       var terminalReturn = null
-      /** 上一次自动进终端 (挑场或新建) 的时刻: 冷却用, 见 [TERMINAL_ENTER_COOLDOWN_MS] */
-      var terminalAutoAt = 0
       /** 上一句"终端里出了什么事"是什么时候 / 说的是哪一句: 同一句一分钟最多说一次, 换一句就当场说 */
       var terminalNotedAt = 0
       var terminalNotedKey = ''
@@ -2010,6 +1975,15 @@ window.__ModuleLoader__.load({
       var sendFails = []
       /** 发送钮按住多久算长按 (长按 = steer, 轻点 = queue; 见 [sendGesture]) */
       var SEND_HOLD_MS = 550
+      /**
+       * 按住之后挪过这么多 px 就当"这不是点按 / 不是按住发送", 这一趟作废
+       *
+       * **不许比浏览器的 tap-cancel 位移小** (实测 9~15 px): 比它小的话, 位移落在两者之间时我们作废、
+       * 浏览器仍当轻点并补一发 `click`, 那一发就又会投一句 —— 症状正是"按住滑走照样发出去".
+       * 定在 16 px (≥ 15) 之后两档同源: 我们作废 ⇒ 浏览器也不会给 click; 我们没作废 ⇒ 它给的
+       * click 本来就算一次轻点 (2.8.1 #50 审查第二轮)
+       */
+      var SEND_SLIP_PX = 16
       /**
        * 这一次投递还没落进 dsh 快照时, 屏上先占那一行 (2.8.1 #33)
        *
@@ -2452,6 +2426,9 @@ window.__ModuleLoader__.load({
           // "这一轮只在后台说了话"那一行是**画出来的** (2026-11-28 口径), 不在 dsh 的账里 ——
           // 抄进记录就撤不掉了 (换回来还挂着一条本轮的说明)
           if (one.who === 'note') continue
+          // 电脑那头补进来的正文 (2026-11-29) 也不抄: 它是按 cwd 现算的, 换回那一场会重新生成
+          // (身份稳定, 不会缺), 抄进记录反而会把它带到手机自己那一场上
+          if (one.peer === true) continue
           if (String(one.id || '').indexOf('sendfail\u0001') === 0) continue
           keep.push(one)
         }
@@ -3116,6 +3093,22 @@ window.__ModuleLoader__.load({
          * 却没说"的记号 (users 下标); -1 = 还没有 user 节点
          */
         var repliedOwner = -1
+        /**
+         * 这一场是不是电脑那一场 (2026-11-29): 电脑那一头不写 `lw/out`, 正文得从 assistant 节点补
+         *
+         * 判据只看 cwd 落在 `peer-workspaces` 底下 —— 那是插件为电脑场次建的投影工作区, 与"人在不在
+         * 终端页"无关 (门户里翻到那一场也该看得见那头答了什么)
+         */
+        var peerZone = false
+        try {
+          var zoneSnap = sessionsSnapshot()
+          var zoneRow = zoneSnap && zoneSnap.byId ? zoneSnap.byId[sessionId] : null
+          peerZone = !!(zoneRow && typeof zoneRow === 'object' && inPeerWorkspaces(zoneRow.cwd))
+        } catch (_noZone) {
+          peerZone = false
+        }
+        /** 电脑那头这一轮的正文 (2026-11-29): 先收着, 等看到这一轮有没有 `lw_say` 的行再决定补不补 */
+        var peerRows = []
         // 每画一次就报一行 (诊断用, 认的是"节点里到底有什么"): 档 / 节点种类 / 是否画正文
         try {
           var kinds = []
@@ -3174,6 +3167,31 @@ window.__ModuleLoader__.load({
             // **正文不画** (2026-11-28 口径): 只有 `lw_say` 写下的行才算她说的. 这里只记一笔"这一轮
             // dsh 那边确实有回答", 用来在"她一个字都没说"时给一行极淡的说明
             if (assistantSaid !== '') repliedOwner = users.length - 1
+            // 2026-11-29: **电脑那一场是例外** —— 手机这边这一页就是"手机管电脑"的远控终端, 那头
+            // 的回答由电脑产生, 电脑上没装 `lw_say`, 永远不会写 `lw/out`. 照 11-28 那条口径只画一行
+            // "这一轮只在后台说了话", 人就永远看不见电脑答了什么 (主人: "发送消息没有收到回复")
+            // 身份前缀 `peer` 与 `lw/out` 的 `out\1<seq>` 不撞, 换场后 [mergeTimeline] 也去得掉重
+            if (peerZone && assistantSaid !== '') {
+              var peerId = node.messageId
+              if (peerId === undefined || peerId === null || String(peerId) === '') {
+                peerId = node.seq === undefined || node.seq === null ? '' : 'seq:' + String(node.seq)
+              }
+              // 2026-11-30 (2.8.1 终端收发): 正文里的附件段也拆出来 —— 电脑那头发的图与文件
+              // 从前只能看到一行路径 (attach 恒为空), 拆了之后走 [buildRow] 里"话在上、图在下"
+              // 那一段, 与主人自己发过去的画法同一条
+              var peerSplit = splitAttach(assistantSaid)
+              peerRows.push({
+                who: 'assistant',
+                id: 'peer\u0001' + String(peerId),
+                time: node.time,
+                seq: node.seq,
+                kind: 'text',
+                text: peerSplit.main,
+                attach: peerSplit.names,
+                // 不是"她说的", 是电脑那头答的 (排障用, 气泡上不加字)
+                peer: true,
+              })
+            }
           } else if (node.kind === 'turn-error' || node.kind === 'error') {
             var reason = node.error || {}
             var message = reason.message || node.message || '本轮运行失败'
@@ -3212,6 +3230,19 @@ window.__ModuleLoader__.load({
           }
           rows.push(echoes[w])
         }
+        // 电脑那一头答的正文 (2026-11-29): **这一轮没有任何 `lw_say` 的行**才补
+        // 手机自己在影子根下也开过场 (终端里"新建一场与电脑连的对话"), 那一场走 `lw_say`, 再补一份
+        // 就是两条一模一样的气泡; 反过来电脑那一场永远没有 `lw/out` (电脑上没装 `lw_say`), 于是
+        // 11-28 那条"正文不进门户"的口径在这里等于让人永远看不见电脑答了什么
+        if (peerRows.length > 0) {
+          var spokeInOut = false
+          for (var so = 0; so < outLines.length; so += 1) {
+            if (Number(outLines[so].at) >= lastUserTime) spokeInOut = true
+          }
+          if (!spokeInOut) {
+            for (var pr = 0; pr < peerRows.length; pr += 1) rows.push(peerRows[pr])
+          }
+        }
         // **她没开口的轮次: 一行极淡的说明, 不画正文** (2026-11-28 口径)
         // 正文不是"她说的" —— 门户不再拿它冒充一句话 (旧行为见推送口径正本的 §二 2.2 表第 6 行):
         // 这一行只回答"是不是没回", 不是气泡、不写盘、不进 `carried`. 判据只在 `outState === 'ready'`
@@ -3225,6 +3256,10 @@ window.__ModuleLoader__.load({
           // 主动场投过来的那几句也算 (2026-11-12 #38)
           for (var z = 0; z < echoes.length; z += 1) {
             if (Number(echoes[z].time) >= lastUserTime) spoke = true
+          }
+          // 电脑那一头补进来的正文也算 (2026-11-29): 已经上屏了, 就不能再说"只在后台说了话"
+          for (var pq = 0; pq < rows.length; pq += 1) {
+            if (rows[pq].peer === true && Number(rows[pq].time) >= lastUserTime) spoke = true
           }
           if (!spoke) {
             extras.push({
@@ -3695,6 +3730,41 @@ window.__ModuleLoader__.load({
       /* ── 预览窗 (2026-11-09 主人: "点击文件名后弹出预览窗口, 和权限选择窗口一样大小") ─── */
 
       /**
+       * 预览窗里那张图 + 底下一行详情 (2026-11-29 主人: 点待发里那张图要"图片详细弹窗")
+       *
+       * 详情取**真读数**: 尺寸等 `onload` 读到 `naturalWidth` / `naturalHeight` 才写, 大小取宿主交回来
+       * 的字节数 (`sizeText`); 两样都取不到就留空行, 不编一个数字
+       * @param src 已经能直接塞进 `img.src` 的那串 (data URL 或 `/lw-out/...`)
+       * @param bytes 这一份的字节数 (0 = 不知道)
+       */
+      function showPreviewImage(src, bytes) {
+        var figure = h('div', 'lwp-preview-figure')
+        var shown = document.createElement('img')
+        shown.alt = ''
+        var note = h('div', 'lwp-preview-note', sizeText(bytes) === '' ? '正在取…' : sizeText(bytes))
+        shown.onload = function () {
+          var bits = []
+          if (shown.naturalWidth > 0) bits.push(shown.naturalWidth + '×' + shown.naturalHeight)
+          var size = sizeText(bytes)
+          if (size !== '') bits.push(size)
+          note.textContent = bits.join(' · ')
+        }
+        shown.onerror = function () {
+          els.previewBody.textContent = ''
+          els.previewBody.removeAttribute('data-kind')
+          els.previewBody.appendChild(h('div', 'lwp-preview-note', '这张图现在取不到'))
+        }
+        shown.src = src
+        figure.appendChild(shown)
+        els.previewBody.textContent = ''
+        els.previewBody.removeAttribute('data-kind')
+        els.previewBody.appendChild(figure)
+        els.previewBody.appendChild(note)
+        // 图在固定大小的窗里居中, 详情钉在底下 (样式见 data-kind="image" 那几条)
+        els.previewBody.setAttribute('data-kind', 'image')
+      }
+
+      /**
        * 打开预览
        *
        * 尺寸照 `ReadyPermissionsDialog` 那一窗: 居中 / 左右各留 20dp / 高封 78% / 遮罩 40% 黑,
@@ -3714,28 +3784,11 @@ window.__ModuleLoader__.load({
         // 上一份可能是 Office (那一档会改内边距); 换一档就把它摘掉
         els.previewBody.removeAttribute('data-kind')
         if (src !== '') {
-          var shown = document.createElement('img')
-          shown.alt = ''
-          shown.src = src
-          shown.onerror = function () {
-            els.previewBody.textContent = ''
-            els.previewBody.appendChild(h('div', 'lwp-preview-note', '这张图现在取不到'))
-          }
-          els.previewBody.appendChild(shown)
-          els.previewBody.setAttribute('data-kind', 'image')
+          showPreviewImage(src, bytes)
         } else if (rel === '') {
           els.previewBody.appendChild(h('div', 'lwp-preview-note', '这一份没有留下路径, 打不开'))
         } else if (isImageName(name)) {
-          var img = document.createElement('img')
-          img.alt = ''
-          img.src = '/lw-out/' + rel
-          img.onerror = function () {
-            els.previewBody.textContent = ''
-            els.previewBody.appendChild(h('div', 'lwp-preview-note', '这个文件现在取不到'))
-          }
-          els.previewBody.appendChild(img)
-          // 图在固定大小的窗里居中 (样式见 data-kind="image" 那一条)
-          els.previewBody.setAttribute('data-kind', 'image')
+          showPreviewImage('/lw-out/' + rel, bytes)
         } else if (isTextName(name)) {
           var note = h('div', 'lwp-preview-note', '正在取…')
           els.previewBody.appendChild(note)
@@ -4839,8 +4892,8 @@ window.__ModuleLoader__.load({
           notedOutFailed = false
         }
         // 终端里还没落到电脑那一场: 门户的对话一格都不上屏 (2026-11-21 主人原话) ——
-        // `openTerminal` 到 `terminalEnter` 落场之间有几百毫秒 (离线时是整个门牌期), 那一段 `sessionId`
-        // 还是门户那一场, 照常画就等于把"我的对话"贴在黑底上; 落到电脑那一场之后签名一变自己重画
+        // 从 `openTerminal` 到人打出第一句之间 `sessionId` 还是门户那一场 (2026-11-29 起不再预开一场),
+        // 照常画就等于把"我的对话"贴在黑底上; 落到电脑那一场之后签名一变自己重画
         if (terminalMode && !isTerminalSession(sessionId)) {
           if (flowSig !== TERMINAL_HIDDEN_SIG) {
             resetFlow()
@@ -5521,8 +5574,6 @@ window.__ModuleLoader__.load({
        * 而且兜底时要明说"这是实时层那句", 不许假装是整段的结果
        */
       var voiceLiveText = ''
-      /** 实时文字层现在露着没有 (点波形 / 那颗 24px 钮翻的就是它, 录音本身一动不动) */
-      var voiceLiveOn = true
       /** 宿主不认 `op=voice-chunk` 时置真: 这一趟退回"松手整段转写", 不再每 1.5 s 问一次 */
       var voiceStreamOff = false
       /**
@@ -5578,11 +5629,6 @@ window.__ModuleLoader__.load({
       var REC_HINT = '松手转写，上滑取消'
       var REC_HINT_CANCEL = '松开取消'
       var REC_HINT_BUSY = '正在转写…'
-      /**
-       * 实时层上面那行小字 (2026-11-27 审查 ⑪): 分块是**预览**, 3 s 那一刀也不带重叠 ——
-       * 不写这一句, 人会逐字比对, 然后以为松手之后丢了字
-       */
-      var REC_LIVE_NOTE = '实时文字 · 以松手后的整段为准'
       /** 上滑多少像素算取消 */
       var REC_CANCEL_PX = 56
       /** 录音条的高度 = 输入卡实测高 × 这个倍数 (主人 2026-11-20: "比输入框高1.5倍即可") */
@@ -5613,12 +5659,9 @@ window.__ModuleLoader__.load({
           els.rec.setAttribute('data-cancel', 'off')
           els.rec.setAttribute('data-busy', 'off')
         }
-        applyRecLive()
-        clearRecLive()
         if (root) root.setAttribute('data-rec', 'on')
         // 排查用: 条到底有没有被点亮 (真机「长按没反应」时先看这一行)
-        console.log('[luwi-portal] rec panel on=' + (els.rec ? els.rec.getAttribute('data-on') : 'none')
-          + ' live=' + (els.rec ? els.rec.getAttribute('data-live') : 'none'))
+        console.log('[luwi-portal] rec panel on=' + (els.rec ? els.rec.getAttribute('data-on') : 'none'))
         setRecHint(REC_HINT)
         paintRecTime()
         paintRecWave()
@@ -5670,73 +5713,13 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 实时文字层露着没有 (2.8.1 #F10)
-       *
-       * 只写一个记号 (`data-live`), 显隐全靠 CSS —— 录音态、计时、波形一个都不看它
-       */
-      function applyRecLive() {
-        if (!els.rec) return
-        els.rec.setAttribute('data-live', voiceLiveOn ? 'on' : 'off')
-        if (!els.recLiveBtn) return
-        var label = voiceLiveOn ? '隐藏实时文字' : '显示实时文字'
-        els.recLiveBtn.innerHTML = voiceLiveOn ? LIVE_ON_ICON : LIVE_OFF_ICON
-        els.recLiveBtn.setAttribute('aria-pressed', voiceLiveOn ? 'true' : 'false')
-        els.recLiveBtn.setAttribute('aria-label', label)
-        els.recLiveBtn.setAttribute('title', label)
       }
 
       /**
-       * 波形行那颗显隐钮 / 波形本身 (2026-11-20 的条 + 2.8.1 #F10 这颗钮走同一个 handler)
+       * 逐块把认出来的字攒进 `voiceLiveText` —— **不上屏** (2026-11-29 主人: 只删显示那一层)
        *
-       * **只切文字层**: 录音 / 计时 / 波形都不动, 抬手照旧落在输入框那一侧 (`stopPropagation`)
-       */
-      function toggleRecLive() {
-        voiceLiveOn = !voiceLiveOn
-        applyRecLive()
-      }
-
-      /** 波形行与那颗 24px 钮各挂一次: 点哪儿都是同一件事 */
-      function wireRecLiveToggle() {
-        // 同一个 handler 挂两处 (波形本身 + 那颗钮); `stopPropagation` 是必须的 —— 抬手那一路挂在
-        // `window` 上, 不挡住的话点一下钮就被当成"松手", 录音当场收尾
-        var onTapLive = function (event) {
-          if (event && event.stopPropagation) event.stopPropagation()
-          toggleRecLive()
-        }
-        if (els.recWave) els.recWave.addEventListener('pointerup', onTapLive)
-        if (els.recLiveBtn) {
-          els.recLiveBtn.addEventListener('click', onTapLive)
-          // `click` 挡不住那一发 `pointerup` (它是先冒到 `window` 的): 钮里这一发单独挡下
-          els.recLiveBtn.addEventListener('pointerup', function (event) {
-            if (event && event.stopPropagation) event.stopPropagation()
-          })
-        }
-      }
-
-      /**
-       * 实时层清空 (新一趟 / 面板收起 / 兜底落草稿之后)
-       */
-      function clearRecLive() {
-        voiceLiveText = ''
-        if (!els.recLive) return
-        els.recLive.textContent = ''
-        els.recLive.setAttribute('data-long', 'off')
-      }
-
-      /** 两行封顶之后跟着最新那一行走: 屏上永远是刚说出口的那几个字 */
-      function stickRecLive() {
-        if (!els.recLive || typeof els.recLive.scrollHeight !== 'number') return
-        var box = els.recLive.clientHeight || 0
-        var long = box > 0 && els.recLive.scrollHeight > box + 1
-        els.recLive.setAttribute('data-long', long ? 'on' : 'off')
-        if (long) els.recLive.scrollTop = els.recLive.scrollHeight
-      }
-
-      /**
-       * 逐块追加一个字格 (`appendChild`) —— 读屏只念**新加的那几个字**
-       *
-       * 上一版每 1.5 s 把整天攒下来的整段 `textContent` 重写一遍, 读屏用户听到的是同一句话
-       * 反复重播 (2026-11-27 审查 ⑩); `role="log"` + 一格一句才只念增量
+       * 录音条上不再跟着出字, 但流式那一趟照跑: 攒下来的这份只在整段那条腿彻底失败时兜底
+       * (见 [armVoiceWatch] / [voiceAnswer]), 兜底时明说是"流式那一趟攒的", 不假装是整段结果
        * @param part 这一块刚认出来的那几个字
        */
       function appendRecLive(part) {
@@ -5745,28 +5728,10 @@ window.__ModuleLoader__.load({
         var joined = voiceLiveJoin(voiceLiveText, text)
         if (joined === voiceLiveText) return
         voiceLiveText = joined
-        if (!els.recLive) return
-        els.recLive.appendChild(h('span', 'lwp-live-part', text))
-        stickRecLive()
       }
 
       /**
-       * 实时层换成**一整句** (整段那份到手 / 兜底): 不再是逐格追加, 先清空再放一格
-       * @param text 要显示的全量文字 (空串 = 清空)
-       */
-      function paintRecLive(text) {
-        var said = typeof text === 'string' ? text : voiceLiveText
-        voiceLiveText = said
-        if (!els.recLive) return
-        if (els.recLive.textContent !== said) {
-          els.recLive.textContent = ''
-          if (said !== '') els.recLive.appendChild(h('span', 'lwp-live-part', said))
-        }
-        stickRecLive()
-      }
-
-      /**
-       * 到点就把这一段**新增的** PCM 送一块去认 (实时层那一趟)
+       * 到点就把这一段**新增的** PCM 送一块去认 (流式那一趟)
        *
        * 三道闸, 顺序不能换:
        *
@@ -5915,7 +5880,6 @@ window.__ModuleLoader__.load({
           els.rec.setAttribute('data-cancel', 'off')
           els.rec.setAttribute('data-busy', 'off')
         }
-        clearRecLive()
         if (root) root.setAttribute('data-rec', 'off')
         // 长按那一下关掉过的 `touch-action` 要还回去 (选区与滚动靠它)
         if (els.input) els.input.style.touchAction = ''
@@ -6477,7 +6441,6 @@ window.__ModuleLoader__.load({
         voiceState = 'idle'
         voiceLanded = said !== ''
         if (els.rec) els.rec.setAttribute('data-busy', 'off')
-        if (said !== '') paintRecLive(said)
         hideRecPanel()
         if (said === '') {
           toast('没有识别到内容', true)
@@ -6651,33 +6614,72 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 发送钮那一次按下的判据 (2.8.1 #33): 一次 pointerdown→pointerup 只投一次
+       * 发送钮那一趟的完整状态机 (2.8.1 #33 起, 2.8.1 #50 扩到 click / enter / void / settle)
        *
-       * 纯函数, 判据工具直接抽出来真跑。轻点 = `queue`, 按住到点 = `steer`, 长按之后那次抬起
-       * **不再**投 queue —— 以前靠"计时器有没有被清掉"当记号, 多一根手指 (第二次 pointerdown 覆盖了
-       * 计时器 id) 就会变成两次投递
-       * @param state `{pressed, fired}` 上一拍的状态 (不改它)
-       * @param event `down` / `hold` / `up` / `cancel`
-       * @returns `{state, act}`; act: `arm` 挂计时器 / `hold` 投 steer / `tap` 投 queue / `disarm` 撤计时器 / `ignore`
+       * 纯函数, 真监听器只负责把事件喂进来 —— 判据工具把这一个函数抽出来, 配一台假 DOM 跑**真接线**
+       * (check-luwi-portal 第三十 / 三十一节). 四格状态:
+       * `pressed` 手指还按着 / `fired` 这一趟已经投过 / `latch` 还欠一次 `click` 认领 /
+       * `dead` 这一趟已经作废 (滑走), 紧随其后的 `click` 一律不投
+       *
+       * 为什么要有 `latch`: 一次轻点在 WebView 里连来 pointerdown → pointerup → click 三下, 手势那一路
+       * 已经投了一句, 紧跟的 `click` 必须判 'ignore'; 而 pointer 那一路整条不来时只剩合成的 `click`,
+       * 那时 `latch` 是 false, 它自己投一句 —— 两条路加起来正好一句
+       * 为什么要有 `settle`: 投递成功那一拍按钮被置 disabled (Chromium 不给 disabled 控件派发 click),
+       * 同一趟的 `click` 根本不会来, `latch` 就永远停在 true, 下一次轻点会被它吞掉 (2.8.1 #50 审查)
+       * 为什么要有 `dead`: 按住之后滑出去这一趟不该投, 而浏览器的 tap-cancel 位移只有 9~15 px ——
+       * 我们作废那一档 (`SEND_SLIP_PX`) 定在它上面, 所以"小位移 + 松手"浏览器仍当轻点、会给一发
+       * `click`, 那一发必须被 `dead` 吃掉, 否则滑走照样投一句 (2.8.1 #50 审查第二轮)
+       * @param state `{pressed, fired, latch, dead}` 上一拍 (不改它)
+       * @param event `down` / `hold` / `up` / `cancel` / `void` / `click` / `enter` / `settle`
+       * @returns `{state, act}`; act: `arm` 挂计时器 / `hold` 投 steer / `tap` 投 queue / `queue` 投
+       *   queue (click / enter 那两路) / `disarm` 撤计时器 / `ignore` 什么都不投
        */
       function sendGesture(state, event) {
         var pressed = state !== null && state !== undefined && state.pressed === true
         var fired = state !== null && state !== undefined && state.fired === true
+        var latch = state !== null && state !== undefined && state.latch === true
+        var dead = state !== null && state !== undefined && state.dead === true
+        var same = { pressed: pressed, fired: fired, latch: latch, dead: dead }
         if (event === 'down') {
-          // 已经按着就不再挂第二个计时器 (第二根手指不许变成第二次投递)
-          if (pressed) return { state: { pressed: true, fired: fired }, act: 'ignore' }
-          return { state: { pressed: true, fired: false }, act: 'arm' }
+          // 已经按着就不再挂第二个计时器 (第二根手指不许变成第二次投递); 新的一下也不许被上一趟的认领挡住
+          if (pressed) return { state: same, act: 'ignore' }
+          return { state: { pressed: true, fired: false, latch: false, dead: false }, act: 'arm' }
         }
         if (event === 'hold') {
-          if (!pressed || fired) return { state: { pressed: pressed, fired: fired }, act: 'ignore' }
-          return { state: { pressed: true, fired: true }, act: 'hold' }
+          if (!pressed || fired) return { state: same, act: 'ignore' }
+          return { state: { pressed: false, fired: true, latch: true, dead: false }, act: 'hold' }
         }
         if (event === 'up') {
-          if (!pressed) return { state: { pressed: false, fired: false }, act: 'ignore' }
-          if (fired) return { state: { pressed: false, fired: false }, act: 'ignore' }
-          return { state: { pressed: false, fired: false }, act: 'tap' }
+          // 已经投过 (长按那一路) 或还没按过: 抬起什么都不投, 但**认领不许丢** —— 同一趟的 click 还没来
+          if (!pressed) return { state: same, act: 'ignore' }
+          if (fired) return { state: { pressed: false, fired: true, latch: true, dead: false }, act: 'ignore' }
+          return { state: { pressed: false, fired: true, latch: true, dead: false }, act: 'tap' }
         }
-        return { state: { pressed: false, fired: false }, act: pressed ? 'disarm' : 'ignore' }
+        if (event === 'void') {
+          // 滑走 / 判定为不是一次点按: 这一趟作废, 认领一起撤, 但**立一个 `dead`** ——
+          // 浏览器那点小位移仍会补一发 click, 那一发不许投
+          if (!pressed) return { state: same, act: 'ignore' }
+          return { state: { pressed: false, fired: true, latch: false, dead: true }, act: 'disarm' }
+        }
+        if (event === 'click') {
+          // 这一趟已经作废 (滑走): 浏览器补来的那一下不投
+          if (dead) return { state: { pressed: false, fired: false, latch: false, dead: false }, act: 'ignore' }
+          // 手势那一路刚投过: 这一下是同一次按下的尾巴, 认领掉, 再投就是两句
+          if (latch) return { state: { pressed: false, fired: false, latch: false, dead: false }, act: 'ignore' }
+          // pointer 那一路没来: 这一下 click 自己就是一次轻点 (每一下都是独立的轻点, 不许交替吞掉)
+          return { state: { pressed: false, fired: true, latch: false, dead: false }, act: 'queue' }
+        }
+        if (event === 'enter') {
+          // 回车与那颗钮走同一处投递, 但它不欠任何 click 认领: 回车之后手一伸去点钮, 那一下仍要能投
+          return { state: { pressed: false, fired: false, latch: false, dead: false }, act: 'queue' }
+        }
+        if (event === 'cancel') {
+          // 被系统打断 / 按钮中途被置 disabled: 这一趟不投, 认领一起撤 —— 作废那一档另走 'void'
+          if (!pressed) return { state: same, act: 'ignore' }
+          return { state: { pressed: false, fired: true, latch: false, dead: false }, act: 'disarm' }
+        }
+        // settle: 这一趟已经走完 (同一拍那一下 click 认领过了, 或者钮被置 disabled 没有 click 来)
+        return { state: { pressed: false, fired: false, latch: false, dead: false }, act: 'ignore' }
       }
 
       function kv(key, value) {
@@ -7713,11 +7715,16 @@ window.__ModuleLoader__.load({
           showNote('先开一场对话', true)
           return
         }
-        // 这一趟是普通附件 (2.8.1 #13): 宿主读、宿主落进 `lw-in/`, 落好的那几份再经 [picked] 交回来
-        call('portalPickMode', 'file')
+        // 一行读数: "点了 `+` 没弹选择器" 得能分清是没进 JS、还是 WebView 没回调 (2026-11-29 真机)
+        console.log('[luwi-portal] pick request, file')
         // 这一下以前是静默的: WebView 不回调就没有任何反应 (落实表 #35)
         armPickWatch()
+        // **先点再报模式** (2026-11-29 真机修): `call` 是同步 JsInterface 往返, host 正在回话 / 正在
+        // 流式输出时它会把这一拍拖到几百毫秒之后, 而 Chromium 只认"用户手势"那几秒 —— click 晚了
+        // 选择器就不弹 (主人报的「点图片没有弹窗」). `+` 这一档的模式本来就是 file ([PICK_MODE_FILE]),
+        // `onShowFileChooser` 取到的还是它; 这一报只是显式写回去, 于是"点贴纸之前报 sticker"照样覆盖
         els.file.click()
+        call('portalPickMode', 'file')
       }
 
       /** 一个文件多少大, 说人话 */
@@ -8009,6 +8016,11 @@ window.__ModuleLoader__.load({
           attachTap(one)
         }
         box.appendChild(x)
+        // 点缩略图主体 = 打开图片详情窗 (2026-11-29 主人); 撤掉只认角上那颗 `×`
+        box.onclick = function (event) {
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+          previewAttach(one)
+        }
         return box
       }
 
@@ -8028,19 +8040,60 @@ window.__ModuleLoader__.load({
         return ''
       }
 
-      /** 非图片文件那一颗 chip (名字 + 大小 + 状态), 点一下撤掉 */
+      /** 非图片文件那一颗 chip (名字 + 大小 + 状态), 点主体看预览, 点角上 `×` 撤掉 */
       function attachChip(one) {
         var size = sizeText(one.bytes)
         var label = one.name + (size === '' ? '' : ' · ' + size)
         if (one.status === 'reading') label += ' · 读着…'
-        else if (one.status === 'error') label += ' · 没成, 点一下撤掉'
-        else label += ' ×'
-        var chip = h('span', null, label)
+        else if (one.status === 'error') label += ' · 没成'
+        var chip = h('span')
         chip.id = 'lwp-attach'
         chip.setAttribute('data-state', one.status)
         chip.title = one.status === 'error' ? one.error : (one.path === '' ? one.name : one.path)
-        chip.onclick = function () { attachTap(one) }
+        chip.appendChild(h('span', 'lwp-attach-name', label))
+        var x = h('button', 'lwp-attach-remove', '×')
+        x.type = 'button'
+        x.setAttribute('aria-label', '撤掉 ' + String(one.name || '附件'))
+        x.onclick = function (event) {
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+          attachTap(one)
+        }
+        chip.appendChild(x)
+        // 点主体 = 打开预览窗 (2026-11-29 主人: "其它文件也一样") —— 以前这一颗是"点一下就撤掉",
+        // 撤掉的入口现在统一成角上那颗 `×` (与缩略图同一处)
+        chip.onclick = function (event) {
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+          previewAttach(one)
+        }
         return chip
+      }
+
+      /**
+       * 点一下待发那一份: 打开预览窗 (2026-11-29 主人: "点击输入框里已选择的图片要能够有图片详细弹窗",
+       * 非图片也一样)
+       *
+       * 图那一档直接拿缩略图用过的 `src` (落过盘走 `/lw-out/in/<名字>`, 还在读的走 data URL) ——
+       * 预览与缩略图一定是同一份字节; 别的档照文件名交给 [openPreview] 分四路
+       * @param one `attach` 数组里那一条
+       */
+      function previewAttach(one) {
+        if (!one || typeof one !== 'object') return
+        var name = String(one.name || baseNameOf(one.path || '') || '这一份')
+        var bytes = Number(one.bytes) || 0
+        if (one.kind === 'image') {
+          console.log('[luwi-portal] preview attach ' + name + ' (' + one.status + ')')
+          openPreview({ name: name, bytes: bytes, src: attachSrc(one), rel: '' })
+          return
+        }
+        if (one.status === 'ready' && typeof one.path === 'string' && one.path !== '') {
+          console.log('[luwi-portal] preview attach ' + name + ' (' + one.status + ')')
+          openPreview({ name: name, bytes: bytes, rel: 'in/' + encodeURIComponent(name) })
+          return
+        }
+        // 还在读 / 没落盘: 没有可打开的东西, 照实说一句 (不静默)
+        showNote(one.status === 'error'
+          ? (one.error === '' ? '这一份没进来' : one.error)
+          : '这一份还在读, 等一下', true)
       }
 
       /** 点一颗读数: 撤掉这个文件 */
@@ -8246,11 +8299,13 @@ window.__ModuleLoader__.load({
           showNote('先写点什么, 再发', true)
           return
         }
-        // 2026-11-21 终端: 这一句要落到"电脑那一场"上. 当前不在电脑那几场里时先开一场 ——
-        // 草稿原样留在输入框 (下面那条 return 在清空之前), 开好了再发一次
+        // 2026-11-29 终端: 这一句要落到"电脑那一场"上, 而**进终端不再预开一场** —— 空场不算新会话
+        // (主人: "没有发消息就不算新开一场, 只有发了消息才算真正新建会话"). 于是第一句在这里才建场:
+        // 开好之后由 [terminalNew] 的 `thenMode` 把这一句直接发出去, 不再让人按第二次
+        // (草稿原样留在输入框, 建场那 10 秒里它一个字都不动; 建不成由那边的提示兜住)
         if (terminalMode && !isTerminalSession(sessionId)) {
-          terminalNew()
-          showNote('正在电脑上开一场, 开好了再发这一句', true)
+          terminalNew({ thenMode: typeof mode === 'string' && mode !== '' ? mode : 'queue' })
+          showNote('正在电脑上开一场, 开好了就发这一句')
           return
         }
         var binding = bindingOf(sessionId)
@@ -8425,6 +8480,23 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * 这一条 cwd 是不是电脑那几场的影子工作区 (纯函数, 2026-11-29)
+       *
+       * 与 [underShadow] 看同一个地方, 但**不依赖 `terminalInfo`**: 这一条要在 `nodesOf()` 里判
+       * "这一场是不是电脑那一场", 那一拍人可能还没进过终端页 (没读过 `portalTerminal`), 而渲染
+       * 不能因为"没进过终端"就把电脑那一头的正文藏起来。判据是路径里那一段 `peer-workspaces`
+       * (插件把投影会话都建在它下面), 斜杠与反斜杠两种写法都认 —— Android 上是 `/`, 桌面是 `\`
+       * @param {string} cwd 会话的 cwd
+       * @returns {boolean} 是影子工作区就 true
+       */
+      function inPeerWorkspaces(cwd) {
+        var path = normalizeCwdPath(cwd)
+        if (path === '') return false
+        if (path.indexOf('/peer-workspaces/') >= 0) return true
+        return path.indexOf('\\peer-workspaces\\') >= 0
+      }
+
+      /**
        * 这一条 cwd 在不在影子根底下 (纯函数)
        *
        * 影子根 = 原生报上来的 `$DSH_HOME/lw/peer-workspaces`; 电脑那几场会话的 cwd 都在这底下
@@ -8461,38 +8533,6 @@ window.__ModuleLoader__.load({
         var limit = Number(cap)
         if (!isFinite(limit) || limit <= 0) limit = TERMINAL_HISTORY_MAX
         return rows.slice(0, limit)
-      }
-
-      /**
-       * 1 小时以内最近的那一场 (纯函数, 判据 `check-luwi-portal` 抽出来真跑)
-       *
-       * 2026-11-21 主人: "进入终端时打开1h内最近终端对话" —— 于是"最近"是三个条件一起: 有
-       * `updatedAt` (没时间的沉底, 不当"最近"), 落在窗口里 (恰好 1 小时算在里面), 取时间**最大**那个
-       * (不认数组顺序: [terminalRows] 那一列按"当前置顶"排过)
-       * @param {{id: string, at: number}[]} rows 电脑那几场 (`terminalRows` 的输出)
-       * @param {number} now 现在 (ms)
-       * @param {number} windowMs 窗口多宽 (无效 = 没有"最近"这一档, 一律 null)
-       * @returns {object|null} 挑中的那一行, 一场都没有就是 null (调用方据它去新建)
-       */
-      function terminalRecentRow(rows, now, windowMs) {
-        var at = Number(now)
-        var window = Number(windowMs)
-        if (!isFinite(at) || at <= 0) return null
-        if (!isFinite(window) || window <= 0) return null
-        var list = Array.isArray(rows) ? rows : []
-        var best = null
-        var bestAt = -1
-        for (var i = 0; i < list.length; i += 1) {
-          var row = list[i]
-          if (!row || typeof row !== 'object') continue
-          var when = Number(row.at) || 0
-          if (when <= 0) continue
-          if (at - when > window) continue
-          if (when <= bestAt) continue
-          best = row
-          bestAt = when
-        }
-        return best
       }
 
       /**
@@ -8727,7 +8767,6 @@ window.__ModuleLoader__.load({
               isTerminalSession(recallSession()),
             )
           terminalMode = true
-          terminalAutoAt = 0
           // 3 秒门槛从**进来这一拍**起算, 不从第一帧渲染起算 (渲染要等穿皮 / 清 DOM, 慢机上是零点几秒,
           // 算在门槛里就白白多黑一会儿): 探通了当场清 0, 见 [renderTerminalGate]
           terminalGateSince = Date.now()
@@ -8766,7 +8805,6 @@ window.__ModuleLoader__.load({
         call('portalTerminalVisible', false)
         var back = terminalReturn
         terminalReturn = null
-        terminalAutoAt = 0
         // 终端里 `#lwp-flow` 是空的 (见 [renderFlow] 那道闸): 先作废签名, 再把屏换回门户那一场 ——
         // 换成功了那条 `switchTo → follow` 会自己重画; 屏上本来就不是电脑那一场 (没换过场) 时这里当场画一次
         flowSig = null
@@ -8963,7 +9001,9 @@ window.__ModuleLoader__.load({
             terminalGateTimer = null
           }
           els.termGate.hidden = true
-          terminalEnter()
+          // 2026-11-29: 这里从前会顺手落场 (挑最近那场 / 预开一场). 主人:
+          // "没有发消息就不算新开一场, 只有发了消息才算真正新建会话" —— 探通了就只是把门牌收掉,
+          // 屏上黑着等人打第一句, 那一句由 [send] 去建场
           return
         }
         var now = Date.now()
@@ -9012,7 +9052,7 @@ window.__ModuleLoader__.load({
        * 认不出是哪个工作区, 那几句话在电脑上就落到"最近那个工作区"去了。所以这一层只等插件把影子
        * 工作区同步出来 (对端在线时几秒就有), 没有就明说 —— 不假装开了一场
        * @param {(id: string) => void} done 空串 = 现在还没有
-       * @param {boolean} [quiet] 自动那趟 (`terminalEnter`) 传真: 等不到只说给日志, 不刷屏
+       * @param {boolean} [quiet] 静默那趟 (`terminalNew({quiet:true})`) 传真: 等不到只说给日志, 不刷屏
        */
       function ensureTerminalWorkspace(done, quiet) {
         var base = terminalRoot()
@@ -9063,12 +9103,15 @@ window.__ModuleLoader__.load({
        *
        * 落到影子工作区里的一场新会话 —— 第一句话由插件的 `agent/pre-step` 闸按 `target:{kind:'new'}`
        * 转给电脑, 电脑那边新开一场, 回答再折回这一场 (这就是"手机开新对话发送到 pc")
-       * @param {{quiet: boolean}} [options] 自动进终端那一趟不带提示 (窗口 1 小时内没有电脑对话时它会走到这里)
+       * @param {{quiet?: boolean, thenMode?: string}} [options] `quiet` = 这一趟不带提示;
+       *   `thenMode` = 开好之后立刻把输入框里那一句按这个 mode 发出去 (2026-11-29: 终端里第一句
+       *   自己建的那一场, 建好就发, 不再让人按第二次)
        */
       function terminalNew(options) {
         if (navigating) return
         if (!terminalMode) return
         var quiet = !!(options && options.quiet === true)
+        var thenMode = options && typeof options.thenMode === 'string' ? options.thenMode : ''
         var before = sessionId
         ensureTerminalWorkspace(function (workspaceId) {
           if (workspaceId === '') return
@@ -9121,51 +9164,16 @@ window.__ModuleLoader__.load({
             ledgerHoldUntil = Date.now() + 15000
             renderMeta()
             renderFlow()
+            // 2026-11-29: 终端里第一句自己开的那一场 —— 开好就把话发出去, 不再让人按第二次.
+            // 留 200 ms 给 dsh 的 retain: `bindingOf` 挂不上时 [send] 会自己说一句, 草稿不丢
+            if (thenMode !== '') {
+              setTimeout(function () { send(thenMode) }, 200)
+              return
+            }
             if (!quiet && id === before) showNote('已经是新对话了')
           }
           setTimeout(look, 150)
         }, quiet)
-      }
-
-      /**
-       * 进终端之后落到哪一场 (2026-11-21 主人的口径)
-       *
-       * - 已经在电脑那几场里: **不动** —— 人可能刚从终端历史里挑了更早的一场, 重探一拍不许把它拽走
-       * - 否则看 1 小时内最近那一场 ([terminalRecentRow]) → 换过去
-       * - 1 小时内一场都没有 → **新建一场与电脑连的对话** ([terminalNew]), 这一趟静默
-       * 自动那趟 20 秒最多一次 ([TERMINAL_ENTER_COOLDOWN_MS]): 建不出来时别每个探测拍都重来一遍
-       */
-      function terminalEnter() {
-        if (!terminalMode) return
-        if (isTerminalSession(sessionId)) return
-        if (Date.now() - terminalAutoAt < TERMINAL_ENTER_COOLDOWN_MS) return
-        terminalAutoAt = Date.now()
-        var recent = terminalRecentRow(
-          terminalRows(sessionsSnapshot(), '', sessionId, terminalRoot(), TERMINAL_HISTORY_MAX),
-          Date.now(),
-          TERMINAL_RECENT_MS,
-        )
-        if (recent === null) {
-          terminalNew({ quiet: true })
-          return
-        }
-        // 那一场所在的影子工作区可能还没打开 (`follow` 里 `openSession` 会抛, 之后要等一轮) ——
-        // 与 `pollLedger` 同一个做法: 开不出来就补拍几次, 不要只试一次就把人留在本地那一场
-        var tries = 0
-        function look() {
-          if (!terminalMode) return
-          if (isTerminalSession(sessionId)) return
-          if (switchTo(recent.id, 'history')) return
-          tries += 1
-          if (tries >= 8) {
-            // 自动那趟一分钟最多说一句 (人没点任何东西, 但黑底上也不能一声不响), 下一拍过了冷却再试
-            console.log('[luwi-portal] terminal auto-enter: could not open ' + recent.id)
-            terminalNoteOnce('电脑那一场现在打不开, 稍后再试')
-            return
-          }
-          setTimeout(look, 250)
-        }
-        look()
       }
 
       /**
@@ -9205,7 +9213,6 @@ window.__ModuleLoader__.load({
         if (want) {
           if (terminalMode) {
             terminalInfo = fetchTerminalInfo()
-            terminalAutoAt = 0
             probeTerminal()
             renderTerminalGate()
             return
@@ -9376,7 +9383,6 @@ window.__ModuleLoader__.load({
         els.rec = h('div')
         els.rec.id = 'lwp-rec'
         els.rec.setAttribute('data-on', 'off')
-        els.rec.setAttribute('data-live', 'on')
         els.rec.setAttribute('role', 'status')
         els.recRow = h('div')
         els.recRow.id = 'lwp-rec-row'
@@ -9398,29 +9404,15 @@ window.__ModuleLoader__.load({
         els.recTime = h('div', 'lwp-rec-time', '0:00 / 5:00')
         els.recRow.appendChild(els.recTime)
         els.rec.appendChild(els.recRow)
-        // 波形那一行: 走带画布 + 右端一颗显隐钮 (实时文字层的开关, 不碰录音)
+        // 波形那一行: 走带画布
         els.recWaveRow = h('div', 'lwp-rec-wave-row')
         els.recWave = document.createElement('canvas')
         els.recWave.className = 'lwp-rec-wave'
         els.recWave.setAttribute('aria-hidden', 'true')
         els.recWaveRow.appendChild(els.recWave)
-        els.recLiveBtn = h('button', 'lwp-rec-live-btn')
-        els.recLiveBtn.type = 'button'
-        els.recLiveBtn.setAttribute('aria-pressed', 'true')
-        els.recLiveBtn.innerHTML = LIVE_ON_ICON
-        els.recWaveRow.appendChild(els.recLiveBtn)
         els.rec.appendChild(els.recWaveRow)
-        // 实时文字层: `role="log"` + `aria-live` 只念**新加的那一格** (整段重写会让读屏反复重播),
-        // 两行封顶之后自己往上滚; 上面一行小字说明它只是预览 (审查 ⑩⑪)
-        els.recLiveNote = h('div', 'lwp-rec-live-note', REC_LIVE_NOTE)
-        els.recLiveNote.setAttribute('aria-hidden', 'true')
-        els.rec.appendChild(els.recLiveNote)
-        els.recLive = h('div', 'lwp-rec-live')
-        els.recLive.id = 'lwp-voice-live'
-        els.recLive.setAttribute('role', 'log')
-        els.recLive.setAttribute('aria-live', 'polite')
-        els.recLive.setAttribute('data-long', 'off')
-        els.rec.appendChild(els.recLive)
+        // **录音时不在条上报字** (2026-11-29 主人: 只删那个显示字体的部分): 实时文字层与它那颗
+        // 显隐钮一起撤掉; 流式那一趟仍在跑, 认出来的字只攒在 `voiceLiveText` 里, 留给整段失败时兜底
         els.recDots = h('div', 'lwp-rec-dots')
         els.recDots.appendChild(h('i'))
         els.recDots.appendChild(h('i'))
@@ -9428,8 +9420,6 @@ window.__ModuleLoader__.load({
         els.recDots.setAttribute('aria-hidden', 'true')
         els.rec.appendChild(els.recDots)
         root.appendChild(els.rec)
-        wireRecLiveToggle()
-        applyRecLive()
 
         els.flow = h('div')
         els.flow.id = 'lwp-flow'
@@ -9483,9 +9473,12 @@ window.__ModuleLoader__.load({
           // 敲键盘就是"我要打字": 那颗长按计时器当场作废
           if (pressTimer !== null) clearTimeout(pressTimer)
           pressTimer = null
+          // **回车与那颗发送钮走同一个出口** (2.8.1 #50): 一条 [enterSend] → 同一台状态机 →
+          // 同一处 [fireSend] → `send`, 读数 / 复位 / 认领三件事两条路一模一样. 回车那一路不欠
+          // 任何 `click` 认领: 发完手一伸去点钮, 那一下仍然照投
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault()
-            send('queue')
+            enterSend()
           }
         })
         els.input.addEventListener('input', function () {
@@ -9674,9 +9667,13 @@ window.__ModuleLoader__.load({
         els.send.innerHTML = SEND_ICON
         els.send.disabled = true
         // 轻点 = queue, 按住到点 = steer (2.8.1 #33): 一次按下只许投一次 —— 判据全在 [sendGesture]
-        // 那个纯函数里, 这里只负责挂计时器与调 send
-        var sendPress = { pressed: false, fired: false }
+        // 那个纯函数里, 这里只负责喂事件、挂计时器与调 send (2.8.1 #50: click / 回车也进同一台状态机)
+        var sendPress = { pressed: false, fired: false, latch: false }
         var sendTimer
+        // 按住之后手指挪出去多少就当"这不是按住发送" (2.8.1 #50 审查): 钮上有 touch-action:none,
+        // 浏览器不会替我们把这一趟判成滚动, 所以位移得自己看
+        var sendSlipX = 0
+        var sendSlipY = 0
         /** 抬起 / 撤掉计时器一处收口: 状态机与计时器必须一起复位, 否则下一次按下会被判 'ignore' */
         function endSendPress(event) {
           var step = sendGesture(sendPress, event)
@@ -9687,36 +9684,105 @@ window.__ModuleLoader__.load({
           }
           return step
         }
-        els.send.addEventListener('pointerdown', function () {
+        /**
+         * 投递的唯一收口 (2.8.1 #50): 回车、pointer 三路与 `click` 兜底全从这里出去
+         *
+         * 状态机已经判过"这一下该投", 这里只管撤计时器、落一行读数、交给 `send`. 每发一句一行:
+         * 真机上 `adb logcat | grep LwSend` 就能数清投了几次
+         * @param mode `queue` (轻点 / 回车) / `steer` (按住到点)
+         */
+        function fireSend(mode) {
+          if (sendTimer !== undefined) {
+            clearTimeout(sendTimer)
+            sendTimer = undefined
+          }
+          console.log('[luwi-portal] LwSend: fire=' + String(mode))
+          send(mode)
+        }
+        /**
+         * 这一趟按下走完就撤掉认领 (2.8.1 #50 审查抓到的那条)
+         *
+         * 投递成功那一拍按钮被置 disabled, 同一趟的 `click` 不会来了 —— 不撤的话 `latch` 停在 true,
+         * 下一次轻点被判 'ignore' 吞掉 (每两次只投一条). 挂在 0 ms 计时器上: 同一拍里那一下 `click`
+         * 先到、先认领, 计时器后到才清. `latch` 与 `dead` 都为假时什么都不做 (新的按下已经开始了)
+         */
+        function sendSettle() {
+          setTimeout(function () {
+            if (sendPress.latch !== true && sendPress.dead !== true) return
+            sendPress = sendGesture(sendPress, 'settle').state
+          }, 0)
+        }
+        /** 回车那一路 (2.8.1 #50): 与那颗钮同一台状态机、同一处投递, 但不认领任何 click */
+        function enterSend() {
+          var step = sendGesture(sendPress, 'enter')
+          sendPress = step.state
+          if (step.act === 'queue') fireSend('queue')
+        }
+        els.send.addEventListener('pointerdown', function (event) {
           var step = sendGesture(sendPress, 'down')
           sendPress = step.state
           if (step.act !== 'arm') return
+          sendSlipX = Number(event && event.clientX) || 0
+          sendSlipY = Number(event && event.clientY) || 0
+          console.log('[luwi-portal] LwSend: gesture=arm')
           sendTimer = setTimeout(function () {
             sendTimer = undefined
             var held = sendGesture(sendPress, 'hold')
             sendPress = held.state
             if (held.act === 'hold') {
-              send('steer')
-              // **投出去就复位** (2.8.1 #33 审查): send() 立刻把按钮置 disabled, 手指还按着时
-              // 表单项收不到 pointerup —— 不复位就卡在 `fired`, 此后每次轻点都判 'ignore',
-              // 屏上又是「按了没反应」
-              sendPress = { pressed: false, fired: false }
+              console.log('[luwi-portal] LwSend: gesture=hold')
+              fireSend('steer')
             }
           }, SEND_HOLD_MS)
         })
         els.send.addEventListener('pointerup', function () {
           var step = endSendPress('up')
-          if (step.act === 'tap') send('queue')
+          console.log('[luwi-portal] LwSend: gesture=' + step.act)
+          if (step.act === 'tap') fireSend('queue')
+          sendSettle()
         })
-        els.send.addEventListener('pointercancel', function () { endSendPress('cancel') })
+        els.send.addEventListener('pointercancel', function () {
+          var step = endSendPress('cancel')
+          console.log('[luwi-portal] LwSend: gesture=' + step.act)
+          sendSettle()
+        })
+        // 按住之后滑走: 挪过 SEND_SLIP_PX 就作废这一趟 (不然手指滑到别处停下, 550 ms 一到仍然投一句
+        // steer). 判成 'void' 而不是 'cancel': 浏览器那点小位移还会补一发 click, 那一发也得一并吃掉.
+        // **这里不挂 sendSettle**: 作废标记要一直留到这一趟真的结束 (抬手那一拍), 否则手指还按着、
+        // 计时器先到, 标记先清, 抬手补来的 click 照样投一句
+        els.send.addEventListener('pointermove', function (event) {
+          if (sendPress.pressed !== true) return
+          var dx = (Number(event && event.clientX) || 0) - sendSlipX
+          var dy = (Number(event && event.clientY) || 0) - sendSlipY
+          if (Math.sqrt(dx * dx + dy * dy) <= SEND_SLIP_PX) return
+          var step = endSendPress('void')
+          console.log('[luwi-portal] LwSend: slip=' + step.act)
+        })
+        /* 点按兜底 (2.8.1 #50) —— 「在门户里点发送没反应, 只有敲回车能发」那条的正解
+         *
+         * 那一颗钮在真机上会整条丢 pointer 事件 (WebView 把这一趟判成手势, 或者钮中途被置 disabled),
+         * 那时只剩浏览器自己合成的 `click`. 一次轻点只许投一句: 手势那一路刚投过的由 [sendGesture] 的
+         * `latch` 认领掉, 两条路加起来正好一句 —— 而 pointer 整条不来时, 每一下 `click` 都自己投一句
+         */
+        els.send.addEventListener('click', function () {
+          var step = sendGesture(sendPress, 'click')
+          sendPress = step.state
+          console.log('[luwi-portal] LwSend: click=' + step.act)
+          if (step.act !== 'queue') return
+          fireSend('queue')
+        })
         // 按钮被置 disabled 之后 pointerup 不再送到它身上 (Chromium 不给 disabled 控件派发 pointer 事件):
-        // 补一条窗口捕获阶段的兜底, 只在还按着的时候收口 —— 正常那一路已经复位, 这里不会再投第二次
+        // 补一条窗口兜底, 只在还按着的时候收口. **必须走冒泡阶段** (第三个参数 false): 捕获阶段会抢在
+        // 钮自己的 pointerup 前面把状态清成 `cancel`, 于是每一次轻点都判 'ignore' —— 2.8.1 #50 真机上
+        // 「点发送没反应、只能敲回车」就是这一行写错了阶段
         window.addEventListener('pointerup', function () {
           if (sendPress.pressed) endSendPress('cancel')
-        }, true)
+          sendSettle()
+        }, false)
         window.addEventListener('pointercancel', function () {
           if (sendPress.pressed) endSendPress('cancel')
-        }, true)
+          sendSettle()
+        }, false)
         row.appendChild(els.send)
 
         card.appendChild(row)
@@ -10067,7 +10133,6 @@ window.__ModuleLoader__.load({
         // 门户关了就不再记返回点 (DOM 与那一场的关系断了; 下次挂载按 `SESSION_KEY` 落回门户那一场),
         // 冷却与"一句话一分钟"的记号也一起清 —— 重开这一页要能当场判一次该落哪一场
         terminalReturn = null
-        terminalAutoAt = 0
         terminalNotedAt = 0
         terminalNotedKey = ''
         if (terminalProbeTimer !== null) {
