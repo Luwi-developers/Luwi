@@ -432,7 +432,7 @@ export function makeRunGit(subprocess, opts) {
       }
       const stdout = raw ?? handle.collected.stdout.readFrom(0).text
       const stderr = handle.collected.stderr.readFrom(0).text
-      return { code: outcome.exitCode ?? (outcome.signal == null ? 0 : 128), stdout, stderr }
+      return { code: outcome.exitCode ?? (outcome.signal !== null ? 128 : 0), stdout, stderr }
     } finally {
       clearTimeout(timer)
       if (runOpts.signal !== undefined) {
@@ -486,7 +486,7 @@ export function makeRunAge(subprocess, opts) {
       }
       const stdout = handle.collected.stdout.readFrom(0).text
       const stderr = handle.collected.stderr.readFrom(0).text
-      return { code: outcome.exitCode ?? (outcome.signal == null ? 0 : 128), stdout, stderr }
+      return { code: outcome.exitCode ?? (outcome.signal !== null ? 128 : 0), stdout, stderr }
     } finally {
       clearTimeout(timer)
       if (runOpts.signal !== undefined) {
@@ -515,6 +515,15 @@ const TOOL_TEXT = {
  * 就地跑本机模型。超出的按时间丢掉最老的 (投影的重建本来就是一次性的, 老账留着没有别的用处)
  */
 const MAX_RETIRED_PROXIES = 200
+
+/**
+ * 折入的轮号起点 (2026-11-30, 2.8.1 终端收发)。
+ *
+ * 宿主给自己那一场编号从 1 起, 而主人发话那一场往往已经开过并结束了 turn 1 ——
+ * 折入的回答若沿用 turn 1, 客户端把它当成"早结束的那一轮"而不画 (会话文件里有, 屏上空白)。
+ * 100 远高于一场对话里宿主自编的轮数, 又不至于溢出
+ */
+const FOLDED_TURN_FLOOR = 100
 
 /**
  * 单场会话日志的同步上限 (字节)。
@@ -649,17 +658,12 @@ export function makeSyncStatusTool(resolveTarget, readMeta, readPeerCount) {
                 beforeBaseline: { type: 'integer' },
                 neverSynced: { type: 'integer' },
                 skipped: { type: 'integer' },
-                // Luwi 修 (2026-11-23): 引擎实发 {files, bytes, over}, 这里只声明了两个 ——
-                // 工具结果的校验当场判非法 (审计 P1 第 13 条, 手机上每次必炸)
                 budget: {
                   type: 'object',
                   additionalProperties: false,
                   properties: {
                     maxFiles: { type: 'integer' },
                     maxBytes: { type: 'integer' },
-                    files: { type: 'integer' },
-                    bytes: { type: 'integer' },
-                    over: { type: 'boolean' },
                   },
                 },
               },
@@ -736,12 +740,6 @@ export function makeSyncPullTool(deps) {
           diverged: { type: 'integer' },
           forks: { type: 'array', items: { type: 'string' } },
           head: { type: 'string' },
-          // Luwi 修 (2026-11-23): 下面这几个是返回值里真有、schema 里没声明的键 —— 走
-          // api.github.com 的那条路 (Android 恒走它) 每次都因此被判非法 (审计 P1 第 13 条)
-          via: { type: 'string' },
-          purged: { type: 'integer' },
-          skipped: { type: 'integer' },
-          failed: { type: 'array', items: { type: 'string' } },
           error: { type: 'string' },
           warnings: { type: 'array', items: { type: 'string' } },
         },
@@ -827,25 +825,18 @@ export function makeSyncPushTool(deps) {
                 beforeBaseline: { type: 'integer' },
                 neverSynced: { type: 'integer' },
                 skipped: { type: 'integer' },
-                // Luwi 修 (2026-11-23): 引擎实发 {files, bytes, over}, 这里只声明了两个 ——
-                // 工具结果的校验当场判非法 (审计 P1 第 13 条, 手机上每次必炸)
                 budget: {
                   type: 'object',
                   additionalProperties: false,
                   properties: {
                     maxFiles: { type: 'integer' },
                     maxBytes: { type: 'integer' },
-                    files: { type: 'integer' },
-                    bytes: { type: 'integer' },
-                    over: { type: 'boolean' },
                   },
                 },
               },
             },
           },
           remote: { type: 'string' },
-          // Luwi 修 (2026-11-23): API 那条路的返回值带 via:'api' (审计 P1 第 13 条)
-          via: { type: 'string' },
           error: { type: 'string' },
           warnings: { type: 'array', items: { type: 'string' } },
         },
@@ -2741,8 +2732,12 @@ function applyInner(ctx, config = {}) {
     const { paths } = stripAttach(text)
     if (paths.length === 0) return { text, staged: [], notice: '' }
     const home = typeof process.env.HOME === 'string' && process.env.HOME !== '' ? process.env.HOME : ''
-    if (home === '') return { text, staged: [], notice: '本机的 lw-in 目录定位不到, 图片与文件没有传过去' }
-    const root = resolve(join(home, 'lw-in'))
+    // 2026-11-30 (2.8.1 终端收发): 本机那条 lw-in 从前按 `$HOME` 定位 —— 安卓上它不可靠
+    // (真机上拿到的是 `C:Users30216` 这种继承来的怪值), 于是手机发出去的那几份一份都传不动。
+    // 与 `peer-media.json` 同一条根: `$DSH_HOME`
+    const lwInHome = configHome !== '' ? configHome : home
+    if (lwInHome === '') return { text, staged: [], notice: '本机的 lw-in 目录定位不到, 图片与文件没有传过去' }
+    const root = resolve(join(lwInHome, 'lw-in'))
     const mapping = new Map()
     const staged = []
     /** 传不动的那几份 */
@@ -2847,10 +2842,13 @@ function applyInner(ctx, config = {}) {
     const withMedia = list.filter(entry => Array.isArray(entry?.media) && entry.media.length > 0)
     if (withMedia.length === 0) return { entries: list, changed, notes }
     const home = typeof process.env.HOME === 'string' && process.env.HOME !== '' ? process.env.HOME : ''
-    if (home === '') {
+    // 2026-11-30 (2.8.1 终端收发): 理由同 carryAttachments —— 安卓上的 `$HOME` 不可靠,
+    // 取回目录按 `$DSH_HOME` 定 (与 `peer-media.json` 同一条根)
+    const lwInHome = configHome !== '' ? configHome : home
+    if (lwInHome === '') {
       return { entries: list, changed, notes: ['本机的 lw-in 目录定位不到, 电脑那边的图片与文件没有取回来'] }
     }
-    const root = resolve(join(home, 'lw-in'))
+    const root = resolve(join(lwInHome, 'lw-in'))
     const device = String(shadowDevice.id ?? '').replace(/[^0-9A-Za-z._-]/gu, '').slice(0, 8) || 'peer'
     const ledger = await readMediaLedger()
     let missing = 0
@@ -3131,14 +3129,21 @@ function applyInner(ctx, config = {}) {
     logger,
   })
 
-  // --- 2026-11-22: `adb reverse` 那条管子自己看着办 (电脑那一侧)
+  // --- 2026-11-22 (2026-11-29 改成自适应节拍): `adb reverse` 那条管子自己看着办 (电脑那一侧)
   //
   // 手机里存的是回环口 (`peer.url = http://127.0.0.1:63560/`), 而电脑每次重启 dsh 都换一个
   // 随机端口; reverse 指旧了口, 手机上就是「电脑没连上 … (fetch failed)」, 电脑这边毫无动静。
   // 这里做两件事, 都只在电脑 (controller=false) + Windows + 通道开着时发生:
-  //   ① 挂载那一趟**跑一次**修补脚本 (电脑重启就对应这一趟);
-  //   ② 之后每 `peer.reverseCheckSeconds` (缺省 60 s) 读一次 `adb reverse --list`, 指错了就修,
-  //      最多试三次 (1 s / 2 s 退避)。adb 掉线重连之后 reverse 会整张消失, 靠②补回来。
+  //   ① 挂载那一趟**当场**跑一次修补脚本 (电脑重启就对应这一趟);
+  //   ② 之后按状态自己挑节拍: 还拿不到电脑端口 / 刚修过 / 没修成 → `REVERSE_FAST_SECONDS` 后再看;
+  //      稳住了 → 每 `peer.reverseCheckSeconds` (缺省 10 s) 看一眼。adb 掉线重连之后
+  //      reverse 会整张消失, 靠②补回来。
+  //
+  // 2026-11-29 主人: "有没有一劳永逸的办法, 每次都要手动连接". 老节拍是固定 60 s, 而桌面宿主的
+  // 端口是 `--port 0` (每趟随机), 挂载第一拍经常还没有 `webServer.port` (拿到 0) —— 于是要干等
+  // 一分钟, 人就自己去跑脚本了. 有了快拍, 重启后最坏是"2 s 一拍把它拨正", 之后 10 s 一守.
+  /** 快拍 (秒): 端口还没定 / 刚修过 / 没修成 时的复核间隔 */
+  const REVERSE_FAST_SECONDS = 2
   const reverseState = {
     enabled: false,
     devicePort: 63560,
@@ -3202,9 +3207,9 @@ function applyInner(ctx, config = {}) {
     const devicePort = Number.isInteger(reverseRaw.reverseDevicePort) && reverseRaw.reverseDevicePort > 0
       ? reverseRaw.reverseDevicePort
       : 63560
-    const checkSeconds = Number.isFinite(reverseRaw.reverseCheckSeconds) && reverseRaw.reverseCheckSeconds >= 10
+    const checkSeconds = Number.isFinite(reverseRaw.reverseCheckSeconds) && reverseRaw.reverseCheckSeconds >= REVERSE_FAST_SECONDS
       ? reverseRaw.reverseCheckSeconds
-      : 60
+      : 10
     // pwsh 不一定在 PATH 上 (桌面宿主由 shell-env 起子进程); 优先用 PW7 的绝对路径
     const pwshBin = existsSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe')
       ? 'C:\\Program Files\\PowerShell\\7\\pwsh.exe'
@@ -3213,37 +3218,68 @@ function applyInner(ctx, config = {}) {
     if (enabled) {
       ctx.effect(() => {
         let stopped = false
-        const tick = async (why) => {
+        let timer = null
+        let logged = ''
+        /** 同一句只记一次 (快拍下 2 s 一条会把日志刷满) */
+        const logOnce = (line, level = 'warn') => {
+          if (line === logged) return
+          logged = line
+          if (typeof logger[level] === 'function') logger[level](line)
+        }
+        /** 排下一拍; seconds 至少 1 s */
+        function schedule(seconds) {
           if (stopped) return
+          if (timer !== null) clearTimeout(timer)
+          timer = setTimeout(() => { void tick('poll') }, Math.max(1000, Math.round(seconds * 1000)))
+        }
+        /** 看一趟: 端口未知就快拍重问, 指错/断了就修, 修完快拍复核, 稳了按 checkSeconds 守 */
+        async function tick(why) {
+          if (stopped) return
+          if (timer !== null) { clearTimeout(timer); timer = null }
           const pcPort = dshPortNow()
           reverseState.pcPort = pcPort
-          if (pcPort <= 0) return
-          const result = await repairReverse({
-            devicePort,
-            pcPort,
-            readEntries: async () => {
-              const answer = await runQuiet(adb, ['reverse', '--list'], 10000)
-              return parseReverseList(answer.stdout)
-            },
-            repair: async () => {
-              const answer = await runQuiet(pwshBin, ['-NoProfile', '-File', script, '-Port', String(pcPort)], 30000)
-              return { ok: answer.ok, error: answer.error }
-            },
-          })
+          // 宿主还没 listen (`--port 0` 那一趟): 快拍再问, 不占一分钟的节拍
+          if (pcPort <= 0) {
+            schedule(REVERSE_FAST_SECONDS)
+            return
+          }
+          let result
+          try {
+            result = await repairReverse({
+              devicePort,
+              pcPort,
+              readEntries: async () => {
+                const answer = await runQuiet(adb, ['reverse', '--list'], 10000)
+                return parseReverseList(answer.stdout)
+              },
+              repair: async () => {
+                const answer = await runQuiet(pwshBin, ['-NoProfile', '-File', script, '-Port', String(pcPort)], 30000)
+                return { ok: answer.ok, error: answer.error }
+              },
+            })
+          } catch (thrown) {
+            result = { ok: false, attempts: 0, error: messageOf(thrown) }
+          }
+          if (stopped) return
           reverseState.lastAt = Date.now()
           reverseState.ok = result.ok
           reverseState.attempts = result.attempts
           reverseState.error = result.error ?? ''
           if (!result.ok) {
-            logger.error(`peer: adb reverse ${devicePort} -> ${pcPort} is still stale after ${result.attempts} attempt(s): ${reverseState.error}`)
+            logOnce(`peer: adb reverse ${devicePort} -> ${pcPort} is still stale after ${result.attempts} attempt(s): ${reverseState.error}`, 'error')
           } else if (result.attempts > 0) {
+            logged = ''
             logger.info(`peer: repaired the adb reverse ${devicePort} -> ${pcPort} (${why}, ${result.attempts} attempt(s))`)
           }
+          // 刚修过 (attempts>0) 要复核一次; 没修成也要快点再试; 稳了才回到慢节拍
+          schedule(result.ok && result.attempts === 0 ? checkSeconds : REVERSE_FAST_SECONDS)
         }
-        // ① 电脑重启 (插件挂载) 那一趟先修一次; ② 之后按间隔自检
+        // ① 电脑重启 (插件挂载) 那一趟当场修一次; ② 之后由 tick 自己排下一拍
         void tick('mount')
-        const timer = setInterval(() => { void tick('poll') }, checkSeconds * 1000)
-        return () => { stopped = true; clearInterval(timer) }
+        return () => {
+          stopped = true
+          if (timer !== null) { clearTimeout(timer); timer = null }
+        }
       }, `${PLUGIN_NAME}.reverse-repair`)
     }
   }
@@ -3551,6 +3587,9 @@ function applyInner(ctx, config = {}) {
           running: value?.running === true,
           // 老账本没有这一个: 它消费过的是 v1 那版条目 (只有用户那几句), 于是下一轮会被重做
           snapshotV: Number.isFinite(value?.snapshotV) ? Number(value.snapshotV) : LIVE_SNAPSHOT_VERSION_LEGACY,
+          // 2026-11-30 (2.8.1 终端收发): 主人发话的那一场 —— 重挂之后还得认得它,
+          // 否则 `reconcileProjections` 会把它当"空投影"接管掉 (回答就折进另一场了)
+          localOwned: value?.localOwned === true,
         })
         proxyLocalIds.add(localId)
       }
@@ -3883,6 +3922,8 @@ function applyInner(ctx, config = {}) {
           revision: value.revision,
           running: value.running === true,
           snapshotV,
+          // 2026-11-30 (2.8.1 终端收发): 落盘要带上「这是主人发话那一场」的记号
+          localOwned: value.localOwned === true,
         }
       }
       const shadows = {}
@@ -4323,7 +4364,11 @@ function applyInner(ctx, config = {}) {
     const folded = proxyEventsFrom(entries, {
       lastSeq: record.lastSeq,
       openTurn: record.openTurn,
-      turnCounter: record.turnCounter,
+      // 2026-11-30 (2.8.1 终端收发): 折进来的轮号必须**排在本场所有轮之后** ——
+      // 真机上主人发话那一场自己开过 turn 1 并已 turn/end, 折入的回答若也用 turn 1,
+      // 客户端把它当"那一轮早就结束了", 于是会话文件里有回答、屏上一片空白
+      // (退出重进才看得见, 或者永远看不见)。这里给一个远高于宿主自编号的起点
+      turnCounter: Math.max(record.turnCounter, maxTurnOf(localSession), FOLDED_TURN_FLOOR),
       pendingTexts: record.pendingTexts,
     })
     record.lastSeq = folded.lastSeq
@@ -4723,7 +4768,7 @@ function applyInner(ctx, config = {}) {
       // 账上那份还在 (冷会话也算): 空的才找更全的, 有内容就只收不比它全的同名副本
       if (localId !== '' && (ownSession !== null || have.has(localId))) {
         if (shadow === undefined) continue
-        if (ownSeq === 0) {
+        if (ownSeq === 0 && record.localOwned !== true) {
           // 空的这一份多半是"重挂时新开的那一场": 真正折过的那份还在归档集里
           if ((await unarchiveRetiredCopies(peerSessionId)) > 0) {
             listed = await listLocalSessionRows()
@@ -5125,6 +5170,11 @@ function applyInner(ctx, config = {}) {
           if (shadowSession !== undefined && opened !== '') {
             // 登记成投影: revision -1 逼下一趟刷新去取一次快照; snapshotV 0 = 只记版本, 不重做一场;
             // pendingTexts 让对端回声回来这一句时被认掉一次 (不重复落)
+            //
+            // `localOwned` (2026-11-30, 2.8.1 终端收发): 这一场是**主人在终端里发话的那一场**,
+            // 不是本机替对端新造的投影。`reconcileProjections` 见到「游标还是 0」时会去找同名
+            // 更全的一份来接管 —— 从前它会把这一场退役掉、换成另开的一场, 于是回答折进了主人
+            // 看不见的那一场 (真机症状: 终端里说完一句, 屏幕上永远等不到回答)
             proxyRegistry.set(`${shadowDevice.id}|${opened}`, {
               localId,
               lastSeq: 0,
@@ -5135,8 +5185,11 @@ function applyInner(ctx, config = {}) {
               revision: -1,
               running: false,
               snapshotV: 0,
+              localOwned: true,
             })
             proxyLocalIds.add(localId)
+            // 落盘: 重挂 / 进程被杀之后这一条还在, 下一趟接上的仍是同一场 (从前只靠内存)
+            void persistProxyState()
             logger.info(`peer: the shadow session ${localId} now projects ${opened} on ${shadowDevice.name || 'the peer'}`)
           } else if ((shadowSession !== undefined || localCopy) && via === 'queue') {
             // 排进仓库队列 = **发出去了**, 只是要等对端下一次拉取 (手机是拉模式, 这一档是常态)。
@@ -5608,16 +5661,9 @@ function applyInner(ctx, config = {}) {
     const nextRemote = typeof patch.remote === 'string' ? patch.remote.trim() : currentRemote
     const hasPairing = current.pairing !== null && typeof current.pairing === 'object' && typeof current.pairing.id === 'string'
     // 令牌单独一格: 只给令牌 (地址没变) 时也该生成新的配对 id —— 二维码里的地址会因此变
-    const currentToken = typeof current.remoteToken === 'string' ? current.remoteToken.trim() : ''
-    const nextToken = typeof patch.remoteToken === 'string' ? patch.remoteToken.trim() : currentToken
-    // Luwi 修 (2026-11-23): 幂等。面板每次"保存"都带 pairing:true (client.js:1228 在地址框非空
-    // 时无条件带上它), 从前于是无条件换一个配对 id —— 地址一个字没改, 手机侧记的 id 就作废了,
-    // 扫码时弹「已和别的电脑配过对」(审计 P1 第 10 条)。
-    // 现在只有真的换了目的地 (地址/令牌变了)、还没有配对、或显式 repair 时才写新 id。
-    const destinationChanged = nextRemote !== '' && (nextRemote !== currentRemote || nextToken !== currentToken)
-    if (nextRemote !== '' && (request.repair === true || destinationChanged || !hasPairing)) {
-      const deviceName = typeof current.deviceName === 'string' && current.deviceName.trim() !== '' ? current.deviceName.trim() : resolved.deviceName
-      patch.pairing = { v: 1, id: randomUUID(), at: Date.now(), from: deviceName }
+    const nextToken = typeof patch.remoteToken === 'string' ? patch.remoteToken.trim() : (typeof current.remoteToken === 'string' ? current.remoteToken : '')
+    if (nextRemote !== '' && (request.pairing === true || request.repair === true || nextRemote !== currentRemote || nextToken !== (typeof current.remoteToken === 'string' ? current.remoteToken : '') || !hasPairing)) {
+      patch.pairing = { v: 1, id: randomUUID(), at: Date.now(), from: resolved.deviceName }
     }
     // 2026-11-21 终端: 只要有仓库地址, 这一台就是**被管的电脑** —— 角色显式落盘, 而且不限于
     // "重写 pairing"那一支 (老电脑只改令牌/分支/开关时也得补上, 否则它只能靠 peer.url 为空回退)
@@ -5629,16 +5675,8 @@ function applyInner(ctx, config = {}) {
       if (patch.autoPushOnTurnEnd === undefined) patch.autoPushOnTurnEnd = true
     }
     const result = await applyConfigure(syncConfigFile, patch)
-    if (result.ok === true) {
-      logger.info(`panel configure wrote ${result.changed.join(', ')} (restart the host to take effect)`)
-      // Luwi 修 (2026-11-23): 写完立刻刷新面板那份即时读数 —— 否则用户下一次刷新面板之前
-      // 还会看到保存前的"未配置" (审计 P1 第 9 条)
-      try {
-        panelConfigTree = await readSyncTree(syncConfigFile)
-      } catch {
-        // 读不动就保留上一次的读数
-      }
-    } else warn(`panel configure refused: ${result.error}`)
+    if (result.ok === true) logger.info(`panel configure wrote ${result.changed.join(', ')} (restart the host to take effect)`)
+    else warn(`panel configure refused: ${result.error}`)
     return result
   }
 
@@ -5674,8 +5712,7 @@ function applyInner(ctx, config = {}) {
       // 否则面板让人填了地址却怎么都不生效 (与 G1 收口时 remote 那一条是同一个坑)
       peerUrl: typeof tree.publicUrl === 'string' && tree.publicUrl.trim() !== '' ? tree.publicUrl.trim() : resolved.publicUrl,
       peerToken: peerSpec?.token ?? '',
-      // Luwi 修 (2026-11-23): from 取文件里的即时设备名 (审计 P1 第 11 条: 从前取的是挂载快照)
-      from: typeof tree.deviceName === 'string' && tree.deviceName.trim() !== '' ? tree.deviceName.trim() : resolved.deviceName,
+      from: resolved.deviceName,
       at: Date.now(),
     })
     const text = encodePairing(payload)
@@ -5757,87 +5794,7 @@ function applyInner(ctx, config = {}) {
     }
   }
 
-  // --- Luwi 修 (2026-11-23): 面板读数取文件里的**即时值**，不再用挂载那一刻的 resolved。
-  // 审计 P1 第 9 条: info.config 全是启动快照，保存后不重启就永远显示"未配置 / 令牌还没存"；
-  // 第 11 条: 二维码与对端卡里的 from 同样停在旧设备名。这里留一份"最近一次读到的配置树"，
-  // 由面板快照开头调用 [readConfigForPanel] 刷新 (每 5 秒一次，读的是本地几百字节的小文件)。
-  let panelConfigTree = null
-
-  /** 文件里那一项 (字符串) —— 空/缺省时退回挂载值。 */
-  function liveStringOf(key, fallback) {
-    const value = panelConfigTree !== null && typeof panelConfigTree === 'object' ? panelConfigTree[key] : undefined
-    return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback
-  }
-  /** 文件里那一项 (布尔) —— 缺省时退回挂载值。 */
-  function liveBoolOf(key, fallback) {
-    const value = panelConfigTree !== null && typeof panelConfigTree === 'object' ? panelConfigTree[key] : undefined
-    return typeof value === 'boolean' ? value : fallback
-  }
-  /** 文件里那一项 (数字) —— 缺省时退回挂载值。 */
-  function liveNumberOf(key, fallback) {
-    const value = panelConfigTree !== null && typeof panelConfigTree === 'object' ? panelConfigTree[key] : undefined
-    return Number.isFinite(value) ? value : fallback
-  }
-  /** 当前该交给 git 的干净地址 (文件优先，缺了退回启动值)。 */
-  function liveRemoteOf() {
-    const value = panelConfigTree !== null && typeof panelConfigTree === 'object' ? panelConfigTree.remote : undefined
-    return typeof value === 'string' && value.trim() !== '' ? value.trim() : resolved.remote
-  }
-  /** 当前设备名 (二维码的 from 与对端卡的名片用的都是它)。 */
-  function liveDeviceName() {
-    return liveStringOf('deviceName', resolved.deviceName)
-  }
-  /** 当前令牌 (文件优先，缺了退回启动值)。**只用来判"有没有"，绝不外发。** */
-  function liveTokenOf() {
-    const value = panelConfigTree !== null && typeof panelConfigTree === 'object' ? panelConfigTree.remoteToken : undefined
-    if (typeof value === 'string' && value.trim() !== '') return value.trim()
-    return remoteToken
-  }
-  /**
-   * 面板看到的配置面 (即时值)。
-   * 值里可能带令牌的只有"拼好的地址"，所以这里只报 set/unset 与脱敏后的展示。
-   * @returns {Promise<object>} 与 info.config 同形状的快照。
-   */
-  async function readConfigForPanel() {
-    try {
-      panelConfigTree = await readSyncTree(syncConfigFile)
-    } catch {
-      // 读不动就留上一次的读数 (或者挂载值)；面板宁可显示旧值，也不能整块报错
-    }
-    const remote = liveRemoteOf()
-    const token = liveTokenOf()
-    const section = panelConfigTree !== null && typeof panelConfigTree.pairing === 'object' ? panelConfigTree.pairing : null
-    const paired = section !== null && typeof section.id === 'string' && section.id !== ''
-    return {
-      repoDir,
-      branch: liveStringOf('branch', resolved.branch),
-      deviceName: liveDeviceName(),
-      backend: resolved.backend,
-      confirmVia: resolved.confirmVia,
-      autoPullOnStart: liveBoolOf('autoPullOnStart', resolved.autoPullOnStart),
-      autoPushOnTurnEnd: liveBoolOf('autoPushOnTurnEnd', resolved.autoPushOnTurnEnd),
-      pullIntervalMinutes: liveNumberOf('pullIntervalMinutes', resolved.pullIntervalMinutes),
-      remoteState: describeRemote(remote).state,
-      // 令牌既可以单独一格，也可能本来就拼在地址里 (手机扫码得到的那一份就是这样)
-      hasRemoteToken: token !== '' || /^https?:\/\/[^/@]*:[^/@]+@/iu.test(remote),
-      panelSeats: resolved.panelSeats,
-      panelOps: resolved.panelOps === true,
-      workspace: {
-        enabled: workspaceSources.length > 0,
-        root: workspaceSources[0]?.root ?? '',
-        device: workspaceSources[0]?.device ?? '',
-        name: workspaceSources[0]?.title ?? '',
-        mirrorDir: workspaceSources[0]?.mirrorDir ?? '',
-        maxFiles: workspaceSources[0]?.budget?.maxFiles ?? null,
-        maxBytes: workspaceSources[0]?.budget?.maxBytes ?? null,
-      },
-      sessions: { currentWindowMinutes },
-      pairing: { paired, id: paired ? section.id : '' },
-    }
-  }
-
-  /** 配对摘要 (快照里那一块; 不带载荷、不带口令) */
-  async function readPairing() {
+  /** 配对摘要 (快照里那一块; 不带载荷、不带口令) */  async function readPairing() {
     const tree = await readSyncTree(syncConfigFile)
     const section = tree.pairing !== null && typeof tree.pairing === 'object' ? tree.pairing : null
     const paired = section !== null && typeof section.id === 'string' && section.id !== ''
@@ -5860,9 +5817,6 @@ function applyInner(ctx, config = {}) {
         engine: engineFacade,
         repoDir,
         remote: resolved.remote,
-        // Luwi 修 (2026-11-23): 卡片上的"远端已配置/未配置"也取即时值 —— 挂载快照会让
-        // 面板在保存之后仍然显示"未配置" (审计 P1 第 9 条的第二处代码点)
-        readRemote: liveRemoteOf,
         mirrorDir: MIRROR_DIR,
       },
     ],
@@ -5879,9 +5833,6 @@ function applyInner(ctx, config = {}) {
     p2pRevoke: p2pRevokePeer,
     // Luwi 加 (2026-10-20): 配对摘要与"生成配对码"那一条口
     readPairing,
-    // Luwi 修 (2026-11-23): 配置面每次快照重读文件 (审计 P1 第 9/11 条); 面板先等它刷新，
-    // 卡片上的 remote 与 info.config 用的都是这一次读到的树
-    readConfig: readConfigForPanel,
     buildPairing,
     // 2026-11-21: 账号那四条口 (readLicense / loginStart / loginPoll / logout / refreshLicense) 整条下线
     // Luwi 加 (2026-10-15): 面板的写配置口 (宿主半见 lib/panel-routes.mjs 的 CONFIGURE)
