@@ -4352,7 +4352,7 @@ function applyInner(ctx, config = {}) {
     if (peerSpec !== null && peerSpec.proxy === true) {
       try {
         const media = await materializeEntryMedia(entries, peerSessionId)
-        entries = media.entries
+        entries = stripHarnessNotices(media.entries)
         if (media.notes.length > 0 && !mediaNoted.has(peerSessionId)) {
           mediaNoted.add(peerSessionId)
           logger.info(`peer: ${peerSessionId} ${media.notes.join('; ')}`)
@@ -4447,6 +4447,26 @@ function applyInner(ctx, config = {}) {
       if (Number.isFinite(value) && value > turn) turn = value
     }
     return turn
+  }
+
+  /**
+   * 剥掉宿主塞在主人那句话前面的权限通知 (2026-11-30, 2.8.1 终端收发)。
+   *
+   * dsh 在审批策略变化之后会把 `The user changed the approval policy from "…" to "…".`
+   * 并进下一条用户消息 (source.kind 仍是 user)。电脑那边的插件没升级时, 它写进快照的
+   * 就带着这一段 —— 手机终端的气泡里于是多出一段英文。折叠这一侧兜一次: 只看自己说的那句
+   * @param {Array<object>} entries - 对端快照的条目。
+   * @returns {Array<object>} 剥过通知的副本 (不原地改)。
+   */
+  function stripHarnessNotices(entries) {
+    const marker = 'The user changed the approval policy'
+    return entries.map((entry) => {
+      if (entry === null || typeof entry !== 'object' || entry.role !== 'user') return entry
+      const text = typeof entry.text === 'string' ? entry.text : ''
+      if (!text.startsWith(marker)) return entry
+      const at = text.indexOf('\n')
+      return { ...entry, text: at < 0 ? '' : text.slice(at).replace(/^\n+/u, '') }
+    })
   }
 
   /**
@@ -5115,7 +5135,11 @@ function applyInner(ctx, config = {}) {
           ? message.content.filter(block => block?.type === 'text').map(block => String(block.text ?? ''))
           : []))
         : []
-      const text = texts.join('\n').trim()
+      // 2026-11-30 (2.8.1 终端收发): 宿主会把审批策略变化的通知**并进这一条用户消息**
+      // (source.kind 仍是 user)，本地先画的那一行于是带着一段英文；剥一次，画的、转发的、
+      // 回声去重用的都是同一句干净的话
+      const raw = texts.join('\n').trim()
+      const text = raw === '' ? '' : stripHarnessNotices([{ role: 'user', text: raw }])[0].text
       if (text !== '') {
         if (localCopy) {
           // 先把这一句追进投影会话 (那一轮的开合由宿主自己的 turn/start / turn/end 管着)

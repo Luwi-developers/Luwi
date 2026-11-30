@@ -22,10 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 账本落盘与恢复都带上 `localOwned`（两边从前都是白名单重建，这个键会被悄悄丢掉）。
   - 判据 `test/luwi-peer-proxy-wiring.test.mjs`: "主人发话的那一场 (localOwned) 不许被接管换掉"。
 
+- **折入的回答从前画不出来 (2026-11-30).** 主人发话那一场自己开过 turn 1 并已 `turn/end`，
+  折入的回答若也用 turn 1，客户端把它当"早结束的那一轮"而不画 —— 会话文件里有回答、屏上一片空白
+  （退出重进才看得见）。折入的轮号改成从 `FOLDED_TURN_FLOOR` (100) 起，一定排在本场所有轮之后。
+
 - **电脑发回来的图片与文件真的落进手机 (2026-11-30).** `carryAttachments` / `materializeEntryMedia`
   两侧都拿 `process.env.HOME` 定本机那条 `lw-in/`: 安卓上这个变量不可靠 (真机拿到的是
   `C:Users30216` 这种继承来的怪值)，于是电脑那头发来的图一份都落不下来，附件段里写的还是电脑的路径，
   手机上只看得到一行路径。改成与 `peer-media.json` 同一条根 (`$DSH_HOME`, 缺省 `~/.dsh`)。
+
+- **终端提示写明附件段的写法 (2026-11-30).** 从前只说"发图与发文件照旧 (附件段)"，电脑那头得自己猜；
+  现在把 `[附件 N 个, 图片用 read_image 打开]` 加 `1. <绝对路径>` 的格式直接给出来，一次就能发对。
+
+- **终端气泡里那段英文权限通知 (2026-11-30).** dsh 在审批策略变化后把 `The user changed the approval policy from … to ….` 并进下一条用户消息 (`source.kind` 仍是 `user`)，手机终端的气泡里于是多出一段英文。快照折叠与 pre-step 本地那两处各剥一次，画的、转发的、回声去重用的都是同一句干净的话。
 
 ### Changed
 
