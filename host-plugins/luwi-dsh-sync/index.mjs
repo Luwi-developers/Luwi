@@ -5205,7 +5205,11 @@ function applyInner(ctx, config = {}) {
           const via = String(answer.via ?? '')
           logger.info(`peer: line forwarded to ${shadowDevice.name || 'the peer'} (${via || 'unknown'})`)
           const opened = typeof answer.sessionId === 'string' ? answer.sessionId : ''
-          if (shadowSession !== undefined && opened !== '') {
+          // 2026-11-30 (第二档): 只要电脑回了会话 id 就**一定**登记 —— 从前还要求
+          // `shadowSession !== undefined`, 而刚重启那一趟影子账还没算出来, 这一条不成立,
+          // 于是登记被整个跳过; 下一拍 refresh 认不出这一场, 只好另开一场, 回答折进那边
+          // (真机读: 发话场 35fab215 只看得到用户那句, 回答全在 8fa3d10b)
+          if (opened !== '') {
             // 登记成投影: revision -1 逼下一趟刷新去取一次快照; snapshotV 0 = 只记版本, 不重做一场;
             // pendingTexts 让对端回声回来这一句时被认掉一次 (不重复落)
             //
