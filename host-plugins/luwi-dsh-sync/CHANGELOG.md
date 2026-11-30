@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-11-30
+
+### Fixed
+
+- **手机终端里发出去的话，回答折回主人正看着的那一场 (2026-11-30, 2.8.1 终端收发).**
+  真机症状: 在 `luwi终端` 里说一句，屏幕上一直等不到回答，退出重进才可能看见。查下来是两件事叠在一起:
+  `agent/pre-step` 把**主人发话的那一场**登记成投影之后没有落盘，紧接着 `reconcileProjections`
+  见到这一场的游标还是 0（这一句刚发出去，一个对端事件都还没折进来），就按"空投影"去接管同名更全的副本 ——
+  于是它把主人那一场退役、换成另开的一场，回答全折进了他看不见的那一场。
+  - `agent/pre-step` 登记时多写 `localOwned: true`（这一场是主人发话的，不是替对端造的），并当场
+    `persistProxyState()`（从前只活在内存里，重挂就丢）。
+  - `reconcileProjections` 的"游标 0 就找更全的接管"只对**不是** `localOwned` 的场生效。
+  - 账本落盘与恢复都带上 `localOwned`（两边从前都是白名单重建，这个键会被悄悄丢掉）。
+  - 判据 `test/luwi-peer-proxy-wiring.test.mjs`: "主人发话的那一场 (localOwned) 不许被接管换掉"。
+
+- **电脑发回来的图片与文件真的落进手机 (2026-11-30).** `carryAttachments` / `materializeEntryMedia`
+  两侧都拿 `process.env.HOME` 定本机那条 `lw-in/`: 安卓上这个变量不可靠 (真机拿到的是
+  `C:Users30216` 这种继承来的怪值)，于是电脑那头发来的图一份都落不下来，附件段里写的还是电脑的路径，
+  手机上只看得到一行路径。改成与 `peer-media.json` 同一条根 (`$DSH_HOME`, 缺省 `~/.dsh`)。
+
+### Changed
+
+- **Peer routes opt out of the host's browser-session gate; the reverse repair runs on an adaptive cadence
+  (2026-11-29, owner: "有没有一劳永逸的办法, 每次都要手动连接").** Two separate regressions made the phone's
+  terminal page unable to reach the PC:
+  - dsh's `@deepseek-ai/dsh-host-webserver` (desktop build 2026-11-23) now applies a per-route auth policy,
+    `auth ?? 'required'`, which answers a request without the host's browser session cookie with
+    `401 unauthorized` **before** the handler runs. The phone only sends `Authorization: Bearer <peer.token>`,
+    so every `/luwi-sync/peer/*` call was refused. The peer routes now declare `auth: 'anonymous'`; their own
+    gates are untouched (bearer comparison inside the handler, `isLocalRequest` for `peer-live`), so a LAN
+    caller or a wrong token still gets 403/401 from the plugin itself.
+  - The desktop host hardcodes `--port 0`, so every restart picks a new loopback port, while the old
+    `adb reverse` re-check ran on a fixed 60 s tick and its mount pass usually found no `webServer.port` yet
+    (it returned early on 0) — the phone then waited up to a minute and the owner ran `lw-peer-reverse.ps1`
+    by hand. The tick now picks its own delay: `REVERSE_FAST_SECONDS` (2 s) while the port is unknown, after
+    a repair (to confirm it stuck), or after a failure; `peer.reverseCheckSeconds` (default **10 s**, was
+    60 s, floor 2 s) once the entry is correct. Repeated identical failures log once instead of every tick.
+  Tests: `test/reverse-cadence.test.mjs` (source invariants for both fixes) plus the six `test/lw-reverse.test.mjs`
+  cases.
+
 ## [0.4.7] - 2026-11-22
 
 ### Added

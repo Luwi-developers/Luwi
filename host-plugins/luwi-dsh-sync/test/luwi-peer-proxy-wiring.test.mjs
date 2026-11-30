@@ -1248,6 +1248,54 @@ test('账上的 localId 归档了: 先把它放回来, 不新开一场', async (
   })
 })
 
+test('主人发话的那一场 (localOwned) 不许被接管换掉: 回答要折回他正看着的那一场', async () => {
+  // 2026-11-30 (2.8.1 终端收发): 真机症状是"终端里说完一句, 屏幕上永远等不到回答" ——
+  // 上游那些接管逻辑见到"游标还是 0", 就把主人那一场退役、换成另开的一场, 回答折进了他看不见的那一场
+  const state = ledgerStateWith({
+    localId: 'mine-1',
+    title: '修一下登录',
+    lastSeq: 0,
+    openTurn: null,
+    turnCounter: 1,
+    pendingTexts: ['你好'],
+    revision: -1,
+    running: false,
+    snapshotV: 0,
+    localOwned: true,
+  })
+  await withMount({
+    state,
+    localWorkspaces: ['DSH'],
+    seed: (wired, root) => {
+      // 主人发话的那一场: 刚发出去, 一个字都还没折进来
+      wired.sessions.set('mine-1', fakeSession('mine-1', {
+        title: '修一下登录',
+        cwd: shadowDirOf(root),
+        updatedAt: PEER_UPDATED_AT - 1000,
+        log: [],
+      }))
+      // 同名的另一份副本, 已经折过一条 —— 从前 pickCandidate 会挑它去接管
+      wired.sessions.set('other-1', fakeSession('other-1', {
+        title: '修一下登录',
+        cwd: shadowDirOf(root),
+        updatedAt: PEER_UPDATED_AT,
+        log: [{ type: 'user/message', data: { id: 'peer-1' } }],
+      }))
+    },
+    handler: async ({ wired, root }) => {
+      const result = await plugin.mountState.peerRefresh()
+      assert.equal(result.ok, true, JSON.stringify(result))
+      const mine = wired.sessions.get('mine-1')
+      const answer = mine.appended.find(event => event.type === 'assistant/message')
+      assert.ok(answer !== undefined, `回答要折回主人那一场 (拿到: ${JSON.stringify(mine.appended.map(event => event.type))})`)
+      assert.equal(answer.data.message.content[0].text, '好的')
+      assert.equal(wired.sessions.get('other-1').appended.length, 0, '另一份副本一个字节都不许折')
+      const ledger = JSON.parse(readFileSync(join(root, 'lw', 'peer-ledger.json'), 'utf8'))
+      assert.equal(ledger.peerProxies['dev-peer|session-phone-1'].localId, 'mine-1', '账还指着主人那一场')
+    },
+  })
+})
+
 test('账上那一条还活着时, 同名的旧投影副本也被归档 (历史窗不留两行)', async () => {
   const state = ledgerStateWith({
     localId: 'proxy-1',
