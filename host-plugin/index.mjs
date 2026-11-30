@@ -11763,8 +11763,16 @@ function lwLocalHost(req) {
  * 宿主进程的 `HOME` 与 cwd 都是工作区根 (与 [channelWorkspace] 同一条约定), 所以这里只取根下一个名字
  */
 function lwInDir() {
-  const root = process.env.HOME || process.cwd()
-  return root ? join(root, 'lw-in') : null
+  // 2026-11-30 (2.8.1 终端收发): 电脑发来的图与文件落在 `$DSH_HOME/lw-in`, 而这条路由从前按
+  // `$HOME/lw-in` 找 —— 安卓上 `$HOME` 是继承来的怪值 (`C:Users30216`), 于是一律 404,
+  // 门户只剩一行路径。两条根都留着: 桌面版的 `+` 传上来那几份仍在工作区根的 `lw-in/`
+  const candidates = []
+  const dshHome = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  if (dshHome !== '') candidates.push(join(dshHome, 'lw-in'))
+  const home = typeof process.env.HOME === 'string' ? process.env.HOME.trim() : ''
+  if (home !== '') candidates.push(join(home, 'lw-in'))
+  candidates.push(join(process.cwd(), 'lw-in'))
+  return candidates
 }
 
 /**
@@ -11869,8 +11877,8 @@ async function serveLwOut(req, res) {
     // 要这一条是因为会话里只留 attachment 引用 —— 门户拿不回自己发过的那些字节, 于是自己发过的
     // 图与文件都从这一条画回来
     const wanted = rel.slice('in/'.length)
-    const root = lwInDir()
-    if (root === null || wanted === '' || wanted.includes('..') || wanted.includes('\\') || wanted.includes('/')) {
+    const roots = lwInDir()
+    if (wanted === '' || wanted.includes('..') || wanted.includes('\\') || wanted.includes('/')) {
       reply(404, 'not found')
       return
     }
@@ -11880,17 +11888,22 @@ async function serveLwOut(req, res) {
       reply(404, 'not found')
       return
     }
-    const absolute = resolve(join(root, wanted))
-    if (!absolute.startsWith(`${resolve(root)}${sep}`)) {
+    // 2026-11-30: 几条根按顺序找 (先 `$DSH_HOME/lw-in`, 再 `$HOME/lw-in`, 最后 cwd 那条);
+    // 命中第一条存在的就是它, 一条都没有才 404
+    let found = null
+    for (const root of roots) {
+      const absolute = resolve(join(root, wanted))
+      if (!absolute.startsWith(`${resolve(root)}${sep}`)) continue
+      const info = await stat(absolute).catch(() => null)
+      if (info === null || !info.isFile()) continue
+      found = absolute
+      break
+    }
+    if (found === null) {
       reply(404, 'not found')
       return
     }
-    const info = await stat(absolute).catch(() => null)
-    if (info === null || !info.isFile()) {
-      reply(404, 'not found')
-      return
-    }
-    const body = await readFile(absolute).catch(() => null)
+    const body = await readFile(found).catch(() => null)
     if (body === null) {
       reply(404, 'not found')
       return
