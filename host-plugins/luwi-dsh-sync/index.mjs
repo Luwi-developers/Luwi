@@ -4653,6 +4653,16 @@ function applyInner(ctx, config = {}) {
    * @returns {Promise<object|null>} 投影记录 (新开的 / 接管的)。
    */
   async function ensureProjectionFor(peerSessionId, sessionMeta, shadow) {
+    // 2026-11-30 (2.8.1 终端收发, 首次发送那一场): 账上**已经有这一场**时一个字节都不许另开 ——
+    // 发话那一场是 `agent/pre-step` 登记进来的, 而它登记时用的设备 id 可能是空串那一档
+    // (刚重启, `shadowDevice` 还没从 refresh 学到), 键因此与这里拼的不是同一个;
+    // 只按 `设备|会话` 精确查键会漏掉它, 于是同一场对端会话在手机上有两份: 主人看着发话那份,
+    // 回答折进另开的那份
+    for (const [key, value] of proxyRegistry) {
+      if (key.split('|').slice(1).join('|') !== peerSessionId) continue
+      if (String(value?.localId ?? '') === '') continue
+      return value
+    }
     const title = proxyTitleOf(sessionMeta?.title, peerSessionId)
     const candidates = await projectionCandidates(peerSessionId, title, shadow)
     const pick = pickCandidate(candidates)
@@ -5030,10 +5040,14 @@ function applyInner(ctx, config = {}) {
         const shadow = shadowByWorkspace.get(String(session?.workspace ?? '')) ?? [...shadowRegistry.values()][0]
         let record = proxyRegistry.get(key)
         if (record === undefined) {
+          // 2026-11-30: 账上**已经有一条指向这一场对端会话**的记录时 (键的设备 id 那一档对不上,
+          // 见 ensureProjectionFor 里的兜底) 不算"新开一场" —— 计数与重做都不该算上
+          const knownBefore = [...proxyRegistry.keys()]
+            .some(one => one.split('|').slice(1).join('|') === peerSessionId)
           record = await ensureProjectionFor(peerSessionId, session, shadow)
           if (record === null) continue
           proxyRegistry.set(key, record)
-          opened += 1
+          if (knownBefore !== true) opened += 1
           await persistProxyState()
         }
         const revision = Number.isFinite(session?.updatedAt) ? Number(session.updatedAt) : 0
@@ -5199,7 +5213,12 @@ function applyInner(ctx, config = {}) {
             // 不是本机替对端新造的投影。`reconcileProjections` 见到「游标还是 0」时会去找同名
             // 更全的一份来接管 —— 从前它会把这一场退役掉、换成另开的一场, 于是回答折进了主人
             // 看不见的那一场 (真机症状: 终端里说完一句, 屏幕上永远等不到回答)
-            proxyRegistry.set(`${shadowDevice.id}|${opened}`, {
+            // 键里的设备 id: 刚重启那一趟 `shadowDevice` 还没从 refresh 学到, 空串拼出来的键
+            // 与 refresh 拼的不是同一个 —— 退回影子场自己带的那个 (`peer-workspaces/<设备>/…`)
+            const deviceKey = shadowDevice.id !== ''
+              ? shadowDevice.id
+              : String(shadowSession?.deviceId ?? '')
+            proxyRegistry.set(`${deviceKey}|${opened}`, {
               localId,
               lastSeq: 0,
               openTurn: null,

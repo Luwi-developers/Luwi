@@ -1296,6 +1296,57 @@ test('主人发话的那一场 (localOwned) 不许被接管换掉: 回答要折�
   })
 })
 
+test('账上的键设备 id 是空串时 (刚重启那一档), 也不许另开一场', async () => {
+  // 2026-11-30: 刚重启时 `shadowDevice` 还没从 refresh 学到, pre-step 登记拼出来的键是
+  // `|session-…`; 只按 `设备|会话` 精确查键会漏掉它, 于是同一场对端会话在手机上有了两份 ——
+  // 主人看着发话那份, 回答折进另开的那份 (真机: 重启后第一句永远等不到回答)
+  const state = {
+    ledgerAt: Date.now(),
+    deviceId: 'dev-local',
+    peerProxies: {
+      '|session-phone-1': {
+        localId: 'mine-1',
+        title: '修一下登录',
+        lastSeq: 0,
+        openTurn: null,
+        turnCounter: 1,
+        pendingTexts: ['你好'],
+        revision: -1,
+        running: false,
+        snapshotV: 0,
+        localOwned: true,
+      },
+    },
+    peerShadows: {},
+    peerRetired: {},
+    peerEpochAt: 1,
+  }
+  await withMount({
+    state,
+    localWorkspaces: ['DSH'],
+    seed: (wired, root) => {
+      wired.sessions.set('mine-1', fakeSession('mine-1', {
+        title: '修一下登录',
+        cwd: shadowDirOf(root),
+        updatedAt: PEER_UPDATED_AT - 1000,
+        log: [],
+      }))
+    },
+    handler: async ({ wired, root }) => {
+      const result = await plugin.mountState.peerRefresh()
+      assert.equal(result.ok, true, JSON.stringify(result))
+      assert.equal(wired.created.length, 0, `账上已经有这一场, 不许再开一场 (拿到: ${JSON.stringify(result)})`)
+      const mine = wired.sessions.get('mine-1')
+      const answer = mine.appended.find(event => event.type === 'assistant/message')
+      assert.ok(answer !== undefined, `回答要折回原来那一场 (拿到: ${JSON.stringify(mine.appended.map(event => event.type))})`)
+      assert.equal(answer.data.message.content[0].text, '好的')
+      const ledger = JSON.parse(readFileSync(join(root, 'lw', 'peer-ledger.json'), 'utf8'))
+      const ids = Object.values(ledger.peerProxies).map(record => record.localId)
+      assert.deepEqual([...new Set(ids)], ['mine-1'], '同一场对端会话只许有一份投影')
+    },
+  })
+})
+
 test('账上那一条还活着时, 同名的旧投影副本也被归档 (历史窗不留两行)', async () => {
   const state = ledgerStateWith({
     localId: 'proxy-1',

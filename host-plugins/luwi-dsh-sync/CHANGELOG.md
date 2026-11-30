@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **终端气泡里那段英文权限通知 (2026-11-30).** dsh 在审批策略变化后把 `The user changed the approval policy from … to ….` 并进下一条用户消息 (`source.kind` 仍是 `user`)，手机终端的气泡里于是多出一段英文。快照折叠与 pre-step 本地那两处各剥一次，画的、转发的、回声去重用的都是同一句干净的话。
 
+- **重启后第一次发送会在手机上分裂成两场 (2026-11-30).** 刚重启那一趟 `shadowDevice` 还没从 refresh 学到，
+  `agent/pre-step` 登记拼出来的键是 `|会话`，而 refresh 拼的是 `设备|会话` —— 只按精确键查会漏掉它，
+  于是同一场对端会话在手机上有两份：主人看着发话那份，回答折进另开的那份（真机：重启后第一句永远等不到回答）。
+  现在 `ensureProjectionFor` 按会话 id 兜底认回账上已有那份，主循环那一档也不再记成"新开一场"。
+
 ### Changed
 
 - **Peer routes opt out of the host's browser-session gate; the reverse repair runs on an adaptive cadence
