@@ -2782,6 +2782,25 @@ function applyInner(ctx, config = {}) {
   }
 
   /** 读那份账 (读不懂 = 空账; 绝不抛) */
+  /**
+   * 写一行「这一句转发时到底发生了什么」的读数 (2026-11-30, 2.8.1 终端收发排障)。
+   *
+   * 安卓上 `logger.info` 进不了 logcat, 而这一档要判的恰好是"主人发话那一场有没有被登记成投影" ——
+   * 查了三轮全靠猜。卡片落 `$DSH_HOME/lw/peer-preflight.json`, 只留最近一次
+   * @param {object} entry - 读数。
+   * @returns {Promise<void>} 写不进去就算了 (排障用的旁路, 不许影响转发)。
+   */
+  async function writePreflight(entry) {
+    try {
+      if (configHome === '') return
+      const file = join(configHome, 'lw', 'peer-preflight.json')
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, JSON.stringify({ at: nowMs(), ...entry }, null, 1), 'utf8')
+    } catch {
+      // 旁路失败不影响主线
+    }
+  }
+
   async function readMediaLedger() {
     const file = peerMediaFile()
     const blank = { v: 1, at: 0, items: {}, dirty: false }
@@ -5200,6 +5219,21 @@ function applyInner(ctx, config = {}) {
           target: peerOwned !== ''
             ? { kind: 'session', id: peerOwned }
             : { kind: 'new', id: '', name: deliveryName },
+        })
+        // 2026-11-30: 这一行读数写 `$DSH_HOME/lw/peer-preflight.json` —— 安卓上 logger.info 进不了
+        // logcat, "登记到底有没有发生"从前只能靠猜 (发话场与投影场分裂那一档查了三轮)
+        void writePreflight({
+          localId,
+          target: peerOwned !== '' ? 'session' : 'new',
+          deliveryName,
+          shadowSession: shadowSession === undefined
+            ? null
+            : { deviceId: String(shadowSession.deviceId ?? ''), name: String(shadowSession.name ?? '') },
+          shadowDeviceId: String(shadowDevice.id ?? ''),
+          ok: answer.ok === true,
+          via: String(answer.via ?? ''),
+          opened: typeof answer.sessionId === 'string' ? answer.sessionId : '',
+          error: answer.ok === true ? '' : String(answer.error ?? ''),
         })
         if (answer.ok === true) {
           const via = String(answer.via ?? '')
