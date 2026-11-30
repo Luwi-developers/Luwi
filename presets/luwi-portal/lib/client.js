@@ -167,14 +167,9 @@ window.__ModuleLoader__.load({
     var TERMINAL_GATE_GRACE_MS = 3000
     /** 电脑那几场会话的 cwd 的根 (`$DSH_HOME/lw/peer-workspaces`), 由原生报上来 */
     var TERMINAL_ROOT_KEY = 'shadowRoot'
-    /**
-     * 进终端时"最近那一场"的窗口 = 1 小时 (2026-11-21 主人: "进入终端时打开1h内最近终端对话, 没有要新建")
-     *
-     * 只决定**自动**落哪一场: 窗口外的那几场仍在终端历史里, 点一下照样接着聊
-     */
-    var TERMINAL_RECENT_MS = 60 * 60 * 1000
-    /** 自动进终端那一趟之间至少隔这么久 (建不出来时别每个探测拍都重试一趟, 新建那条一等就是 10 秒) */
-    var TERMINAL_ENTER_COOLDOWN_MS = 20 * 1000
+    // 2026-11-29: "进终端时打开 1h 内最近那一场"与"进终端先预开一场"两条都撤了 —— 主人:
+    // "没有发消息就不算新开一场, 只有发了消息才算真正新建会话". 于是终端里没有自动落场这一步,
+    // 第一句发出时才建场 (见 [send] 与 [terminalNew] 的 `thenMode`)
     /**
      * 终端里"还没落到电脑那一场"时 `#lwp-flow` 的内容签名 (2026-11-21 主人: "进入终端时门户的对话仍显示在终端")
      *
@@ -492,24 +487,6 @@ window.__ModuleLoader__.load({
       '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">',
       '<path d="M8 3.2v9.4M4.2 8.8L8 12.6l3.8-3.8" stroke="currentColor" stroke-width="1.5"',
       ' stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    ].join('')
-
-    /**
-     * 实时文字层那颗显隐钮的两副形状 (2.8.1 #F10)
-     *
-     * 开 = 三行字 (说的话正在这层里长出来); 关 = 同一个字形加一道斜杠 —— 与头栏那颗喇叭
-     * "开加声波 / 关加斜杠" 同一套读法, 不另造形状
-     */
-    var LIVE_ON_ICON = [
-      '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">',
-      '<path d="M2.4 4.2h11.2M2.4 8h11.2M2.4 11.8h7.2" stroke="currentColor" stroke-width="1.4"',
-      ' stroke-linecap="round"/></svg>',
-    ].join('')
-    var LIVE_OFF_ICON = [
-      '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">',
-      '<path d="M2.4 4.2h11.2M2.4 8h11.2M2.4 11.8h7.2" stroke="currentColor" stroke-width="1.4"',
-      ' stroke-linecap="round"/>',
-      '<path d="M3 13L13 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
     ].join('')
 
     /** 发送钮的两副面孔: 箭头与转圈 (dsh 的 `.primary` 用的就是这两条 path) */
@@ -1509,36 +1486,14 @@ window.__ModuleLoader__.load({
       '#lwp-rec-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;',
       'height:20px}',
       '#lwp-rec[data-busy="on"] .lwp-rec-wave{opacity:0;height:0;flex:none}',
-      // 实时文字层 (2.8.1 #F10; 2026-11-27 主人: "语音输入出现的字应当显示在上方")
-      // **浮在录音条上方的一层**, 不再挤在贴底那条里: `position:fixed` 自己定位, 与录音条的高度无关,
-      // `--lwp-live-bottom` 由 [showRecPanel] 按录音条实测顶边写进来 (条高随输入卡变, 写死会叠在一起)
-      '#lwp-voice-live{position:relative;order:-1;flex:none;width:100%;',
-      'max-height:72px;overflow-y:auto;overscroll-behavior:contain;pointer-events:none;',
-      'padding:2px 2px 4px;background:transparent;',
-      'backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);',
-      'text-shadow:0 1px 2px rgba(0,0,0,.28);',
-      'font-size:15px;line-height:21px;letter-spacing:.01em;color:rgba(255,255,255,.97);',
-      'transition:opacity .16s ease}',
-      '#lwp-voice-live:empty{display:none}',
-      // 一行小字: 这一层是预览, 以松手后的整段为准 (不说的话人会以为是最终结果)
-      '.lwp-rec-live-note{flex:none;font-size:10.5px;line-height:14px;letter-spacing:.02em;',
-      'color:rgba(255,255,255,.62);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-      '#lwp-rec[data-live="off"] .lwp-rec-live-note{display:none}',
-      '#lwp-voice-live .lwp-live-part{display:inline}',
-      '#lwp-rec[data-live="off"] #lwp-voice-live{display:none}',
-      // 波形那一行自带一颗 24px 显隐钮; 行与钮只在**条子升起来**时收事件 —— 收起态整条只是
-      // opacity:0 (仍占位置), 那时候还收事件就是一条隐形命中区横在输入卡顶上 (点不进输入框)
+      // 波形那一行 (2026-11-29 拆掉实时文字层之后, 这一行只剩波形; 显隐钮与那层字一起撤了)
+      // 行只在**条子升起来**时收事件 —— 收起态整条只是 opacity:0 (仍占位置), 那时候还收事件就是
+      // 一条隐形命中区横在输入卡顶上 (点不进输入框)
       '.lwp-rec-wave-row{display:flex;align-items:stretch;gap:8px;flex:1;min-height:24px;pointer-events:none}',
-      '.lwp-rec-live-btn{display:grid;place-items:center;flex:none;align-self:center;width:24px;height:24px;',
-      'padding:0;border:0;border-radius:999px;background:rgba(255,255,255,.16);color:rgba(255,255,255,.96);',
-      'pointer-events:none;cursor:pointer;transition:opacity .16s ease,background .16s ease}',
       // **只有条子升起来才收事件**: 收起态只是 opacity:0 (还占着位置), 那时候也收事件就是一条
       // 隐形命中区横在输入卡顶上 —— 点不进输入框, 长按也开不了录音 (2026-11-27 审查 ①)
-      '#lwp-rec[data-on="on"] .lwp-rec-wave-row,#lwp-rec[data-on="on"] .lwp-rec-wave,',
-      '#lwp-rec[data-on="on"] .lwp-rec-live-btn{pointer-events:auto}',
-      '@media (hover:hover){.lwp-rec-live-btn:hover{background:rgba(255,255,255,.26)}}',
-      '#lwp-rec[data-live="off"] .lwp-rec-live-btn{opacity:.6}',
-      // 转写中: 波形那一行让位给三个点, 实时文字**留着** —— 松手那一刻屏上与草稿里是同一句, 人看得见
+      '#lwp-rec[data-on="on"] .lwp-rec-wave-row,#lwp-rec[data-on="on"] .lwp-rec-wave{pointer-events:auto}',
+      // 转写中: 波形那一行让位给三个点
       '#lwp-rec[data-busy="on"] .lwp-rec-wave-row{display:none}',
       // 红点归动画管 (`animation` 会盖住普通的 `opacity`), 所以要连 animation 一起停
       '#lwp-rec[data-busy="on"] .lwp-rec-dot{animation:none;opacity:0}',
@@ -1750,8 +1705,6 @@ window.__ModuleLoader__.load({
       var terminalGateTimer = null
       /** 进终端之前那一场 (`{id}`), 退出回它; 也写进 `TERMINAL_KEY` 的 `back`, 页面重载之后回得去 */
       var terminalReturn = null
-      /** 上一次自动进终端 (挑场或新建) 的时刻: 冷却用, 见 [TERMINAL_ENTER_COOLDOWN_MS] */
-      var terminalAutoAt = 0
       /** 上一句"终端里出了什么事"是什么时候 / 说的是哪一句: 同一句一分钟最多说一次, 换一句就当场说 */
       var terminalNotedAt = 0
       var terminalNotedKey = ''
@@ -2454,6 +2407,9 @@ window.__ModuleLoader__.load({
           // "这一轮只在后台说了话"那一行是**画出来的** (2026-11-28 口径), 不在 dsh 的账里 ——
           // 抄进记录就撤不掉了 (换回来还挂着一条本轮的说明)
           if (one.who === 'note') continue
+          // 电脑那头补进来的正文 (2026-11-29) 也不抄: 它是按 cwd 现算的, 换回那一场会重新生成
+          // (身份稳定, 不会缺), 抄进记录反而会把它带到手机自己那一场上
+          if (one.peer === true) continue
           if (String(one.id || '').indexOf('sendfail\u0001') === 0) continue
           keep.push(one)
         }
@@ -3118,6 +3074,22 @@ window.__ModuleLoader__.load({
          * 却没说"的记号 (users 下标); -1 = 还没有 user 节点
          */
         var repliedOwner = -1
+        /**
+         * 这一场是不是电脑那一场 (2026-11-29): 电脑那一头不写 `lw/out`, 正文得从 assistant 节点补
+         *
+         * 判据只看 cwd 落在 `peer-workspaces` 底下 —— 那是插件为电脑场次建的投影工作区, 与"人在不在
+         * 终端页"无关 (门户里翻到那一场也该看得见那头答了什么)
+         */
+        var peerZone = false
+        try {
+          var zoneSnap = sessionsSnapshot()
+          var zoneRow = zoneSnap && zoneSnap.byId ? zoneSnap.byId[sessionId] : null
+          peerZone = !!(zoneRow && typeof zoneRow === 'object' && inPeerWorkspaces(zoneRow.cwd))
+        } catch (_noZone) {
+          peerZone = false
+        }
+        /** 电脑那头这一轮的正文 (2026-11-29): 先收着, 等看到这一轮有没有 `lw_say` 的行再决定补不补 */
+        var peerRows = []
         // 每画一次就报一行 (诊断用, 认的是"节点里到底有什么"): 档 / 节点种类 / 是否画正文
         try {
           var kinds = []
@@ -3176,6 +3148,31 @@ window.__ModuleLoader__.load({
             // **正文不画** (2026-11-28 口径): 只有 `lw_say` 写下的行才算她说的. 这里只记一笔"这一轮
             // dsh 那边确实有回答", 用来在"她一个字都没说"时给一行极淡的说明
             if (assistantSaid !== '') repliedOwner = users.length - 1
+            // 2026-11-29: **电脑那一场是例外** —— 手机这边这一页就是"手机管电脑"的远控终端, 那头
+            // 的回答由电脑产生, 电脑上没装 `lw_say`, 永远不会写 `lw/out`. 照 11-28 那条口径只画一行
+            // "这一轮只在后台说了话", 人就永远看不见电脑答了什么 (主人: "发送消息没有收到回复")
+            // 身份前缀 `peer` 与 `lw/out` 的 `out\1<seq>` 不撞, 换场后 [mergeTimeline] 也去得掉重
+            if (peerZone && assistantSaid !== '') {
+              var peerId = node.messageId
+              if (peerId === undefined || peerId === null || String(peerId) === '') {
+                peerId = node.seq === undefined || node.seq === null ? '' : 'seq:' + String(node.seq)
+              }
+              // 2026-11-30 (2.8.1 终端收发): 正文里的附件段也拆出来 —— 电脑那头发的图与文件
+              // 从前只能看到一行路径 (attach 恒为空), 拆了之后走 [buildRow] 里"话在上、图在下"
+              // 那一段, 与主人自己发过去的画法同一条
+              var peerSplit = splitAttach(assistantSaid)
+              peerRows.push({
+                who: 'assistant',
+                id: 'peer\u0001' + String(peerId),
+                time: node.time,
+                seq: node.seq,
+                kind: 'text',
+                text: peerSplit.main,
+                attach: peerSplit.names,
+                // 不是"她说的", 是电脑那头答的 (排障用, 气泡上不加字)
+                peer: true,
+              })
+            }
           } else if (node.kind === 'turn-error' || node.kind === 'error') {
             var reason = node.error || {}
             var message = reason.message || node.message || '本轮运行失败'
@@ -3214,6 +3211,19 @@ window.__ModuleLoader__.load({
           }
           rows.push(echoes[w])
         }
+        // 电脑那一头答的正文 (2026-11-29): **这一轮没有任何 `lw_say` 的行**才补
+        // 手机自己在影子根下也开过场 (终端里"新建一场与电脑连的对话"), 那一场走 `lw_say`, 再补一份
+        // 就是两条一模一样的气泡; 反过来电脑那一场永远没有 `lw/out` (电脑上没装 `lw_say`), 于是
+        // 11-28 那条"正文不进门户"的口径在这里等于让人永远看不见电脑答了什么
+        if (peerRows.length > 0) {
+          var spokeInOut = false
+          for (var so = 0; so < outLines.length; so += 1) {
+            if (Number(outLines[so].at) >= lastUserTime) spokeInOut = true
+          }
+          if (!spokeInOut) {
+            for (var pr = 0; pr < peerRows.length; pr += 1) rows.push(peerRows[pr])
+          }
+        }
         // **她没开口的轮次: 一行极淡的说明, 不画正文** (2026-11-28 口径)
         // 正文不是"她说的" —— 门户不再拿它冒充一句话 (旧行为见推送口径正本的 §二 2.2 表第 6 行):
         // 这一行只回答"是不是没回", 不是气泡、不写盘、不进 `carried`. 判据只在 `outState === 'ready'`
@@ -3227,6 +3237,10 @@ window.__ModuleLoader__.load({
           // 主动场投过来的那几句也算 (2026-11-12 #38)
           for (var z = 0; z < echoes.length; z += 1) {
             if (Number(echoes[z].time) >= lastUserTime) spoke = true
+          }
+          // 电脑那一头补进来的正文也算 (2026-11-29): 已经上屏了, 就不能再说"只在后台说了话"
+          for (var pq = 0; pq < rows.length; pq += 1) {
+            if (rows[pq].peer === true && Number(rows[pq].time) >= lastUserTime) spoke = true
           }
           if (!spoke) {
             extras.push({
@@ -4859,8 +4873,8 @@ window.__ModuleLoader__.load({
           notedOutFailed = false
         }
         // 终端里还没落到电脑那一场: 门户的对话一格都不上屏 (2026-11-21 主人原话) ——
-        // `openTerminal` 到 `terminalEnter` 落场之间有几百毫秒 (离线时是整个门牌期), 那一段 `sessionId`
-        // 还是门户那一场, 照常画就等于把"我的对话"贴在黑底上; 落到电脑那一场之后签名一变自己重画
+        // 从 `openTerminal` 到人打出第一句之间 `sessionId` 还是门户那一场 (2026-11-29 起不再预开一场),
+        // 照常画就等于把"我的对话"贴在黑底上; 落到电脑那一场之后签名一变自己重画
         if (terminalMode && !isTerminalSession(sessionId)) {
           if (flowSig !== TERMINAL_HIDDEN_SIG) {
             resetFlow()
@@ -5541,8 +5555,6 @@ window.__ModuleLoader__.load({
        * 而且兜底时要明说"这是实时层那句", 不许假装是整段的结果
        */
       var voiceLiveText = ''
-      /** 实时文字层现在露着没有 (点波形 / 那颗 24px 钮翻的就是它, 录音本身一动不动) */
-      var voiceLiveOn = true
       /** 宿主不认 `op=voice-chunk` 时置真: 这一趟退回"松手整段转写", 不再每 1.5 s 问一次 */
       var voiceStreamOff = false
       /**
@@ -5598,11 +5610,6 @@ window.__ModuleLoader__.load({
       var REC_HINT = '松手转写，上滑取消'
       var REC_HINT_CANCEL = '松开取消'
       var REC_HINT_BUSY = '正在转写…'
-      /**
-       * 实时层上面那行小字 (2026-11-27 审查 ⑪): 分块是**预览**, 3 s 那一刀也不带重叠 ——
-       * 不写这一句, 人会逐字比对, 然后以为松手之后丢了字
-       */
-      var REC_LIVE_NOTE = '实时文字 · 以松手后的整段为准'
       /** 上滑多少像素算取消 */
       var REC_CANCEL_PX = 56
       /** 录音条的高度 = 输入卡实测高 × 这个倍数 (主人 2026-11-20: "比输入框高1.5倍即可") */
@@ -5633,12 +5640,9 @@ window.__ModuleLoader__.load({
           els.rec.setAttribute('data-cancel', 'off')
           els.rec.setAttribute('data-busy', 'off')
         }
-        applyRecLive()
-        clearRecLive()
         if (root) root.setAttribute('data-rec', 'on')
         // 排查用: 条到底有没有被点亮 (真机「长按没反应」时先看这一行)
-        console.log('[luwi-portal] rec panel on=' + (els.rec ? els.rec.getAttribute('data-on') : 'none')
-          + ' live=' + (els.rec ? els.rec.getAttribute('data-live') : 'none'))
+        console.log('[luwi-portal] rec panel on=' + (els.rec ? els.rec.getAttribute('data-on') : 'none'))
         setRecHint(REC_HINT)
         paintRecTime()
         paintRecWave()
@@ -5690,73 +5694,13 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 实时文字层露着没有 (2.8.1 #F10)
-       *
-       * 只写一个记号 (`data-live`), 显隐全靠 CSS —— 录音态、计时、波形一个都不看它
-       */
-      function applyRecLive() {
-        if (!els.rec) return
-        els.rec.setAttribute('data-live', voiceLiveOn ? 'on' : 'off')
-        if (!els.recLiveBtn) return
-        var label = voiceLiveOn ? '隐藏实时文字' : '显示实时文字'
-        els.recLiveBtn.innerHTML = voiceLiveOn ? LIVE_ON_ICON : LIVE_OFF_ICON
-        els.recLiveBtn.setAttribute('aria-pressed', voiceLiveOn ? 'true' : 'false')
-        els.recLiveBtn.setAttribute('aria-label', label)
-        els.recLiveBtn.setAttribute('title', label)
       }
 
       /**
-       * 波形行那颗显隐钮 / 波形本身 (2026-11-20 的条 + 2.8.1 #F10 这颗钮走同一个 handler)
+       * 逐块把认出来的字攒进 `voiceLiveText` —— **不上屏** (2026-11-29 主人: 只删显示那一层)
        *
-       * **只切文字层**: 录音 / 计时 / 波形都不动, 抬手照旧落在输入框那一侧 (`stopPropagation`)
-       */
-      function toggleRecLive() {
-        voiceLiveOn = !voiceLiveOn
-        applyRecLive()
-      }
-
-      /** 波形行与那颗 24px 钮各挂一次: 点哪儿都是同一件事 */
-      function wireRecLiveToggle() {
-        // 同一个 handler 挂两处 (波形本身 + 那颗钮); `stopPropagation` 是必须的 —— 抬手那一路挂在
-        // `window` 上, 不挡住的话点一下钮就被当成"松手", 录音当场收尾
-        var onTapLive = function (event) {
-          if (event && event.stopPropagation) event.stopPropagation()
-          toggleRecLive()
-        }
-        if (els.recWave) els.recWave.addEventListener('pointerup', onTapLive)
-        if (els.recLiveBtn) {
-          els.recLiveBtn.addEventListener('click', onTapLive)
-          // `click` 挡不住那一发 `pointerup` (它是先冒到 `window` 的): 钮里这一发单独挡下
-          els.recLiveBtn.addEventListener('pointerup', function (event) {
-            if (event && event.stopPropagation) event.stopPropagation()
-          })
-        }
-      }
-
-      /**
-       * 实时层清空 (新一趟 / 面板收起 / 兜底落草稿之后)
-       */
-      function clearRecLive() {
-        voiceLiveText = ''
-        if (!els.recLive) return
-        els.recLive.textContent = ''
-        els.recLive.setAttribute('data-long', 'off')
-      }
-
-      /** 两行封顶之后跟着最新那一行走: 屏上永远是刚说出口的那几个字 */
-      function stickRecLive() {
-        if (!els.recLive || typeof els.recLive.scrollHeight !== 'number') return
-        var box = els.recLive.clientHeight || 0
-        var long = box > 0 && els.recLive.scrollHeight > box + 1
-        els.recLive.setAttribute('data-long', long ? 'on' : 'off')
-        if (long) els.recLive.scrollTop = els.recLive.scrollHeight
-      }
-
-      /**
-       * 逐块追加一个字格 (`appendChild`) —— 读屏只念**新加的那几个字**
-       *
-       * 上一版每 1.5 s 把整天攒下来的整段 `textContent` 重写一遍, 读屏用户听到的是同一句话
-       * 反复重播 (2026-11-27 审查 ⑩); `role="log"` + 一格一句才只念增量
+       * 录音条上不再跟着出字, 但流式那一趟照跑: 攒下来的这份只在整段那条腿彻底失败时兜底
+       * (见 [armVoiceWatch] / [voiceAnswer]), 兜底时明说是"流式那一趟攒的", 不假装是整段结果
        * @param part 这一块刚认出来的那几个字
        */
       function appendRecLive(part) {
@@ -5765,28 +5709,10 @@ window.__ModuleLoader__.load({
         var joined = voiceLiveJoin(voiceLiveText, text)
         if (joined === voiceLiveText) return
         voiceLiveText = joined
-        if (!els.recLive) return
-        els.recLive.appendChild(h('span', 'lwp-live-part', text))
-        stickRecLive()
       }
 
       /**
-       * 实时层换成**一整句** (整段那份到手 / 兜底): 不再是逐格追加, 先清空再放一格
-       * @param text 要显示的全量文字 (空串 = 清空)
-       */
-      function paintRecLive(text) {
-        var said = typeof text === 'string' ? text : voiceLiveText
-        voiceLiveText = said
-        if (!els.recLive) return
-        if (els.recLive.textContent !== said) {
-          els.recLive.textContent = ''
-          if (said !== '') els.recLive.appendChild(h('span', 'lwp-live-part', said))
-        }
-        stickRecLive()
-      }
-
-      /**
-       * 到点就把这一段**新增的** PCM 送一块去认 (实时层那一趟)
+       * 到点就把这一段**新增的** PCM 送一块去认 (流式那一趟)
        *
        * 三道闸, 顺序不能换:
        *
@@ -5935,7 +5861,6 @@ window.__ModuleLoader__.load({
           els.rec.setAttribute('data-cancel', 'off')
           els.rec.setAttribute('data-busy', 'off')
         }
-        clearRecLive()
         if (root) root.setAttribute('data-rec', 'off')
         // 长按那一下关掉过的 `touch-action` 要还回去 (选区与滚动靠它)
         if (els.input) els.input.style.touchAction = ''
@@ -6497,7 +6422,6 @@ window.__ModuleLoader__.load({
         voiceState = 'idle'
         voiceLanded = said !== ''
         if (els.rec) els.rec.setAttribute('data-busy', 'off')
-        if (said !== '') paintRecLive(said)
         hideRecPanel()
         if (said === '') {
           toast('没有识别到内容', true)
@@ -8156,11 +8080,13 @@ window.__ModuleLoader__.load({
           showNote('先写点什么, 再发', true)
           return
         }
-        // 2026-11-21 终端: 这一句要落到"电脑那一场"上. 当前不在电脑那几场里时先开一场 ——
-        // 草稿原样留在输入框 (下面那条 return 在清空之前), 开好了再发一次
+        // 2026-11-29 终端: 这一句要落到"电脑那一场"上, 而**进终端不再预开一场** —— 空场不算新会话
+        // (主人: "没有发消息就不算新开一场, 只有发了消息才算真正新建会话"). 于是第一句在这里才建场:
+        // 开好之后由 [terminalNew] 的 `thenMode` 把这一句直接发出去, 不再让人按第二次
+        // (草稿原样留在输入框, 建场那 10 秒里它一个字都不动; 建不成由那边的提示兜住)
         if (terminalMode && !isTerminalSession(sessionId)) {
-          terminalNew()
-          showNote('正在电脑上开一场, 开好了再发这一句', true)
+          terminalNew({ thenMode: typeof mode === 'string' && mode !== '' ? mode : 'queue' })
+          showNote('正在电脑上开一场, 开好了就发这一句')
           return
         }
         var binding = bindingOf(sessionId)
@@ -8335,6 +8261,23 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * 这一条 cwd 是不是电脑那几场的影子工作区 (纯函数, 2026-11-29)
+       *
+       * 与 [underShadow] 看同一个地方, 但**不依赖 `terminalInfo`**: 这一条要在 `nodesOf()` 里判
+       * "这一场是不是电脑那一场", 那一拍人可能还没进过终端页 (没读过 `portalTerminal`), 而渲染
+       * 不能因为"没进过终端"就把电脑那一头的正文藏起来。判据是路径里那一段 `peer-workspaces`
+       * (插件把投影会话都建在它下面), 斜杠与反斜杠两种写法都认 —— Android 上是 `/`, 桌面是 `\`
+       * @param {string} cwd 会话的 cwd
+       * @returns {boolean} 是影子工作区就 true
+       */
+      function inPeerWorkspaces(cwd) {
+        var path = normalizeCwdPath(cwd)
+        if (path === '') return false
+        if (path.indexOf('/peer-workspaces/') >= 0) return true
+        return path.indexOf('\\peer-workspaces\\') >= 0
+      }
+
+      /**
        * 这一条 cwd 在不在影子根底下 (纯函数)
        *
        * 影子根 = 原生报上来的 `$DSH_HOME/lw/peer-workspaces`; 电脑那几场会话的 cwd 都在这底下
@@ -8371,38 +8314,6 @@ window.__ModuleLoader__.load({
         var limit = Number(cap)
         if (!isFinite(limit) || limit <= 0) limit = TERMINAL_HISTORY_MAX
         return rows.slice(0, limit)
-      }
-
-      /**
-       * 1 小时以内最近的那一场 (纯函数, 判据 `check-luwi-portal` 抽出来真跑)
-       *
-       * 2026-11-21 主人: "进入终端时打开1h内最近终端对话" —— 于是"最近"是三个条件一起: 有
-       * `updatedAt` (没时间的沉底, 不当"最近"), 落在窗口里 (恰好 1 小时算在里面), 取时间**最大**那个
-       * (不认数组顺序: [terminalRows] 那一列按"当前置顶"排过)
-       * @param {{id: string, at: number}[]} rows 电脑那几场 (`terminalRows` 的输出)
-       * @param {number} now 现在 (ms)
-       * @param {number} windowMs 窗口多宽 (无效 = 没有"最近"这一档, 一律 null)
-       * @returns {object|null} 挑中的那一行, 一场都没有就是 null (调用方据它去新建)
-       */
-      function terminalRecentRow(rows, now, windowMs) {
-        var at = Number(now)
-        var window = Number(windowMs)
-        if (!isFinite(at) || at <= 0) return null
-        if (!isFinite(window) || window <= 0) return null
-        var list = Array.isArray(rows) ? rows : []
-        var best = null
-        var bestAt = -1
-        for (var i = 0; i < list.length; i += 1) {
-          var row = list[i]
-          if (!row || typeof row !== 'object') continue
-          var when = Number(row.at) || 0
-          if (when <= 0) continue
-          if (at - when > window) continue
-          if (when <= bestAt) continue
-          best = row
-          bestAt = when
-        }
-        return best
       }
 
       /**
@@ -8637,7 +8548,6 @@ window.__ModuleLoader__.load({
               isTerminalSession(recallSession()),
             )
           terminalMode = true
-          terminalAutoAt = 0
           // 3 秒门槛从**进来这一拍**起算, 不从第一帧渲染起算 (渲染要等穿皮 / 清 DOM, 慢机上是零点几秒,
           // 算在门槛里就白白多黑一会儿): 探通了当场清 0, 见 [renderTerminalGate]
           terminalGateSince = Date.now()
@@ -8676,7 +8586,6 @@ window.__ModuleLoader__.load({
         call('portalTerminalVisible', false)
         var back = terminalReturn
         terminalReturn = null
-        terminalAutoAt = 0
         // 终端里 `#lwp-flow` 是空的 (见 [renderFlow] 那道闸): 先作废签名, 再把屏换回门户那一场 ——
         // 换成功了那条 `switchTo → follow` 会自己重画; 屏上本来就不是电脑那一场 (没换过场) 时这里当场画一次
         flowSig = null
@@ -8873,7 +8782,9 @@ window.__ModuleLoader__.load({
             terminalGateTimer = null
           }
           els.termGate.hidden = true
-          terminalEnter()
+          // 2026-11-29: 这里从前会顺手落场 (挑最近那场 / 预开一场). 主人:
+          // "没有发消息就不算新开一场, 只有发了消息才算真正新建会话" —— 探通了就只是把门牌收掉,
+          // 屏上黑着等人打第一句, 那一句由 [send] 去建场
           return
         }
         var now = Date.now()
@@ -8922,7 +8833,7 @@ window.__ModuleLoader__.load({
        * 认不出是哪个工作区, 那几句话在电脑上就落到"最近那个工作区"去了。所以这一层只等插件把影子
        * 工作区同步出来 (对端在线时几秒就有), 没有就明说 —— 不假装开了一场
        * @param {(id: string) => void} done 空串 = 现在还没有
-       * @param {boolean} [quiet] 自动那趟 (`terminalEnter`) 传真: 等不到只说给日志, 不刷屏
+       * @param {boolean} [quiet] 静默那趟 (`terminalNew({quiet:true})`) 传真: 等不到只说给日志, 不刷屏
        */
       function ensureTerminalWorkspace(done, quiet) {
         var base = terminalRoot()
@@ -8973,12 +8884,15 @@ window.__ModuleLoader__.load({
        *
        * 落到影子工作区里的一场新会话 —— 第一句话由插件的 `agent/pre-step` 闸按 `target:{kind:'new'}`
        * 转给电脑, 电脑那边新开一场, 回答再折回这一场 (这就是"手机开新对话发送到 pc")
-       * @param {{quiet: boolean}} [options] 自动进终端那一趟不带提示 (窗口 1 小时内没有电脑对话时它会走到这里)
+       * @param {{quiet?: boolean, thenMode?: string}} [options] `quiet` = 这一趟不带提示;
+       *   `thenMode` = 开好之后立刻把输入框里那一句按这个 mode 发出去 (2026-11-29: 终端里第一句
+       *   自己建的那一场, 建好就发, 不再让人按第二次)
        */
       function terminalNew(options) {
         if (navigating) return
         if (!terminalMode) return
         var quiet = !!(options && options.quiet === true)
+        var thenMode = options && typeof options.thenMode === 'string' ? options.thenMode : ''
         var before = sessionId
         ensureTerminalWorkspace(function (workspaceId) {
           if (workspaceId === '') return
@@ -9031,51 +8945,16 @@ window.__ModuleLoader__.load({
             ledgerHoldUntil = Date.now() + 15000
             renderMeta()
             renderFlow()
+            // 2026-11-29: 终端里第一句自己开的那一场 —— 开好就把话发出去, 不再让人按第二次.
+            // 留 200 ms 给 dsh 的 retain: `bindingOf` 挂不上时 [send] 会自己说一句, 草稿不丢
+            if (thenMode !== '') {
+              setTimeout(function () { send(thenMode) }, 200)
+              return
+            }
             if (!quiet && id === before) showNote('已经是新对话了')
           }
           setTimeout(look, 150)
         }, quiet)
-      }
-
-      /**
-       * 进终端之后落到哪一场 (2026-11-21 主人的口径)
-       *
-       * - 已经在电脑那几场里: **不动** —— 人可能刚从终端历史里挑了更早的一场, 重探一拍不许把它拽走
-       * - 否则看 1 小时内最近那一场 ([terminalRecentRow]) → 换过去
-       * - 1 小时内一场都没有 → **新建一场与电脑连的对话** ([terminalNew]), 这一趟静默
-       * 自动那趟 20 秒最多一次 ([TERMINAL_ENTER_COOLDOWN_MS]): 建不出来时别每个探测拍都重来一遍
-       */
-      function terminalEnter() {
-        if (!terminalMode) return
-        if (isTerminalSession(sessionId)) return
-        if (Date.now() - terminalAutoAt < TERMINAL_ENTER_COOLDOWN_MS) return
-        terminalAutoAt = Date.now()
-        var recent = terminalRecentRow(
-          terminalRows(sessionsSnapshot(), '', sessionId, terminalRoot(), TERMINAL_HISTORY_MAX),
-          Date.now(),
-          TERMINAL_RECENT_MS,
-        )
-        if (recent === null) {
-          terminalNew({ quiet: true })
-          return
-        }
-        // 那一场所在的影子工作区可能还没打开 (`follow` 里 `openSession` 会抛, 之后要等一轮) ——
-        // 与 `pollLedger` 同一个做法: 开不出来就补拍几次, 不要只试一次就把人留在本地那一场
-        var tries = 0
-        function look() {
-          if (!terminalMode) return
-          if (isTerminalSession(sessionId)) return
-          if (switchTo(recent.id, 'history')) return
-          tries += 1
-          if (tries >= 8) {
-            // 自动那趟一分钟最多说一句 (人没点任何东西, 但黑底上也不能一声不响), 下一拍过了冷却再试
-            console.log('[luwi-portal] terminal auto-enter: could not open ' + recent.id)
-            terminalNoteOnce('电脑那一场现在打不开, 稍后再试')
-            return
-          }
-          setTimeout(look, 250)
-        }
-        look()
       }
 
       /**
@@ -9115,7 +8994,6 @@ window.__ModuleLoader__.load({
         if (want) {
           if (terminalMode) {
             terminalInfo = fetchTerminalInfo()
-            terminalAutoAt = 0
             probeTerminal()
             renderTerminalGate()
             return
@@ -9286,7 +9164,6 @@ window.__ModuleLoader__.load({
         els.rec = h('div')
         els.rec.id = 'lwp-rec'
         els.rec.setAttribute('data-on', 'off')
-        els.rec.setAttribute('data-live', 'on')
         els.rec.setAttribute('role', 'status')
         els.recRow = h('div')
         els.recRow.id = 'lwp-rec-row'
@@ -9308,29 +9185,15 @@ window.__ModuleLoader__.load({
         els.recTime = h('div', 'lwp-rec-time', '0:00 / 5:00')
         els.recRow.appendChild(els.recTime)
         els.rec.appendChild(els.recRow)
-        // 波形那一行: 走带画布 + 右端一颗显隐钮 (实时文字层的开关, 不碰录音)
+        // 波形那一行: 走带画布
         els.recWaveRow = h('div', 'lwp-rec-wave-row')
         els.recWave = document.createElement('canvas')
         els.recWave.className = 'lwp-rec-wave'
         els.recWave.setAttribute('aria-hidden', 'true')
         els.recWaveRow.appendChild(els.recWave)
-        els.recLiveBtn = h('button', 'lwp-rec-live-btn')
-        els.recLiveBtn.type = 'button'
-        els.recLiveBtn.setAttribute('aria-pressed', 'true')
-        els.recLiveBtn.innerHTML = LIVE_ON_ICON
-        els.recWaveRow.appendChild(els.recLiveBtn)
         els.rec.appendChild(els.recWaveRow)
-        // 实时文字层: `role="log"` + `aria-live` 只念**新加的那一格** (整段重写会让读屏反复重播),
-        // 两行封顶之后自己往上滚; 上面一行小字说明它只是预览 (审查 ⑩⑪)
-        els.recLiveNote = h('div', 'lwp-rec-live-note', REC_LIVE_NOTE)
-        els.recLiveNote.setAttribute('aria-hidden', 'true')
-        els.rec.appendChild(els.recLiveNote)
-        els.recLive = h('div', 'lwp-rec-live')
-        els.recLive.id = 'lwp-voice-live'
-        els.recLive.setAttribute('role', 'log')
-        els.recLive.setAttribute('aria-live', 'polite')
-        els.recLive.setAttribute('data-long', 'off')
-        els.rec.appendChild(els.recLive)
+        // **录音时不在条上报字** (2026-11-29 主人: 只删那个显示字体的部分): 实时文字层与它那颗
+        // 显隐钮一起撤掉; 流式那一趟仍在跑, 认出来的字只攒在 `voiceLiveText` 里, 留给整段失败时兜底
         els.recDots = h('div', 'lwp-rec-dots')
         els.recDots.appendChild(h('i'))
         els.recDots.appendChild(h('i'))
@@ -9338,8 +9201,6 @@ window.__ModuleLoader__.load({
         els.recDots.setAttribute('aria-hidden', 'true')
         els.rec.appendChild(els.recDots)
         root.appendChild(els.rec)
-        wireRecLiveToggle()
-        applyRecLive()
 
         els.flow = h('div')
         els.flow.id = 'lwp-flow'
@@ -10053,7 +9914,6 @@ window.__ModuleLoader__.load({
         // 门户关了就不再记返回点 (DOM 与那一场的关系断了; 下次挂载按 `SESSION_KEY` 落回门户那一场),
         // 冷却与"一句话一分钟"的记号也一起清 —— 重开这一页要能当场判一次该落哪一场
         terminalReturn = null
-        terminalAutoAt = 0
         terminalNotedAt = 0
         terminalNotedKey = ''
         if (terminalProbeTimer !== null) {
