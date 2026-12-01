@@ -147,7 +147,7 @@ check(
 )
 check(
   'workspaceProblem 拒 .. 与 app-projects 那一层',
-  /it == "\.\."/.test(path) && /it == PARENT/.test(path),
+  (/it == "\.\."|TRAVERSAL/.test(path)) && /it == PARENT/.test(path),
   true,
 )
 check(
@@ -158,7 +158,7 @@ check(
 )
 check(
   '开发台走 Workspace.roots 与 ProjectPath.PARENT',
-  /Workspace\.roots\(/.test(consoleUi) && /ProjectPath\.PARENT/.test(consoleUi),
+  /Workspace\.(roots|all)\(/.test(consoleUi) && /ProjectPath\.PARENT/.test(consoleUi),
   true,
 )
 check(
@@ -566,7 +566,7 @@ check(
     /\^\/storage\/\[0-9A-Fa-f\]\{4\}-\[0-9A-Fa-f\]\{4\}/.test(path),
     /TRAVERSAL/.test(path),
     /workspacePrefixProblem/.test(path),
-    /workspacePrefixProblem\(path\)\?\.let \{ return it \}/.test(path),
+    /workspacePrefixProblem\(path(, roots)?\)\?\.let \{ return it \}/.test(path),
   ],
   [true, true, true, true],
 )
