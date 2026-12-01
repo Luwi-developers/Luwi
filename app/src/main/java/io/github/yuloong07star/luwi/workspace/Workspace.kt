@@ -40,6 +40,9 @@ object Workspace {
         /** The app's own media directory, no permission, visible to file managers */
         Media,
 
+        /** A removable volume (SD card / USB drive) mounted at `/storage/XXXX-XXXX` */
+        Removable,
+
         /** The app sandbox, always available and invisible to everything else */
         Sandbox,
 
@@ -56,38 +59,75 @@ object Workspace {
      * A resolved workspace
      * @param directory the directory to work in.
      * @param kind which storage it came from.
+     * @param writable whether a probe really wrote a file there (always true for the sandbox).
      */
-    data class Root(val directory: File, val kind: Kind)
+    data class Root(val directory: File, val kind: Kind, val writable: Boolean = true)
 
     /** Whether the app holds the all-files access that makes shared storage writable by path */
     fun isManaging(): Boolean = Environment.isExternalStorageManager()
 
     /**
-     * Resolve the workspace, creating it when needed
+     * Every root a workspace or a forge project may live under, in the order the picker shows them
      *
-     * The order is shared (`/sdcard/DSH`), the app's own media directory
-     * (`/sdcard/Android/media/<package>/DSH`), then the sandbox, which always exists
-     * @param context context whose media directory and files directory are the later candidates.
-     * @returns the directory to work in and which storage it came from.
+     * Shared, the app's media directories, each removable volume, then the sandbox - each proven by
+     * a write, so a card that is mounted read-only or a revoked appop shows up as `writable = false`
+     * instead of failing later during a build (2.8.1 #56: projects already sitting on an SD card
+     * have to be listed and selectable)
      */
-    fun resolve(context: Context): Root {
+    fun roots(context: Context): List<Root> {
+        val found = mutableListOf<Root>()
         // The deprecated accessor is still the only way to name the shared root, and the appop
         // above is what decides whether writing there works
         @Suppress("DEPRECATION")
         val shared = File(Environment.getExternalStorageDirectory(), NAME)
-        if (isManaging() && writable(shared)) return Root(shared, Kind.Shared)
-        // Deprecated, and still the only accessor naming the app-scoped media directory: it is
-        // the one shared location the app may write by path without holding any permission
+        found += Root(shared, Kind.Shared, writable = isManaging() && writable(shared))
+        // Deprecated, and still the only accessor naming the app-scoped media directory
         @Suppress("DEPRECATION")
-        val media = context.getExternalMediaDirs()?.firstOrNull()
-        if (media != null) {
-            val directory = File(media, NAME)
-            if (writable(directory)) return Root(directory, Kind.Media)
+        context.getExternalMediaDirs()?.forEach { media ->
+            if (media != null) {
+                val directory = File(media, NAME)
+                found += Root(directory, Kind.Media, writable = writable(directory))
+            }
+        }
+        removableVolumes(context).forEach { volume ->
+            val directory = File(volume, NAME)
+            found += Root(directory, Kind.Removable, writable = writable(directory))
         }
         val sandbox = File(context.filesDir, NAME)
         sandbox.mkdirs()
-        Log.i(TAG, "workspace ${sandbox.absolutePath} (${Kind.Sandbox})")
-        return Root(sandbox, Kind.Sandbox)
+        found += Root(sandbox, Kind.Sandbox)
+        return found
+    }
+
+    /**
+     * The mount point of every removable volume this device has mounted right now
+     *
+     * These are the `/storage/XXXX-XXXX` roots a card or a USB drive appears under; the emulated
+     * volume is not removable and is already covered by [Kind.Shared] and [Kind.Media]
+     */
+    fun removableVolumes(context: Context): List<File> {
+        val storage = context.getSystemService(StorageManager::class.java) ?: return emptyList()
+        return storage.storageVolumes.mapNotNull { volume ->
+            if (volume.isRemovable) volume.directory else null
+        }
+    }
+
+    /**
+     * Resolve the workspace, creating it when needed
+     *
+     * The order is shared (`/sdcard/DSH`), the app's own media directory
+     * (`/sdcard/Android/media/<package>/DSH`), then the sandbox, which always exists. A removable
+     * volume is deliberately never the default: pulling the card out would take the session
+     * directory with it, so [roots] lists it for the picker while the default stays where it was
+     * @param context context whose media directory and files directory are the later candidates.
+     * @returns the directory to work in and which storage it came from.
+     */
+    fun resolve(context: Context): Root {
+        val all = roots(context)
+        val chosen = all.firstOrNull { it.writable && it.kind != Kind.Removable }
+            ?: all.first { it.kind == Kind.Sandbox }
+        Log.i(TAG, "workspace ${chosen.directory.absolutePath} (${chosen.kind})")
+        return chosen
     }
 
     /**

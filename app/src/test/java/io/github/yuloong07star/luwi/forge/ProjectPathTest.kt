@@ -94,5 +94,56 @@ class ProjectPathTest {
         listOf("/etc", "/storage", "/storage/other/DSH", "/sdcard0/DSH").forEach {
             assertNotNull("[$it] 不在四档里就该拒", ProjectPath.workspacePrefixProblem(it))
         }
+    /* ── 外置存储 (2.8.1 #56): 根清单可注入, 单测不碰文件系统 ───────────── */
+
+    private val card = listOf("/storage/1234-ABCD/")
+    private val anything = { _: String -> true }
+
+    @Test
+    fun aWorkspaceOnARemovableVolumeIsAccepted() {
+        assertNull(
+            "SD 卡里那个工作区能认",
+            ProjectPath.workspaceProblem("/storage/1234-ABCD/DSH", card, anything),
+        )
+        assertNull(
+            "卡里再深一层的目录也认",
+            ProjectPath.workspaceProblem("/storage/1234-ABCD/DSH/Luwi", card, anything),
+        )
+    }
+
+    @Test
+    fun aVolumeThatIsNotInTheListIsRefused() {
+        assertNotNull(
+            "没挂上的卷不认",
+            ProjectPath.workspaceProblem("/storage/ZZ99/DSH", card, anything),
+        )
+        assertNotNull(
+            "同一台机器上没列出来的卷也不认",
+            ProjectPath.workspaceProblem("/storage/1234-ABCD/DSH", listOf("/sdcard/"), anything),
+        )
+    }
+
+    @Test
+    fun theAppProjectsLayerItselfIsNotAWorkspace() {
+        assertNotNull(
+            "根下 app-projects 那一层不是工作区",
+            ProjectPath.workspaceProblem("/storage/1234-ABCD/DSH/app-projects/hello", card, anything),
+        )
+        assertNotNull(
+            "app-projects 自己也不是",
+            ProjectPath.workspaceProblem("/storage/1234-ABCD/DSH/app-projects", card, anything),
+        )
+    }
+
+    @Test
+    fun aPathWithParentTraversalIsRefused() {
+        assertNotNull(
+            ".. 让前缀检查失去意义, 一律拒",
+            ProjectPath.workspaceProblem("/storage/1234-ABCD/../../data/local/tmp", card, anything),
+        )
+        assertNotNull(
+            "藏在尾巴上的 .. 也拒",
+            ProjectPath.workspaceProblem("/storage/1234-ABCD/DSH/../DSH", card, anything),
+        )
     }
 }
