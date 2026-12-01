@@ -35,6 +35,13 @@ window.__ModuleLoader__.load({
     var SWITCH = 'dsh.luwi.portal'
     /** 账本轮询间隔: 球的 30 分钟窗口一过就会换场, 门户要跟过去 */
     var LEDGER_POLL = 3000
+    /**
+     * 工具链下载那一条的问询间隔 (2.8.1 #49)
+     *
+     * 113 MB 要下几分钟, 而进度只存在 app 那一侧 (`portalDev` 的 `download` 那一段). 700 ms 一拍
+     * 足够让百分比一格一格地走, 又不至于把桥与主线程刷满
+     */
+    var DEV_TICK_MS = 700
     /** 重绘节流: 流式期间快照会连着变 */
     var RENDER_MS = 120
     /** `lw/face.json` 的缓存键: 背景图一次几百 KB, 换一张才搬一次 */
@@ -1610,6 +1617,11 @@ window.__ModuleLoader__.load({
       '#lwp-drawer .lwp-kv{display:flex;gap:8px;font-size:12px;padding:3px 0;',
       'color:var(--dsw-alias-label-secondary,#6b7280)}',
       '#lwp-drawer .lwp-kv b{min-width:72px;flex:none;font-weight:500;color:var(--dsw-alias-label-primary,#18181b)}',
+      // 工具链下载那一条进度 (2.8.1 #49): 4 px 圆角底 + 按百分比铺满的填充, 换一格走 0.2 s
+      '#lwp-drawer .lwp-bar{height:4px;border-radius:2px;overflow:hidden;margin:4px 0 6px;',
+      'background:var(--dsw-alias-border-l1,rgba(15,23,42,.12))}',
+      '#lwp-drawer .lwp-bar-fill{height:100%;border-radius:2px;transition:width .2s linear;',
+      'background:var(--dsw-alias-button-info-fill,#3b82f6)}',
       '#lwp-drawer .lwp-check{display:flex;align-items:flex-start;gap:8px;padding:6px 0;font-size:13px;',
       'border-top:1px solid var(--dsw-alias-border-l1,rgba(15,23,42,.06))}',
       '#lwp-drawer .lwp-check p{flex:1;margin:0;min-width:0}',
@@ -1649,6 +1661,15 @@ window.__ModuleLoader__.load({
       var sessionUnsub = null
       var listUnsub = null
       var pollTimer = null
+      /** 工具链下载那一条的轮询 (2.8.1 #49; 只有在跑时才挂, 收尾那一拍自己摘) */
+      var devTicker = null
+      /**
+       * 那一条进度此刻的两个活节点 (文字与填充) —— ticker 逐拍只改它们
+       *
+       * 重画整张抽屉会把压在某一行上的点击换掉 (700 ms 一拍的 churn), 所以跑的时候只在原地改数字
+       * (2026-11-25 审查); 抽屉重画 / 收起时这里跟着作废
+       */
+      var devLive = null
       var renderTimer = null
       var streamKey = ''
       var sessionId = null
@@ -7073,17 +7094,114 @@ window.__ModuleLoader__.load({
 
       /** 「虚拟屏」那一层: 屏列表 / 暂停接受控制 / 释放 / 显示隐藏窗口 */
       /**
+       * 原生那一份下载读数要画成什么 (2.8.1 #49)
+       *
+       * 纯函数: 只认 `portalDev` 交回来的 `download` 那一段. 回 null = 这一趟既没在跑也没有结论
+       * (idle), 否则回 `{ phase, percent, text, note, running }`
+       *
+       * 百分比在这里夹到 0..100: 原生算出来是整数, 但老宿主 / 半截读数回 `undefined` 时不能画成
+       * NaN% (`width: NaN%` 在 WebView 里就是这一条整个不画)
+       */
+      function devProgressOf(dev) {
+        var d = dev && typeof dev === 'object' ? dev.download : null
+        if (!d || typeof d !== 'object') return null
+        var phase = typeof d.phase === 'string' ? d.phase : 'idle'
+        if (phase === 'idle' || phase === '') return null
+        var percent = Math.round(Number(d.percent))
+        if (!isFinite(percent)) percent = 0
+        percent = Math.max(0, Math.min(100, percent))
+        var note = typeof d.note === 'string' ? d.note : ''
+        var text = typeof d.text === 'string' && d.text !== '' ? d.text : note
+        return {
+          phase: phase,
+          percent: percent,
+          text: text,
+          note: note,
+          running: phase === 'downloading' || phase === 'unpacking' || phase === 'staging',
+        }
+      }
+
+      /**
+       * 抽屉里那一条进度: 一句人话 + 一条 4 px 的条
+       *
+       * 宽度就是原生给的百分比 —— 页这一侧不另算一次 (算了就会与那一行字对不上)。
+       * 两个节点留给 ticker 逐拍改写 (`devLive`), 整张抽屉不再重画 (2026-11-25 审查: 700 ms 重画
+       * 会把压在行上的那一下点击吞掉)
+       */
+      function devProgressRow(info) {
+        var row = h('div', 'lwp-kv')
+        row.appendChild(h('b', null, '进度'))
+        var text = h('span', null, info.text)
+        row.appendChild(text)
+        els.drawer.appendChild(row)
+        var bar = h('div', 'lwp-bar')
+        var fill = h('div', 'lwp-bar-fill')
+        fill.style.width = info.percent + '%'
+        bar.appendChild(fill)
+        els.drawer.appendChild(bar)
+        devLive = { text: text, fill: fill }
+      }
+
+      /**
+       * 下载中每 700 ms 问一次原生 (2.8.1 #49)
+       *
+       * 点下去那一刻原生先记一笔 DOWNLOADING (`ToolchainPack.begin`), 所以第一拍就有东西;
+       * 收尾那一拍 (ready / failed) 自己摘掉轮询并把结论念一声 —— 下完与失败都有明确收尾,
+       * 不再"点了没反应"
+       */
+      function startDevTicker() {
+        if (devTicker !== null) return
+        devTicker = setInterval(function () {
+          var info = devProgressOf(call('portalDev'))
+          if (info !== null && info.running) {
+            // 只改那条进度 (字与宽度): 抽屉不重画, 人正按着的那一行不会被换掉
+            if (devLive !== null) {
+              devLive.text.textContent = info.text
+              devLive.fill.style.width = info.percent + '%'
+              return
+            }
+            if (drawer === 'dev' || drawer === 'devdl') renderDrawer()
+            return
+          }
+          stopDevTicker()
+          if (info !== null && info.note !== '') {
+            showNote(info.note, info.phase === 'failed')
+            toast(info.note, info.phase === 'failed')
+          }
+          if (drawer === 'dev' || drawer === 'devdl') renderDrawer()
+        }, DEV_TICK_MS)
+      }
+
+      /** 摘掉那一条轮询 (进 / 退 / 收尾 / 卸挂四处都调, 重复调安全) */
+      function stopDevTicker() {
+        if (devTicker !== null) clearInterval(devTicker)
+        devTicker = null
+        devLive = null
+      }
+
+      /**
        * 「开发」面板 (2026-11-17 主人: 面板要像判断 / 探索 / 虚拟屏那样画在这一页上)
        *
        * 顶上两行读数 (已有项目 / 工具链) 由原生现算; 下面三行动作都只投一个 id,
        * 真正干活的是 app 那一侧 (`portalDevPick`) —— 下 113 MB 与建开发屏都在那边丢线程池, 这里只
        * 当场收一句「开始了」, 干完原生自己 Toast 报结果
+       *
+       * 2.8.1 #49: 工具链下载从"投完就没下文"改成**看得见的进度** —— 正在下时那一格报
+       * 「下载中 42% (47.3 MB / 113.0 MB)」并画一条进度, 每 700 ms 问一次原生
        */
       function renderDevDrawer() {
         var dev = call('portalDev') || {}
+        var dl = devProgressOf(dev)
+        var running = dl !== null && dl.running
         els.drawer.appendChild(h('h3', null, '开发'))
         els.drawer.appendChild(kv('已有项目', String(dev.projects || '') || '还没有'))
-        els.drawer.appendChild(kv('工具链', String(dev.toolchain || '') || '状态读不到'))
+        // 正在下时这一格让给进度: 否则同一屏上一半写"没装 (点一下下载)", 一半写"下了 42%"
+        els.drawer.appendChild(kv('工具链', running ? dl.text : (String(dev.toolchain || '') || '状态读不到')))
+        if (dl !== null) {
+          // 进度那一条只在跑的时候画: 收尾之后它已经念过一次 (再挂一条 100% 的条只是噪音)
+          if (dl.running) devProgressRow(dl)
+          else if (dl.note !== '') els.drawer.appendChild(kv('上一趟', dl.note))
+        }
         var act = function (id) {
           var line = call('portalDevPick', id)
           showNote(line === null ? '这一版宿主还不支持' : String(line), line === null)
@@ -7101,25 +7219,55 @@ window.__ModuleLoader__.load({
           true,
           function () { act(screenOpen ? 'screen.close' : 'screen') },
         )
-        drawerRow('下载 luwi 开发安卓工具', '先选直链还是镜像', '›', false, true, function () { openDrawer('devdl') })
+        drawerRow('下载 luwi 开发安卓工具', running ? dl.text : '先选直链还是镜像', '›', running, true,
+          function () { openDrawer('devdl') })
+        if (running) startDevTicker()
       }
 
       /**
        * 「下载 luwi 开发安卓工具」的第二层: 直链 / 镜像 (2026-11-17 主人: 点下载要弹一下让选)
        *
        * 两档打的是同一份 `luwi-toolchain.zip`: 直链 = GitHub Releases 直连, 镜像 = 三个加速代理。
-       * 选完回上一层并把结果用 note 说出来 (真正的进度由原生 Toast 报)
+       *
+       * 2.8.1 #49 改了两处: ① 选完**留在这张抽屉里**看着数字走 (原来是当场退回上一层, 屏上什么都
+       * 没变 —— 那就是"点了没反应") ② 下载中两行都点不动, 进度与百分比画在上面
        */
       function renderDevDownloadDrawer() {
+        var dev = call('portalDev') || {}
+        var dl = devProgressOf(dev)
+        var running = dl !== null && dl.running
         els.drawer.appendChild(h('h3', null, '下载 luwi 开发安卓工具'))
         els.drawer.appendChild(kv('包', 'luwi-toolchain.zip · 113 MB'))
+        // 与上一层同一条口径: 只在跑的时候画那条进度, 收尾之后就只剩结论那一行
+        if (dl !== null && dl.running) devProgressRow(dl)
         var pickOne = function (id) {
           var line = call('portalDevPick', id)
-          showNote(line === null ? '这一版宿主还不支持' : String(line), line === null)
-          openDrawer('dev')
+          if (line === null) {
+            showNote('这一版宿主还不支持', true)
+            return
+          }
+          showNote(String(line), false)
+          toast(String(line), false)
+          startDevTicker()
+          renderDrawer()
         }
-        drawerRow('直链', 'GitHub Releases 直连', '', false, true, function () { pickOne('download:direct') })
-        drawerRow('镜像', 'ghproxy / gh-proxy / ghfast 三个代理', '', false, true, function () { pickOne('download:mirror') })
+        drawerRow(
+          '直链',
+          running ? dl.text : 'GitHub Releases 直连',
+          '',
+          running,
+          !running,
+          function () { pickOne('download:direct') },
+        )
+        drawerRow(
+          '镜像',
+          running ? dl.text : 'ghproxy / gh-proxy / ghfast 三个代理',
+          '',
+          running,
+          !running,
+          function () { pickOne('download:mirror') },
+        )
+        if (running) startDevTicker()
       }
       /**
        * 原生清单里「虚拟屏」那一项 (`screens`), 没有就 null
@@ -7205,6 +7353,8 @@ window.__ModuleLoader__.load({
 
       function renderDrawer() {
         if (!els.drawer) return
+        // 这一画会把旧的节点全丢掉: ticker 手里那两个引用跟着作废, 否则它改的是一批已经从屏上摘掉的元素
+        devLive = null
         if (drawer === '') {
           els.drawer.hidden = true
           els.drawer.textContent = ''
@@ -10152,6 +10302,8 @@ window.__ModuleLoader__.load({
         renderTimer = null
         if (pollTimer !== null) clearInterval(pollTimer)
         pollTimer = null
+        // 工具链下载那一条也摘掉 (2.8.1 #49): 门户收起之后没人看进度, 再问下去只是白走桥
+        stopDevTicker()
         if (wakeTimer !== null) clearTimeout(wakeTimer)
         wakeTimer = null
         if (noteTimer !== null) clearTimeout(noteTimer)

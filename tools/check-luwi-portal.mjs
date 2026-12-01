@@ -2025,6 +2025,48 @@ expect('client.js', client, "kv('已有项目'")
 expect('client.js', client, "call('portalDev')")
 expect('client.js', client, "call('portalDevPick', id)")
 expect('client.js', client, "drawerRow('收起'")
+
+// 2.8.1 #49 工具链下载的进度: 点下去要有百分比, 收尾要有结论
+//
+// 主人那一句 "点击下载开发工具没有反应, 要求出现下载进度" 在页面这一侧的落法: 选完**留在这张抽屉里**
+// (原来是当场退回上一层, 屏上什么都不变), 每 700 ms 问一次原生并照着百分比画一条 4 px 的条
+expect('client.js', client, 'var DEV_TICK_MS = 700')
+expect('client.js', client, 'function devProgressOf')
+expect('client.js', client, 'function startDevTicker')
+expect('client.js', client, 'function stopDevTicker')
+expect('client.js', client, 'lwp-bar-fill')
+expect('client.js', client, 'stopDevTicker()')
+const devProgressSource = takeFunction('devProgressOf')
+if (devProgressSource === '') {
+  failures.push('client.js: 抽不出 devProgressOf (名字或缩进改过?)')
+} else {
+  const devProgressOf = new Function(`${devProgressSource}\nreturn devProgressOf`)()
+  const downloading = devProgressOf({ download: { phase: 'downloading', percent: 42.4, text: '下载中 42% (47.3 MB / 113.0 MB)' } })
+  const over = devProgressOf({ download: { phase: 'staging', percent: 130, text: '正在交给特权进程…' } })
+  const broken = devProgressOf({ download: { phase: 'downloading' } })
+  const idle = devProgressOf({ download: { phase: 'idle' } })
+  const absent = devProgressOf(null)
+  if (downloading !== null && downloading.running === true && downloading.percent === 42) {
+    notes.push('ok   devProgressOf: 42.4% 取整成 42, 下载中算"在跑"')
+  } else {
+    failures.push(`devProgressOf 算错了: ${JSON.stringify(downloading)}`)
+  }
+  if (over !== null && over.percent === 100 && over.running === true) {
+    notes.push('ok   devProgressOf: 百分比夹在 100, 换站那两档仍算在跑')
+  } else {
+    failures.push(`devProgressOf 没夹住百分比: ${JSON.stringify(over)}`)
+  }
+  if (broken !== null && broken.percent === 0) {
+    notes.push('ok   devProgressOf: 老宿主没给 percent 时画 0% (不是 NaN)')
+  } else {
+    failures.push(`devProgressOf 对缺字段没兜住: ${JSON.stringify(broken)}`)
+  }
+  if (idle === null && absent === null) {
+    notes.push('ok   devProgressOf: 没在跑也没有结论时回 null (那一格不画)')
+  } else {
+    failures.push(`devProgressOf 该回 null 的两档: idle=${JSON.stringify(idle)} absent=${JSON.stringify(absent)}`)
+  }
+}
 // 原生清单里那几件一件都不能少 (少一件就是前台少一个入口)
 expect('PortalMenu.kt', portalMenu, 'fun json(context: Context): String')
 expect('PortalMenu.kt', portalMenu, 'fun pick(context: Context, id: String): String')
