@@ -125,19 +125,16 @@ window.__ModuleLoader__.load({
       '    background: var(--dsw-alias-bg-base, #fff) !important;',
       '  }',
       '',
-      '/* ── 六、composer 上那颗「添加文件」回形针去掉 (2026-12-01 主人: "去掉那个回形针") ──────',
+      '/* ── 五、回形针那层「上传图片 / 上传附件」菜单永不显示 (2026-12-01 主人) ──────────',
       ' *',
-      ' * 量到的现场 (CDP, 真机 A 393 dp 宽): composer 那一行从左数第四颗是',
-      ' * `button[title="添加文件"]`, 里头是 `<svg data-icon="dsw-icon-paperclip-outline-regular">`,',
-      ' * `getBoundingClientRect()` 读出来 16×16 落在 x=113 / y=474。它所做的事与左边那颗 `+`',
-      ' * (`-QkJja_add`, aria-label「添加文件或调用指令」) 完全重叠 —— 两个入口开的是同一个文件选择器,',
-      ' * 窄屏上白占一格。',
-      ' *',
-      ' * 抓手用 `data-icon` 而不是中文 aria-label / CSS module 哈希类名: 前者是上游有意命名的图标 id,',
-      ' * 换语言也不会失效; 后者一改版就静默失效。`:has()` 由 WebView 116+ 支持 (见 lw-compat 的 MIN_MAJOR)。',
-      ' * 上游哪天把那颗并进 `+` 的菜单了, 这一段整块删掉。',
+      ' * 回形针点击已经由下面的 installPaperclip 拦在 capture 阶段直开附件 input, 但 dsh-web-mobile',
+      ' * 那张浮层仍可能在**返回选择器时**闪一下 (它挂在 document.body, 走 pointerdown + 自身计时链),',
+      ' * capture click 拦不全。这里把浮层与它的 backdrop 直接藏掉 —— 不管哪条路径触发, 全过程都不显示。',
+      ' * 抓手用上游有意命名的 `data-mobile-nav` props (file-picker / file-picker-backdrop), 换语言不失效。',
+      ' * 上游哪天去掉这张菜单了, 这两段选择器自然匹配不到, 留着无害。',
       ' */',
-      '  button:has(> svg[data-icon="dsw-icon-paperclip-outline-regular"]) {',
+      '  [data-mobile-nav="file-picker"],',
+      '  [data-mobile-nav="file-picker-backdrop"] {',
       '    display: none !important;',
       '  }',
       '',
@@ -185,14 +182,53 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * 回形针直接进「附件」 (2026-12-01 主人: "可以留回形针, 但点击直接进入选择附件即可,
+     * 不再出现图片和附件的选择")
+     *
+     * 真机 CDP + 截图查实: 那颗 `button[data-mobile-nav="file-upload"]` (aria-label「添加文件」)
+     * 点下去**先弹一张菜单** —— 「上传图片」/「上传附件」两项, 而不是直接开 file input。
+     * 这层菜单就是主人要去掉的那一档。菜单后面常驻两颗 input:
+     *
+     *   <input type="file" multiple hidden>                          ← 上传附件 (accept 属性**不存在**, 多选)
+     *   <input type="file" accept="image/*" data-reverse-upload hidden> ← 上传图片 (生图那颗, 别动)
+     *
+     * 所以做法是: 在 **capture 阶段**接住回形针这一下, `preventDefault` + `stopPropagation` 不让菜单弹,
+     * 直接 `click()` 那颗 multiple input。用户手势还在这一拍的调用栈里, WebView 认这次 click。
+     *
+     * 抓手用 `data-mobile-nav="file-upload"` (上游有意命名的 props, 换语言不失效), 不用 `title` 中文
+     * 或 CSS module 哈希类名。附件 input 用 `input[type=file][multiple]:not([accept])` —— 它压根没有
+     * accept 属性 (`getAttribute('accept')` 返回 null), 写成 `[accept=""]` 永远匹配不到。
+     */
+    function installPaperclip() {
+      var CLIP = 'button[data-mobile-nav="file-upload"]'
+      var ATTACH = 'input[type=file][multiple]:not([accept])'
+      function onClick(event) {
+        var target = event.target
+        if (!target || typeof target.closest !== 'function') return
+        if (!target.closest(CLIP)) return
+        var input = document.querySelector(ATTACH)
+        if (!input) return
+        event.preventDefault()
+        event.stopPropagation()
+        input.click()
+      }
+      document.addEventListener('click', onClick, true)
+      return function () {
+        document.removeEventListener('click', onClick, true)
+      }
+    }
+
     function apply(ctx) {
       // 客户端这份 context 有 effect; 万一哪天没有, 至少样式还在 (那也仍然只是一个 <style>)
       if (ctx && typeof ctx.effect === 'function') {
         ctx.effect(install)
         ctx.effect(installIme)
+        ctx.effect(installPaperclip)
       } else {
         install()
         installIme()
+        installPaperclip()
       }
     }
 
