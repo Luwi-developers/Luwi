@@ -94,6 +94,8 @@ class ProjectPathTest {
         listOf("/etc", "/storage", "/storage/other/DSH", "/sdcard0/DSH").forEach {
             assertNotNull("[$it] 不在四档里就该拒", ProjectPath.workspacePrefixProblem(it))
         }
+    }
+
     /* ── 外置存储 (2.8.1 #56): 根清单可注入, 单测不碰文件系统 ───────────── */
 
     private val card = listOf("/storage/1234-ABCD/")
