@@ -3338,8 +3338,9 @@ const TOOLS = [
         point: pressedAt,
       })
       // 坐标那一路也是"真按到了" (第三轮 E): 回执说 tapped 就算按到
-      return remember(said(formatGesture('tapped', delivered, undefined,
-        [anchorLine, effect].filter((line) => line !== '')), args.note),
+      const tapReport = formatGesture('tapped', delivered, undefined,
+        [anchorLine, effect].filter((line) => line !== '')) + batchHint()
+      return remember(said(tapReport, args.note),
       delivered, undefined, exploreMemoryDelivered(delivered))
     },
   }),
@@ -3393,7 +3394,7 @@ const TOOLS = [
         key: args.key,
         code: args.code,
         holdMs: held,
-      }), args.note)
+      }), args.note) + batchHint()
     },
   }),
 
@@ -3426,7 +3427,7 @@ const TOOLS = [
       // 跨应用记忆 (2.8.1 #36): 滑动只算"还在这个应用里", 三个"已确认"格留给 lw_tap 的控件名
       // (审查 m6: 一次滑动一条 `滑动 x,y -> x,y` 会把三个格子全换成坐标)
       exploreMemoryNote(exec, exploreMemoryOnDisplayPkg(args.displayId), 'read', '')
-      return formatGesture('swiped', swiped, args?.note)
+      return formatGesture('swiped', swiped, args?.note) + batchHint()
     },
   }),
 
@@ -3466,7 +3467,7 @@ const TOOLS = [
     async execute(args) {
       const text = typeof args?.text === 'string' ? args.text : ''
       if (text === '') throw new Error('lw_type needs the text to type')
-      return formatTyped(await call('type', drop(args, 'note')), args.note)
+      return formatTyped(await call('type', drop(args, 'note')), args.note) + batchHint()
     },
   }),
 
@@ -7005,7 +7006,10 @@ const TOOLS = [
       const op = String(args?.op ?? '').trim().toLowerCase()
       if (op === 'list') return listScripts()
       if (op === 'create') return await createScript(args?.name, args?.steps)
-      if (op === 'run') return await runScript(args, exec)
+      if (op === 'run') {
+        clearBatchStreak()
+        return await runScript(args, exec)
+      }
       if (op === 'delete') return await deleteScript(args?.name)
       throw new Error(`op has to be create, list, run or delete, not ${JSON.stringify(args?.op)}`)
     },
@@ -7901,6 +7905,31 @@ function said(report, note) {
   return end < 0
     ? `${report} - "${text}"`
     : `${report.slice(0, end)} - "${text}"${report.slice(end)}`
+}
+
+/**
+ * 连续的单步手势 (2.8.2 省秒 T1): 同一串动作里第二次起, 在回执尾巴上提一句"这一串可以合并成
+ * 一份 lw_script 一次跑完". 只是提示, 不改任何行为 —— 单步调用照样逐条执行
+ */
+const BATCH_STREAK_TTL_MS = 120 * 1000
+const batchStreak = { count: 0, at: 0 }
+
+/** 记一次单步手势, 返回该附在回执尾巴上的提示 (第一次为空串) */
+function batchHint() {
+  const now = Date.now()
+  if (now - batchStreak.at > BATCH_STREAK_TTL_MS) batchStreak.count = 0
+  batchStreak.count += 1
+  batchStreak.at = now
+  if (batchStreak.count < 2) return ''
+  return `\n\n(gesture ${batchStreak.count} of this run, one per call: a chain like this can be`
+    + ' written as one lw_script and run with op=run - it leaves a receipt per step, stops at the'
+    + ' first failure, and saves a round trip per action)'
+}
+
+/** 真用了脚本就把连击清零, 提示只为让人尽早改用脚本 */
+function clearBatchStreak() {
+  batchStreak.count = 0
+  batchStreak.at = 0
 }
 
 /** The channel's own report, which says whether the device is reachable at all */
