@@ -274,6 +274,66 @@
       "name": "backup/agent-2.8.1-29-133af6e",
       "since": "v2.8.1",
       "why": "#29 的备份分支：成果已由 PR #119 进 main"
+    },
+    {
+      "name": "agent/2.8.1-49",
+      "since": "v2.8.1",
+      "why": "#49 工具链下载进度那单的旧工位分支：成果由 PR #143（agent/2.8.1-all 整合线 + bdfacc6）进 main，这一支是合前中间态"
+    },
+    {
+      "name": "agent/2.8.1-53",
+      "since": "v2.8.1",
+      "why": "#53 指代带图守则：PR 整合线把 c62f944 那份压进 main，分支 tip 是压缩前的分步提交"
+    },
+    {
+      "name": "agent/2.8.1-54",
+      "since": "v2.8.1",
+      "why": "#54 lw_script：c026095/8a02fbe/3d0eca3 三条已在 main（同主题不同 sha），分支 tip 只是旧 merge 提交"
+    },
+    {
+      "name": "agent/2.8.1-55",
+      "since": "v2.8.1",
+      "why": "#55 云 OCR 双后端：PR #182（agent/2.8.1-55-cloud，6ebb635/9b73b42 重做）进 main，本支是重做前的中间态"
+    },
+    {
+      "name": "agent/2.8.1-55-ck",
+      "since": "v2.8.1",
+      "why": "#55 同一单的对照分支：与 agent/2.8.1-55 同 tip，内容由 PR #182 吸收"
+    },
+    {
+      "name": "agent/2.8.1-56",
+      "since": "v2.8.1",
+      "why": "#56 外置存储工坊根 + 挑图记账：PR #195（feat/ocr-pick-ledger-2.8.1-56，8ea1f88/2f6b4ae/0f91fe9）进 main"
+    },
+    {
+      "name": "agent/2.8.1-F9",
+      "since": "v2.8.1",
+      "why": "#F9 终端门牌六档：5a63402 的内容已在 main，分支是提交前的另外一条实现线"
+    },
+    {
+      "name": "agent/2.8.1-F7",
+      "since": "v2.8.1",
+      "why": "#F7 问这一屏：efa5a0c/17e309c/f38f8ea 已在 main（PR #180），本支是第一步分叉"
+    },
+    {
+      "name": "agent/2.8.1-F6-v1",
+      "since": "v2.8.1",
+      "why": "#F6 虚拟屏面板：f48b30a/6228584/556f4bd 三步在 main，本支是第一版（v1）被第三步取代"
+    },
+    {
+      "name": "agent/2.8.1-F11",
+      "since": "v2.8.1",
+      "why": "#F11 分支内容与 main 逐提交 patch 等价（git cherry 全 -），留作对照"
+    },
+    {
+      "name": "agent/2.8.1-F12",
+      "since": "v2.8.1",
+      "why": "#F12 判断层示例：fa9c495/85fe2a3/70a41ba 已在 main（git cherry 全 -），留作对照"
+    },
+    {
+      "name": "agent/ocr-allowcloud-const",
+      "since": "v2.8.1",
+      "why": "allowCloud 常量：main 的 tools/check-ocr-npu.mjs 已有对应物，单提交 e2092ab 无独立价值"
     }
   ]
 }
