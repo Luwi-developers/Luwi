@@ -3108,6 +3108,7 @@ const TOOLS = [
       + 'is for when there is no name to use - a canvas, or a place you measured on a screenshot - '
       + 'and it is in the screen\'s own pixels, with 0,0 at its top left. Either way the call '
       + 'reads the screen back once, about 300ms after the press, and says what that did: '
+      + 'the screen as it is now in this same receipt (do not follow a press with lw_ui), '
       + '"effect=changed" with up to five lines of text that appeared or went, or '
       + '"effect=unchanged" with the three controls that come closest to what you meant - press '
       + 'one of those instead of the same place again. Two presses in a row that leave the screen '
@@ -3156,6 +3157,8 @@ const TOOLS = [
         description: 'Whether to read the screen back after the press. auto (the default) reads '
           + 'it twice - just before and 300ms after - and answers effect=changed with the text '
           + 'difference, or effect=unchanged with the three closest controls to press instead. '
+          + 'The receipt also carries the screen as it is now (the same control list lw_ui would '
+          + 'give you), so do not spend a second call on lw_ui after a press. '
           + 'off sends the press and answers exactly as this tool always did, which is what to '
           + 'use when the screen answers in a picture, a sound or a toast that no tree shows. off '
           + 'also turns off the three prechecks and, on a press by point, the expect check - '
@@ -9291,6 +9294,8 @@ async function tapEffectSnapshot(displayId) {
       || left.bounds[0] - right.bounds[0]
       || left.label.localeCompare(right.label))
   return {
+    // 原样那一份留着: 点按之后要把"现在这一屏"整块写进回执, 而收细过的快照只够比对
+    raw: result,
     displayId: Number(result.displayId ?? displayId) || 0,
     label: String(result.label ?? ''),
     // 这一块屏多大: 前置校验靠它判"这一格还在不在当前屏上" (读不到就不猜, 那一条直接跳过)
@@ -9639,6 +9644,24 @@ function tapAnchorGap(node, x, y) {
 }
 
 /**
+ * 按完之后"现在这一屏"整块写进同一条回执
+ *
+ * 真机上点完一下, 模型的下一步九成是再调一次 `lw_ui` 看现在有什么 —— 而这一次读树的字节**本来
+ * 就已经读过一遍** (核对那一步), 让它再花一次往返纯属白给。所以这里把那一份原样念出来, 并明说
+ * 不要再为它调 `lw_ui`: 图省不省得了不在提示词, 在于信息在不在手上
+ *
+ * 读不回来 (无障碍关着 / 这屏读不出字) 时回空串: 那种情形下面该用截图, 不是把空树写成一份清单
+ */
+function formatTapScreenNow(result) {
+  if (!result || typeof result !== 'object') return ''
+  const rendered = formatUi(result)
+  // "这一屏自己画画" 那条 (没有可读控件) 与关着无障碍那条都不是一份能按的清单, 不往这里塞
+  if (!/readable controls/v.test(rendered)) return ''
+  return 'The screen now, in this same receipt - do not call lw_ui for it, the rectangles below are'
+    + ' already the ones lw_ui would give you:\n' + rendered
+}
+
+/**
  * 核对那一段回执: 一行机器可读的 `effect=`, 后面跟人读的差额或候选
  *
  * `changed` 附新旧文本差最多 [TAP_EFFECT_DIFF_LINES] 行; `unchanged` 附三个候选 (text / score /
@@ -9840,7 +9863,9 @@ async function tapEffectCheck({
     + `${recovery.recover === '' ? '' : ` recover=${recovery.recover}`}`
     + ` on displayId ${entry.displayId}`)
   const report = formatTapEffect(effect, before, after, candidates)
-  return recovery.text === '' ? report : `${report}\n\n${recovery.text}`
+  const head = recovery.text === '' ? report : `${report}\n\n${recovery.text}`
+  const screenNow = effect === 'unknown' ? '' : formatTapScreenNow(after?.raw)
+  return screenNow === '' ? head : `${head}\n\n${screenNow}`
 }
 
 /** A report a model can read, with the structured answer kept underneath it */
