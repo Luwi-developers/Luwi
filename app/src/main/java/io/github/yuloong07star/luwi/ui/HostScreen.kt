@@ -1167,6 +1167,9 @@ private fun HostWebView(
     // 这一次选择器是给谁挑的: `false` = 门户那个 `+` (宿主读、宿主落), `true` = 表情包那格「加一张」
     // (还是老路, Uri 交回页面)。页面在点 `<input>` 之前报一次, 这里在选择器起来那一刻取走
     var pendingSticker by remember { mutableStateOf(false) }
+    // 这一趟选择器归谁 (2026-12-01): `file` = 门户的 `+` (宿主读宿主落, 再交回 `picked()`),
+    // `sticker` = 表情格, `none` = dsh 自己的界面 (把 Uri 原样交回 WebView, 由它自己读)
+    var pendingPickMode by remember { mutableStateOf(PICK_MODE_NONE) }
     // 老 WebView 那一摊 (2.7.10, 见 [WebCompat]): 那段 polyfill 是"文档开始"注入的, 垫的是
     // `Promise.withResolvers` 这类 Chrome 119 才有的 API; 页面还会把"还缺什么"报回来
     val compat = remember(context) { WebCompat.script(context) }
@@ -1186,6 +1189,7 @@ private fun HostWebView(
         val picked = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
         val view = page
         val sticker = pendingSticker
+        val mode = pendingPickMode
         if (picked.isNullOrEmpty()) {
             // 回来是空的 = **人自己退出来的**: 这一档屏上不留一个字 (2026-11-15 主人: "没有选择直接
             // 退出...要求这种情况下不要显示这个报错"), 只把页面那侧"WebView 没回调"的计时器撤掉
@@ -1198,6 +1202,16 @@ private fun HostWebView(
             // 表情包那格「加一张」: 老路不动 —— Uri 交回页面, 它读成 base64 交 `portalStickerAdd`,
             // 落的是 `lw/stickers` (不是 `lw-in/`), 所以这里一个字节都不读
             Log.i(WEB_TAG, "picker handed ${picked.size} uri(s) to the sticker panel")
+            answer.onReceiveValue(picked)
+            view?.pickState(PICK_PICKED)
+            return@rememberLauncherForActivityResult
+        }
+        if (mode == PICK_MODE_NONE) {
+            // **dsh 自己的界面** (2026-12-01): composer 的「上传图片」也是 `<input type=file>`, 而那一页
+            // 没有门户的 `picked()` 钩子 —— 从前这里回 `null` + 叫门户钩子, 等于"人取消了",
+            // 于是"选了图什么都没发生", 只有走另一条通道的「上传附件」还能用。
+            // 这一档把 Uri 原样交回 WebView, 由 dsh 自己读 (它本来就该这么用)
+            Log.i(WEB_TAG, "picker handed ${picked.size} uri(s) to the host page (no portal mode)")
             answer.onReceiveValue(picked)
             view?.pickState(PICK_PICKED)
             return@rememberLauncherForActivityResult
@@ -1442,8 +1456,10 @@ private fun HostWebView(
                             params: FileChooserParams,
                         ): Boolean {
                             Log.i(WEB_TAG, "file chooser ${params.acceptTypes.joinToString()}")
-                            // 这一次是给谁挑的 (2.8.1 #13): 页面点之前报过一次, 这里取走 (只认一次)
-                            pendingSticker = portal.takePickMode() == PICK_MODE_STICKER
+                            // 这一次是给谁挑的 (2.8.1 #13; 2026-12-01 多一档 `none` = dsh 自己的界面)
+                            val mode = portal.takePickMode()
+                            pendingPickMode = mode
+                            pendingSticker = mode == PICK_MODE_STICKER
                             // 选择器真的起来了: 页面那侧"WebView 没回调"的计时器到此为止 (落实表 #35) ——
                             // 这一句落地的时机是"页面回到前台", 所以页面那边按可见性停/续 (2.8.1 #13)
                             view.pickState(PICK_SHOWN)

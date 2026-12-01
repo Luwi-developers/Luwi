@@ -1124,7 +1124,10 @@ if (pickedSource === ''
   expect('client.js: 点 `+` 留一行读数', client, "console.log('[luwi-portal] pick request, file')")
   expect('PortalBridge.kt: 这一次是给谁挑的', portalBridge, 'fun portalPickMode(mode: String): String')
   expect('PortalBridge.kt: 只认一次, 取走就复位', portalBridge, 'fun takePickMode(): String')
-  expect('HostScreen.kt: 选择器起来那一刻取走', screen, 'pendingSticker = portal.takePickMode() == PICK_MODE_STICKER')
+  expect('HostScreen.kt: 选择器起来那一刻取走', screen, 'val mode = portal.takePickMode()')
+  // 2026-12-01: dsh 自己的界面也算一档 —— 没报 mode 的 `<input type=file>` 不能按门户处理
+  expect('HostScreen.kt: dsh 自己那一档把 Uri 交回 WebView', screen, 'if (mode == PICK_MODE_NONE)')
+  expect('PortalBridge.kt: 默认那一档是 none', portalBridge, 'private var pickMode: String = PICK_MODE_NONE')
   expect('HostScreen.kt: 表情那格把 Uri 交回页面 (老路)', screen, 'answer.onReceiveValue(picked)')
   expect('client.js: 看门狗按可见性停/续', client, "document.addEventListener('visibilitychange', function () { pickWatchVisibility() })")
   expect('client.js: 宽限那个数', client, 'var PICK_GRACE_MS = 1500')

@@ -51,6 +51,16 @@ internal const val PICK_MODE_FILE = "file"
 internal const val PICK_MODE_STICKER = "sticker"
 
 /**
+ * 这一拍**不是门户发起的** (2026-12-01)
+ *
+ * dsh 自己的会话界面里也有 `<input type=file>` (composer 的「上传图片」就是它)。那一路不能按门户处理:
+ * 门户是"宿主落盘、再把结果交回 `picked()`", 而 dsh 页面上没有那个钩子 —— 从前它拿到的永远是
+ * `onReceiveValue(null)` (等于"人取消了"), 于是「选了图什么都没发生」, 只有走另一条通道的「上传附件」
+ * 还能用。默认值因此从 `file` 改成 `none`: 门户点 `+` 之前会报一次 `file`, 没报的按 dsh 自己读
+ */
+internal const val PICK_MODE_NONE = "none"
+
+/**
  * 门户开着没有, 以及"让页面收起 / 打开"的那条 JS 入口
  *
  * 两侧共用这一份: 页面在挂载与收起时报 `portalVisible`, 菜单 (右上那颗 Tune) 读 `open` 决定显示
@@ -841,7 +851,7 @@ internal class PortalBridge(private val context: Context) {
      * 只认一次: [takePickMode] 取走就复位, 于是"页面忘了报"与"不是页面发起的那一档"都按普通附件走
      */
     @Volatile
-    private var pickMode: String = PICK_MODE_FILE
+    private var pickMode: String = PICK_MODE_NONE
 
     /**
      * 这一次选择器是给谁挑的 (2.8.1 #13)
@@ -862,7 +872,7 @@ internal class PortalBridge(private val context: Context) {
     /** 取走这一次的模式 (只认一次; 取完复位成 `file`) */
     fun takePickMode(): String {
         val was = pickMode
-        pickMode = PICK_MODE_FILE
+        pickMode = PICK_MODE_NONE
         return was
     }
 
