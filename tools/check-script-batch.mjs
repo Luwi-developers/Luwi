@@ -37,12 +37,14 @@ function need(rel, haystack, needle, why) {
 }
 
 const phone = read('app/src/main/assets/modes/phone.md')
-need('app/src/main/assets/modes/phone.md', phone, 'lw_script（把一串动作写成脚本一次跑完）',
-  '第一条工具清单要让模型知道有 lw_script 这个工具')
+need('app/src/main/assets/modes/phone.md', phone, 'lw_script（把一整条链存成脚本，之后再回放）',
+  '第一条工具清单要让模型知道 lw_script 是用来回放已攒好的链, 不是随手批量')
 need('app/src/main/assets/modes/phone.md', phone, '`op=run`',
   '第八条要写明怎么跑: op=run 一次跑完')
 need('app/src/main/assets/modes/phone.md', phone, '哪一步失败就停在哪儿',
   '第八条要说清失败语义, 否则模型不敢用脚本')
+need('app/src/main/assets/modes/phone.md', phone, '两次往返',
+  '第八条要写明 lw_script 要两次往返 (create 再 run), 否则模型又会拿它顶随手的一串动作')
 
 const plugin = read('host-plugin/index.mjs')
 need('host-plugin/index.mjs', plugin, 'function batchHint()',

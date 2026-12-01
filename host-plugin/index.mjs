@@ -3174,13 +3174,26 @@ const TOOLS = [
         'A hold past a long press is a press kept down, which is what a voice message being '
         + 'recorded or a drag that has to be started by holding expects.',
       ),
+      then: {
+        type: 'array',
+        description: 'The next one to eight actions, done in this same call right after the press '
+          + 'succeeds: each one {"op": "tap", "args": {...}} where args are exactly the arguments '
+          + 'of the tool that op names (tap, swipe, gesture, type, key, key_combo, wait_text, '
+          + 'screenshot). Use it when the next action is already settled - type after tapping a '
+          + 'field, a swipe after a tap - and skip it when the next move depends on what the '
+          + 'screen does. The answer keeps the press report and adds a receipt {index, op, ok, '
+          + 'summary} per step; a step that fails stops the chain there (stoppedAt=<index>) and no '
+          + 'step after it is sent. Each step passes the same host gates a single call would, and '
+          + 'the whole chain has a 60000ms budget',
+        items: { type: 'object', additionalProperties: true },
+      },
       note: NOTE,
     },
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
-    async execute(args, context) {
+    execute: thenChainedTap(async (args, context) => {
       const named = args?.text !== undefined
       const placed = args?.x !== undefined && args?.y !== undefined
       if (named && placed) {
@@ -3342,7 +3355,7 @@ const TOOLS = [
         [anchorLine, effect].filter((line) => line !== '')) + batchHint()
       return remember(said(tapReport, args.note),
       delivered, undefined, exploreMemoryDelivered(delivered))
-    },
+    }),
   }),
 
   defineTool({
@@ -7193,6 +7206,111 @@ function scriptToolNameOf(op) {
 }
 
 /**
+ * lw_tap 的 then 链 (2026-12-01, 省秒): 按完接着在**同一趟调用**里再做几步
+ *
+ * 与 lw_script 的分工: 脚本要 create 再 run 两次往返, 还得提前知道整条链, 是"存下来反复跑的回放";
+ * then 是"这一下之后紧跟的那一两步", 模型照旧走一步看一步, 只是把紧跟的动作并进同一次调用 ——
+ * 少一次往返, 不必预判整屏以后的样子
+ */
+const THEN_MAX_STEPS = 8
+const THEN_BUDGET_MS = 60 * 1000
+
+/** 取出并校验 then (纯函数): 齐了回 `{steps}`, 不齐回 `{problem}` */
+function thenStepsOf(args) {
+  const raw = args?.then
+  if (raw === undefined || raw === null) return { steps: [] }
+  if (!Array.isArray(raw)) {
+    return { problem: 'then takes a list of steps, each {"op": ..., "args": {...}}' }
+  }
+  if (raw.length === 0) return { steps: [] }
+  if (raw.length > THEN_MAX_STEPS) {
+    return { problem: `then holds at most ${THEN_MAX_STEPS} steps (this one has ${raw.length})` }
+  }
+  const parsed = []
+  for (let index = 0; index < raw.length; index += 1) {
+    const one = scriptStepOf(raw[index], index + 1)
+    if (one.problem !== undefined) return { problem: `then ${one.problem}` }
+    // 链里再来一条链会让"几层"说不清 (而且守卫只认这一层), 一律拒
+    if (one.args?.then !== undefined) {
+      return { problem: `then step ${index + 1} carries its own then: put those steps in the same list` }
+    }
+    parsed.push(one)
+  }
+  return { steps: parsed }
+}
+
+/**
+ * 把 then 挂到 lw_tap 上: 一下照样按, 回执照样回, 接着把 then 里的几步一口气做完
+ *
+ * 参数**先校验再按**: 一条坏的 then 不许在屏幕已经被按过之后才报错
+ */
+function thenChainedTap(plainTap) {
+  return async (args, context) => {
+    const chain = thenStepsOf(args)
+    if (chain.problem !== undefined) throw new Error(`nothing was pressed: ${chain.problem}`)
+    const answer = await plainTap(args, context)
+    if (chain.steps.length === 0) return answer
+    const started = Date.now()
+    const receipts = []
+    let stoppedAt = null
+    let stopReason = ''
+    for (let index = 0; index < chain.steps.length; index += 1) {
+      const step = chain.steps[index]
+      const at = index + 1
+      const closed = scriptRunStopped(context)
+      const remaining = THEN_BUDGET_MS - (Date.now() - started)
+      const why = closed !== ''
+        ? closed
+        : (remaining <= 0 ? `then used its ${formatMs(THEN_BUDGET_MS)} budget` : '')
+      if (why !== '') {
+        stoppedAt = at
+        stopReason = why
+        receipts.push({ index: at, op: step.op, ok: false, summary: why })
+        break
+      }
+      const stepArgs = { ...step.args, note: scriptStepNote(step.args?.note, 'lw_tap then', at) }
+      const refusal = scriptStepGuard(context, scriptToolNameOf(step.op), stepArgs)
+      if (refusal !== '') {
+        stoppedAt = at
+        stopReason = refusal
+        receipts.push({ index: at, op: step.op, ok: false, summary: refusal })
+        break
+      }
+      console.log(`lw_tap: then step ${at}/${chain.steps.length} op=${step.op}`)
+      let text
+      try {
+        text = String(await scriptToolFor(step.op).execute(stepArgs, context) ?? '')
+      } catch (error) {
+        const failed = String(error?.message ?? error)
+        stoppedAt = at
+        stopReason = failed
+        receipts.push({ index: at, op: step.op, ok: false, summary: failed })
+        break
+      }
+      const failed = scriptStepFailureOf(step.op, text)
+      const summary = text.split('\n')[0] ?? ''
+      if (failed !== '') {
+        stoppedAt = at
+        stopReason = failed
+        receipts.push({ index: at, op: step.op, ok: false, summary })
+        break
+      }
+      receipts.push({ index: at, op: step.op, ok: true, summary })
+    }
+    // 一次调用里真做完了一串, 就不必再劝"合并"了
+    if (stoppedAt === null) clearBatchStreak()
+    const lines = [stoppedAt === null
+      ? `then: the ${chain.steps.length} step(s) after the press ran in this same call, one round trip`
+      : `then: stopped at step ${stoppedAt} of ${chain.steps.length}: ${stopReason}`]
+    for (const receipt of receipts) {
+      lines.push(`  ${receipt.index}. ${receipt.op} ${receipt.ok ? 'ok' : 'FAILED'}: ${receipt.summary}`)
+    }
+    if (stoppedAt !== null) lines.push(`stoppedAt=${stoppedAt}; step(s) after it were not run`)
+    return `${answer}\n${lines.join('\n')}`
+  }
+}
+
+/**
  * 一步也要过派发层那几道闸 (blocker ①)
  *
  * 参数按"这一步就是一次工具调用"交过去 —— 数步那道闸于是数得到这一步 (探索的 60 步预算不会再被
@@ -7921,9 +8039,10 @@ function batchHint() {
   batchStreak.count += 1
   batchStreak.at = now
   if (batchStreak.count < 2) return ''
-  return `\n\n(gesture ${batchStreak.count} of this run, one per call: a chain like this can be`
-    + ' written as one lw_script and run with op=run - it leaves a receipt per step, stops at the'
-    + ' first failure, and saves a round trip per action)'
+  return `\n\n(gesture ${batchStreak.count} of this run, one call each: when the next action is`
+    + ' already settled, lw_tap takes then and does it in the same call - one round trip less, a'
+    + ' receipt per step, and the chain stops at the first step that fails. lw_script is for a chain'
+    + ' worth saving and replaying later)'
 }
 
 /** 真用了脚本就把连击清零, 提示只为让人尽早改用脚本 */
