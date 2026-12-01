@@ -82,8 +82,8 @@ check(
 )
 check(
   '主动场动作表把 lw_forge 的读面登记了',
-  /\[ 'lw_forge', new Set\(\[ 'status', 'logs' \]\) \]/.test(host)
-    || /\['lw_forge', new Set\(\['status', 'logs'\]\)\]/.test(host),
+  /\[\['lw_forge', new Set\(\['status', 'logs', 'roots'\]\)\]/.test(host)
+    || /\['lw_forge', new Set\(\['status', 'logs', 'roots'\]\)\]/.test(host),
   true,
 )
 
@@ -106,7 +106,67 @@ check('LwForgeExec 的清单形状有白名单', /shapeProblem/.test(exec), true
 check('装不上时把包交给系统安装器', /CompanionApk\.install\(context, apk/.test(forgeDispatch), true)
 check('项目根这一层叫 app-projects', /const val PARENT = "app-projects"/.test(path), true)
 
-/* ── 三、文档与目录约定 ─────────────────────────────────────────────── */
+/* ── 三、外置存储里的工坊项目 (2.8.1 #56) ───────────────────────────── */
+
+const consoleUi = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/DevConsoleActivity.kt')
+const stringsEn = await read('app/src/main/res/values/strings.xml')
+const stringsZh = await read('app/src/main/res/values-zh/strings.xml')
+const rootsLogic = await read('app/src/main/java/io/github/yuloong07star/luwi/forge/ForgeRoots.kt')
+const rootsTest = await read('app/src/test/java/io/github/yuloong07star/luwi/forge/ForgeRootsTest.kt')
+
+check('host 的 op 枚举收下 roots 与 current', /enum: \[[^\]]*'roots'[^\]]*'current'/.test(host), true)
+check(
+  'LwForge.dispatch 认 roots 与 current',
+  ['roots', 'current'].filter((op) => forgeDispatch.includes(`"${op}" ->`)).length,
+  2,
+)
+check(
+  'op=current 写 app-projects/.current',
+  /File\(ForgeRoots\.markerPath\(workspace\)\)/.test(forgeDispatch)
+    && /marker\.writeText\(project\.absolutePath\)/.test(forgeDispatch),
+  true,
+)
+check('allowedRoots 读得到可移除卷', /storageVolumes/.test(path) && /isRemovable/.test(path), true)
+check(
+  'workspaceProblem 带默认根清单与可注入的目录探测',
+  /roots: List<String> = FIXED_ROOTS/.test(path) && /exists: \(String\) -> Boolean/.test(path),
+  true,
+)
+check(
+  'workspaceProblem 拒 .. 与 app-projects 那一层',
+  /it == "\.\."/.test(path) && /it == PARENT/.test(path),
+  true,
+)
+check(
+  '开发台那颗钮的字符串键在中英两份里都有',
+  ['dev_console_pick_root', 'dev_console_no_removable']
+    .filter((key) => stringsEn.includes(`name="${key}"`) && stringsZh.includes(`name="${key}"`)).length,
+  2,
+)
+check(
+  '开发台走 Workspace.roots 与 ProjectPath.PARENT',
+  /Workspace\.roots\(/.test(consoleUi) && /ProjectPath\.PARENT/.test(consoleUi),
+  true,
+)
+check(
+  'op=roots 的正文由 ForgeRoots 出 (纯函数, JVM 可验)',
+  /ForgeRoots\.overview\(/.test(forgeDispatch) && /ForgeRoots\.Entry\(/.test(forgeDispatch),
+  true,
+)
+check(
+  'op=current 的记号路径走 ForgeRoots.markerPath',
+  /ForgeRoots\.markerPath\(/.test(forgeDispatch) && /fun markerPath\(/.test(rootsLogic),
+  true,
+)
+check('ForgeRoots 不引 Android', /^import android/m.test(rootsLogic), false)
+check(
+  'ForgeRootsTest 钉着外置根可写与记号落点',
+  ['writable=true', 'ForgeRoots.selection(', 'ForgeRoots.markerPath(']
+    .filter((needle) => rootsTest.includes(needle)).length,
+  3,
+)
+
+/* ── 四、文档与目录约定 ─────────────────────────────────────────────── */
 
 // 读不到就**只跳过这一节**并印出原因 (判据数也跟着少两条), 不拿一句"文档不在"把整份打成红
 if (docs === '') {

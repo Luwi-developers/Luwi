@@ -8,6 +8,7 @@ import io.github.yuloong07star.luwi.channel.VirtualScreen
 import io.github.yuloong07star.luwi.forge.ForgeIcon
 import io.github.yuloong07star.luwi.forge.ForgePlan
 import io.github.yuloong07star.luwi.forge.ForgeProject
+import io.github.yuloong07star.luwi.forge.ForgeRoots
 import io.github.yuloong07star.luwi.forge.ProjectPath
 import io.github.yuloong07star.luwi.host.DshHost
 import io.github.yuloong07star.luwi.plugin.CompanionApk
@@ -103,6 +104,8 @@ internal object LwForge {
         "toolchain" -> text(DevToolchain.install(context))
         // 设置页「新建应用」那一行走同一条路; 单独留一条 op 是为了让真机能验它
         "create" -> text(newProject(context, request.string("name")))
+        "roots" -> roots(context, request)
+        "current" -> current(context, request)
         "build" -> build(context, request)
         "install" -> install(context, request)
         "screen" -> screen(context, request)
@@ -111,8 +114,8 @@ internal object LwForge {
         // 2.8.1 #56: 这台机器上能放工坊项目的四个根 (共享存储 / 媒体目录 / 沙盒 / 可移动卷)
         "roots" -> roots(context)
         else -> throw IllegalArgumentException(
-            "op has to be one of init, meta, icon, status, logs, toolchain, create, build, install, screen," +
-                " preview, back, roots, not \"$op\"",
+            "op has to be one of init, meta, icon, status, logs, toolchain, create, roots, current, build," +
+                " install, screen, preview, back, not \"$op\"",
         )
     }
 
@@ -161,7 +164,9 @@ internal object LwForge {
         val workspace = workspaceOf(context, request)
         val slug = request.string("project")
         ProjectPath.slugProblem(slug)?.let { throw IllegalArgumentException(it) }
-        ProjectPath.workspaceProblem(workspace)?.let { throw IllegalArgumentException(it) }
+        ProjectPath.workspaceProblem(workspace, ProjectPath.allowedRoots(context))?.let {
+            throw IllegalArgumentException(it)
+        }
         val packageName = request.string("package")
         ProjectPath.packageProblem(packageName)?.let { throw IllegalArgumentException(it) }
         val meta = ForgeProject.Meta(
@@ -183,6 +188,67 @@ internal object LwForge {
                 "改代码: 直接改 src/ 与 res/ (普通文件工具); 改名字 / 图标: op=meta / op=icon; " +
                 "构建: op=build",
         )
+    }
+
+    /**
+     * 这台机器上的存储根, 以及每个根下已有的项目 (2.8.1 #56)
+     *
+     * 外置卷 (SD 卡 / U 盘) 里本来就有项目的人, 以前只能看着写死的 `/sdcard/` 叹气; 这一条把每一个根
+     * 连同它的可写探测与 `app-projects` 底下的项目一起交出来, 让 `op=current` 有的可选
+     */
+    private fun roots(context: Context, request: JsonObject): JsonObject {
+        val asked = request.string("project", "")
+        if (asked.isNotBlank()) ProjectPath.slugProblem(asked)?.let { throw IllegalArgumentException(it) }
+        // 正文的算术全在 ForgeRoots (纯函数): 这里只把"这台机器上有哪几个根、各自底下有什么"数出来
+        val entries = Workspace.roots(context).map { root ->
+            ForgeRoots.Entry(
+                root = ForgeRoots.Root(root.directory.absolutePath, root.kind.name, root.writable),
+                projects = projectsIn(root.directory),
+            )
+        }
+        return text(ForgeRoots.overview(entries, asked).joinToString("\n"))
+    }
+
+    /** 一个根下 `app-projects` 里那几项, 按 slug 排 */
+    private fun projectsIn(root: File): List<ForgeRoots.Project> =
+        File(root, ProjectPath.PARENT).listFiles()?.toList().orEmpty()
+            .filter { it.isDirectory && File(it, "project.json").isFile }
+            .sortedBy { it.name }
+            .map { dir ->
+                val (meta, _) = ForgeProject.read(dir)
+                ForgeRoots.Project(
+                    path = dir.absolutePath,
+                    slug = dir.name,
+                    name = meta?.name.orEmpty(),
+                    packageName = meta?.packageName.orEmpty(),
+                )
+            }
+
+    /**
+     * 选中某一根下的项目: 写 `<workspace>/app-projects/.current`, 开发台读的就是那一行
+     *
+     * `workspace` 缺省还是当前解析出来的工作区; 规则一道不少 (两条正则 + 根清单), 只是根清单里多了卷
+     */
+    private fun current(context: Context, request: JsonObject): JsonObject {
+        val workspace = workspaceOf(context, request)
+        ProjectPath.workspaceProblem(workspace, ProjectPath.allowedRoots(context))?.let {
+            throw IllegalArgumentException(it)
+        }
+        val slug = request.string("project")
+        ProjectPath.slugProblem(slug)?.let { throw IllegalArgumentException(it) }
+        val project = File(ForgeRoots.projectPath(workspace, slug))
+        val (meta, problem) = ForgeProject.read(project)
+        if (meta == null) return text("$workspace/${ProjectPath.PARENT} 底下没有项目 $slug ($problem)")
+        val marker = File(ForgeRoots.markerPath(workspace))
+        val written = runCatching {
+            marker.parentFile?.mkdirs()
+            marker.writeText(project.absolutePath)
+        }
+        return if (written.isSuccess) {
+            text("已选中 ${meta.name} → ${project.absolutePath}")
+        } else {
+            text("记号没写成: ${written.exceptionOrNull()?.message ?: "没有原因"}")
+        }
     }
 
     private fun meta(context: Context, request: JsonObject): JsonObject {
@@ -372,7 +438,7 @@ internal object LwForge {
             "/sdcard/DSH/Luwi",
             "/sdcard/Android/media/${context.packageName}/DSH/Luwi",
         ).firstOrNull { File(it).isDirectory } ?: return "还没有工作区目录 (/sdcard/DSH/Luwi)"
-        ProjectPath.workspaceProblem(workspace)?.let { return it }
+        ProjectPath.workspaceProblem(workspace, ProjectPath.allowedRoots(context))?.let { return it }
         val project = ProjectPath.projectDir(workspace, safe)
         if (File(project, "project.json").isFile) return "已经有叫 $safe 的项目了"
         val meta = ForgeProject.Meta(
@@ -483,6 +549,9 @@ internal object LwForge {
         val workspace = workspaceOf(context, request)
         val slug = request.string("project")
         ProjectPath.slugProblem(slug)?.let { throw IllegalArgumentException(it) }
+        ProjectPath.workspaceProblem(workspace, ProjectPath.allowedRoots(context))?.let {
+            throw IllegalArgumentException(it)
+        }
         val project = ProjectPath.projectDir(workspace, slug)
         if (!project.isDirectory) {
             throw IllegalArgumentException("项目 $slug 不在 ${workspace}/app-projects 底下 (先 op=init)")
