@@ -1475,6 +1475,8 @@ object PrivilegedBridge {
         put("path", shot.fitted.file.absolutePath)
         put("bytes", shot.fitted.file.length())
         put("fullPath", shot.full.absolutePath)
+        // 同一帧被拍两次时, 这一条让宿主那一侧认出"和上一次是同一张图", 别再往对话里放一遍
+        put("digest", shot.digest)
         put("picture", buildJsonObject {
             put("width", shot.fitted.width)
             put("height", shot.fitted.height)

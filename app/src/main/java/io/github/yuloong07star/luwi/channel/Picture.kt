@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.util.Log
 import java.io.File
+import java.security.MessageDigest
 import kotlin.math.sqrt
 
 /**
@@ -30,8 +31,11 @@ object Picture {
      * It is the `imagePixelBudget` the phone's own `settings.yaml` declares for `llm-deepseek`. A
      * screenshot scaled to it needs nothing else done to it on the way to the model; one left
      * bigger would be refused, and nothing here could shrink it afterwards
+     *
+     * 589824 = 768x768: 比路由的缺省 640000 (800x800) 低一档 (issue #207 第 1 步), 一张 1080x2400
+     * 的主屏缩成 515x1145 —— 短边 536 与 515 在真机上都看得清, 而少的那 8% 像素是**每一张截图都省**
      */
-    const val DEFAULT_MAX_PIXELS = 640_000
+    const val DEFAULT_MAX_PIXELS = 589_824
 
     /**
      * How many encoded bytes one picture may have on its way to the model
@@ -230,6 +234,36 @@ object Picture {
             if (scaled !== source) scaled.recycle()
         }
         return target.length()
+    }
+
+    /**
+     * A short fingerprint of one picture's bytes
+     *
+     * It answers one question only: is this the same picture as the last one this screen handed
+     * over? Two captures of an unchanged screen encode to the same PNG bytes, so the host can skip
+     * the second one instead of putting the same image in the conversation twice. The first 16 hex
+     * characters of SHA-256 are far more than enough for that, and nothing here is a security
+     * boundary
+     *
+     * It hashes the file the model is handed (the scaled one), not the full-size twin: the two are
+     * different pictures, and the question is about the one that costs tokens
+     *
+     * @returns the fingerprint, or an empty string when the file cannot be read
+     */
+    fun digestOf(file: File): String = try {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val read = stream.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        digest.digest().take(8).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+    } catch (problem: Throwable) {
+        Log.w(TAG, "the picture at ${file.name} had no readable bytes to fingerprint", problem)
+        ""
     }
 
     /** One side's share of an area change, never past the pixel budget's own version */

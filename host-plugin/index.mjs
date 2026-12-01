@@ -1038,7 +1038,7 @@ const SHOT_PARAMS = {
     intervalMinMs: 50,
     intervalMaxMs: 5000,
     intervalDefaultMs: 120,
-    qualityPixels: [262_144, 640_000, 1_690_000],
+    qualityPixels: [262_144, 589_824, 1_690_000],
     byteMinKiB: 256,
     byteSliderMaxKiB: 1024,
     byteTypedMaxKiB: 4096,
@@ -3787,6 +3787,10 @@ const TOOLS = [
     },
   }),
 
+  // ---- 帧指纹: 同一块屏、同一组裁切参数、同一帧, 第二次不要再把同一张图放进对话 ----
+  //
+  // 只活在这个进程里, 也不落盘: 它要回答的是"这一帧与刚才那张是不是同一张图", 不是跨重启的缓存。
+  // 指纹由设备那一侧给 (`Picture.digestOf`), 这里只做比对
   defineTool({
     name: 'lw_screenshot',
     description:
@@ -3849,6 +3853,17 @@ const TOOLS = [
     },
     async execute(args) {
       const answer = await call('screenshot', drop(args))
+      const key = shotKeyOf(args)
+      const digest = typeof answer?.digest === 'string' ? answer.digest : ''
+      // 连拍与网格是"一段过程", 里面的每一帧本来就不是同一张图, 不参与去重
+      const single = (Array.isArray(answer?.shots) ? answer.shots.length : 1) <= 1
+      const before = lastShotFrames.get(key)
+      if (single && digest && answer?.path && before && before.digest === digest) {
+        return sameFrameNote(before, answer)
+      }
+      if (single && digest && answer?.path) {
+        lastShotFrames.set(key, { digest, path: answer.path, at: Date.now() })
+      }
       return formatScreenshot(answer) + (await emptyScreenNote(args, answer))
     },
   }),
@@ -8105,6 +8120,35 @@ function pictureNote(picture) {
 }
 
 /** Where the picture went, and how to read coordinates off it */
+/**
+ * 上一次同一块屏、同一组裁切参数拍到的帧指纹
+ *
+ * 键里带裁切参数是因为指纹只对"同一张图"有意义: 换了 x/y/width/height 就是另一张图, 它的字节与前
+ * 一次的字节本来就不该相同, 拿两个不可比的指纹去比只会得到一次假命中
+ */
+const lastShotFrames = new Map()
+
+/** 一块屏 + 一组裁切参数 = 一路图 */
+function shotKeyOf(args) {
+  return [args?.displayId ?? 0, args?.x ?? 'f', args?.y ?? 'f', args?.width ?? 'f',
+    args?.height ?? 'f'].join('|')
+}
+
+/**
+ * 同一帧又被拍了一次时的回答
+ *
+ * 省下的不是那一拍的时间 (图还是照拍了, 只是没有新的东西可看), 而是**同一张图第二次进入对话**
+ * 的那笔 token。所以这里不重述尺寸与坐标换算: 上一次那份回答还在对话里, 这里只把路径指回去
+ */
+function sameFrameNote(before, result) {
+  const ago = Math.max(0, Math.round((Date.now() - before.at) / 1000))
+  return `displayId ${result.displayId} "${result.label}": the screen has not changed - this is the`
+    + ` same frame as the picture ${ago} s ago (fingerprint ${before.digest}), so nothing new was`
+    + ' handed over. Do not read it again: act on the screen, and take a fresh picture after it'
+    + ` moves (lw_tap / lw_type / lw_launch) or when you need a part of it at its own pixels. The`
+    + ` picture is still ${before.path}.`
+}
+
 function formatScreenshot(result) {
   if (!result.path) {
     // 没有图的原因现在分两种, 而它们要做的下一步不一样: 屏没了 (再建一块) 与屏在而还没画出来
