@@ -188,6 +188,65 @@ object AccessibilitySetting {
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
 
+    /** 一次进程只修一次: 修不好也别每一趟通道连上都写一遍设置 */
+    @Volatile
+    private var repairTried = false
+
+    /**
+     * 「本来就该开着, 现在掉线了」接回来
+     *
+     * 掉线的样子很静: 强停应用会把组件从设备的无障碍列表里摘掉 (MIUI 实测), 或进程被杀后系统迟迟
+     * 不重绑 —— 此时 `lw_ui` 只会回一句 "the accessibility service off", 而人以为它还开着
+     *
+     * 时机与 [autoEnableOnce] 同一处 (通道真的连上), 顺序在它之后: 先按老规矩决定开不开, 再看要不要
+     * 修。**两档记号都不改**: 修的是掉线, 不是主人的意思
+     */
+    fun repairIfDropped() {
+        if (repairTried || working) return
+        val context = PrivilegedChannel.context() ?: return
+        repairTried = true
+        working = true
+        worker.execute {
+            val inspected = try {
+                LwPermission(context).inspect()
+            } catch (error: Throwable) {
+                Log.w(TAG, "could not read the accessibility state before repairing", error)
+                null
+            }
+            val marks = prefs(context)
+            val repair = inspected != null && AccessibilityDefault.decideRepair(
+                listed = inspected.componentListed,
+                running = LwAccessibility.running,
+                autoMarked = marks.getBoolean(KEY_AUTO, false),
+                userOff = marks.getBoolean(KEY_USER_OFF, false),
+            )
+            if (repair) {
+                Log.i(
+                    TAG,
+                    "the accessibility service was dropped (listed=${inspected!!.componentListed}), putting it back",
+                )
+                val written = try {
+                    PrivilegedChannel.ensure()?.setAccessibility(true) ?: false
+                } catch (error: Throwable) {
+                    Log.w(TAG, "could not put the accessibility service back", error)
+                    false
+                }
+                if (written) {
+                    settle(true)
+                } else {
+                    Log.w(TAG, "the accessibility service is still not back after a repair attempt")
+                    enabled = LwAccessibility.running
+                }
+            } else {
+                inspected?.let {
+                    state = it
+                    enabled = it.running
+                }
+            }
+            working = false
+        }
+    }
+
     /** How long to wait for the binding to follow the setting, in steps so it is not a fixed sleep */
     private const val SETTLE_BUDGET_MS = 3_000L
     private const val SETTLE_STEP_MS = 200L

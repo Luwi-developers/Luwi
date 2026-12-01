@@ -1,6 +1,8 @@
 package io.github.yuloong07star.luwi.channel
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -53,6 +55,71 @@ class AccessibilityDefaultTest {
         assertEquals(
             AccessibilityDefault.Act.NOTHING,
             AccessibilityDefault.decide(running = true, autoMarked = true, userOff = true),
+        )
+    }
+
+    /** 强停之后组件还在列表里、实例却没了: 这是掉线, 接回来 */
+    @Test
+    fun repairWhenListedButNotRunning() {
+        assertTrue(
+            AccessibilityDefault.decideRepair(
+                listed = true,
+                running = false,
+                autoMarked = false,
+                userOff = false,
+            ),
+        )
+    }
+
+    /** MIUI 上强停会把组件从列表里整个摘掉: 只认「替他开过」那一档记号 */
+    @Test
+    fun repairWhenListVanishedAfterAutoEnable() {
+        assertTrue(
+            AccessibilityDefault.decideRepair(
+                listed = false,
+                running = false,
+                autoMarked = true,
+                userOff = false,
+            ),
+        )
+    }
+
+    /** 从没开过、也不在列表里: 这不是掉线, 是头一次, 交给 [AccessibilityDefault.decide] */
+    @Test
+    fun noRepairWhenNeverEnabled() {
+        assertFalse(
+            AccessibilityDefault.decideRepair(
+                listed = false,
+                running = false,
+                autoMarked = false,
+                userOff = false,
+            ),
+        )
+    }
+
+    /** 他自己关过: 列表里还残留着也不碰 —— 否则"关掉"只关到下次启动 */
+    @Test
+    fun noRepairAfterUserOff() {
+        assertFalse(
+            AccessibilityDefault.decideRepair(
+                listed = true,
+                running = false,
+                autoMarked = true,
+                userOff = true,
+            ),
+        )
+    }
+
+    /** 正在跑就没什么可修, 别白写一次设置 */
+    @Test
+    fun noRepairWhileRunning() {
+        assertFalse(
+            AccessibilityDefault.decideRepair(
+                listed = true,
+                running = true,
+                autoMarked = false,
+                userOff = false,
+            ),
         )
     }
 }
