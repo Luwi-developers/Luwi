@@ -3812,7 +3812,7 @@ const TOOLS = [
       + "or the phone's own screen with displayId 0, which is exactly what a person would be "
       + 'looking at. Works '
       + 'whether or not the phone is showing that screen, so it is how you see what is on a screen '
-      + 'you are driving: read the file back with the read_image tool to look at it. Prefer lw_ui '
+      + 'you are driving: **the picture comes back with this very result**, so do not spend a second call on read_image for it. Prefer lw_ui '
       + 'when it answers - it gives text and exact coordinates, and this gives neither - and use '
       + 'this for what has no readable tree: games, Flutter, canvases, or to see the picture as a '
       + 'person would. **The picture can come back much smaller than the screen**: the phone caps a '
@@ -3862,8 +3862,22 @@ const TOOLS = [
       note: NOTE,
     },
     output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: value }],
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          text: { type: 'string', required: true },
+          // 每一张的 attachment ref: render 里原样包成图块, 图与文字同一条回执出门
+          images: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        },
+      },
+      render: (_args, value) => {
+        const blocks = [{ type: 'text', text: value.text }]
+        for (const image of Array.isArray(value.images) ? value.images : []) {
+          blocks.push({ type: 'image', attachment: image })
+        }
+        return blocks
+      },
     },
     async execute(args) {
       const answer = await call('screenshot', drop(args))
@@ -3873,12 +3887,23 @@ const TOOLS = [
       const single = (Array.isArray(answer?.shots) ? answer.shots.length : 1) <= 1
       const before = lastShotFrames.get(key)
       if (single && digest && answer?.path && before && before.digest === digest) {
-        return sameFrameNote(before, answer)
+        return { text: sameFrameNote(before, answer), images: [] }
       }
       if (single && digest && answer?.path) {
         lastShotFrames.set(key, { digest, path: answer.path, at: Date.now() })
       }
-      return formatScreenshot(answer) + (await emptyScreenNote(args, answer))
+      const text = formatScreenshot(answer) + (await emptyScreenNote(args, answer))
+      // 图与文字同一条回执出门: 少了这一步, 模型每次截图都还要再调一次 read_image 才看得见图,
+      // 一张 screenshot 就是两次往返 —— 而这条路 lw_look 早就走通了
+      const { images, note } = await shotPicturesOf(answer)
+      if (images.length > 0) {
+        return { text: `${text}\n\nThe picture is attached to this result: look at it here, do not call read_image for it.`, images }
+      }
+      if (note === null) return { text, images: [] }
+      return {
+        text: `${text}\n(the picture did not come along: ${note}; it is on disk at ${answer?.path ?? 'no path'})`,
+        images: [],
+      }
     },
   }),
 
@@ -8295,6 +8320,35 @@ function sameFrameNote(before, result) {
     + ' handed over. Do not read it again: act on the screen, and take a fresh picture after it'
     + ` moves (lw_tap / lw_type / lw_launch) or when you need a part of it at its own pixels. The`
     + ` picture is still ${before.path}.`
+}
+
+/**
+ * 这一趟截图交出来的那些图, 按附件交给模型
+ *
+ * 连拍是几张、单张是一张、网格另有一张; 路径可能一个都没有 (没画出东西时), 那就回空
+ *
+ * @returns `{ images, note }` —— `note` 为 null 表示本来就没有图要交, 不是交失败
+ */
+async function shotPicturesOf(result) {
+  const paths = []
+  const shots = Array.isArray(result?.shots) ? result.shots : []
+  if (shots.length > 0) {
+    for (const shot of shots) {
+      const path = shot?.path ?? shot?.picture?.path
+      if (typeof path === 'string' && path.length > 0) paths.push(path)
+    }
+  } else if (typeof result?.path === 'string' && result.path.length > 0) {
+    paths.push(result.path)
+  }
+  const sheet = result?.sheet?.path
+  if (typeof sheet === 'string' && sheet.length > 0) paths.push(sheet)
+  if (paths.length === 0) return { images: [], note: null }
+  // 盘上那张不见了 / 附件库不在 / 类型认不出来: 都不能让整个工具失败 —— 退成"给你路径, 自己看"
+  try {
+    return await attachPictures(paths)
+  } catch (error) {
+    return { images: [], note: `attaching failed: ${error?.message ?? error}` }
+  }
 }
 
 function formatScreenshot(result) {

@@ -180,26 +180,28 @@ async function shoot(args) {
   }
 }
 
-const unchanged = (answer) => /the screen has not changed/u.test(answer)
-const handedOver = (answer) => answer.includes(frame.path) && !unchanged(answer)
+/** 回执现在是一条 `{ text, images }` —— 这里只看文字那一半 */
+const textOf = (answer) => (typeof answer === 'string' ? answer : String(answer?.text ?? ''))
+const unchanged = (answer) => /the screen has not changed/u.test(textOf(answer))
+const handedOver = (answer) => textOf(answer).includes(frame.path) && !unchanged(answer)
 
 /* ── 一、同一帧第二次: 不再交图 ──────────────────────────────────────────── */
 
 frame = { digest: 'aaaaaaaaaaaaaaaa', path: '/tmp/lw-shot/lw-screen-1.png', shots: null }
 const first = await shoot({ displayId: 0 })
-check('同一帧第一张照常交图 (带上文件与坐标换算)', handedOver(first.answer), first.answer)
+check('同一帧第一张照常交图 (带上文件与坐标换算)', handedOver(first.answer), textOf(first.answer))
 const second = await shoot({ displayId: 0 })
 check('同一帧第二张回 "the screen has not changed", 不再交图', unchanged(second.answer), second.answer)
 check(
   '那一句里点着上一次那张图的路径, 与它的指纹',
-  second.answer.includes('/tmp/lw-shot/lw-screen-1.png')
-    && second.answer.includes('aaaaaaaaaaaaaaaa'),
-  second.answer,
+  textOf(second.answer).includes('/tmp/lw-shot/lw-screen-1.png')
+    && textOf(second.answer).includes('aaaaaaaaaaaaaaaa'),
+  textOf(second.answer),
 )
 check(
   '那一句告诉模型下一步该做什么, 而不是只说"没变"',
-  /act on the screen/u.test(second.answer) && /lw_tap \/ lw_type \/ lw_launch/u.test(second.answer),
-  second.answer,
+  /act on the screen/u.test(textOf(second.answer)) && /lw_tap \/ lw_type \/ lw_launch/u.test(textOf(second.answer)),
+  textOf(second.answer),
 )
 
 /* ── 二、画面变了: 照常交图 ─────────────────────────────────────────────── */
@@ -216,7 +218,7 @@ const part = await shoot({ displayId: 0, x: 0, y: 0, width: 540, height: 600 })
 check(
   '指纹相同但换了一块 (x/y/width/height 不同) 就不算同一帧',
   handedOver(whole.answer) && handedOver(part.answer),
-  `${whole.answer}\n---\n${part.answer}`,
+  `${textOf(whole.answer)}\n---\n${textOf(part.answer)}`,
 )
 
 /* ── 四、连拍与没指纹: 都不去重 ─────────────────────────────────────────── */
@@ -234,7 +236,7 @@ const burstSecond = await shoot({ displayId: 0, count: 2 })
 check(
   '连拍两次都照常交图 (连拍本身就是一段过程, 里面的帧不是同一张)',
   !unchanged(burstFirst.answer) && !unchanged(burstSecond.answer),
-  `${burstFirst.answer}\n---\n${burstSecond.answer}`,
+  `${textOf(burstFirst.answer)}\n---\n${textOf(burstSecond.answer)}`,
 )
 
 frame = { digest: '', path: '/tmp/lw-shot/lw-screen-5.png', shots: null }
@@ -243,7 +245,7 @@ const noDigestSecond = await shoot({ displayId: 0 })
 check(
   '设备没给指纹时不去重 (不猜)',
   handedOver(noDigestFirst.answer) && handedOver(noDigestSecond.answer),
-  `${noDigestFirst.answer}\n---\n${noDigestSecond.answer}`,
+  `${textOf(noDigestFirst.answer)}\n---\n${textOf(noDigestSecond.answer)}`,
 )
 
 /* ── 五、两端的接线: 指纹从哪来, 到哪去 ────────────────────────────────── */
