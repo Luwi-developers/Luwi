@@ -877,6 +877,52 @@ internal class PortalBridge(private val context: Context) {
     }
 
     /**
+     * 把选择器交回来的几份读成 base64, 交给页面自己构造 `File` (2026-12-01)
+     *
+     * **为什么不直接把 `content://` 交回 WebView**: 渲染器读相册那种 Uri 不是每一次都成 (`FileReader`
+     * 的 `onerror` / 空 buffer), 页面上就是"选了图点确定没反应" (issue #53)。而 dsh 自己的 composer
+     * 只认 `File` 对象 (它自己 POST 到 `/api/session/uploadFileBinary`), 没有门户那个 `picked()` 钩子。
+     * 所以这一段把字节读出来、以 base64 交回页面, 页面用 `DataTransfer` 造一个 `File` 塞回 input ——
+     * 全程不经过渲染器的 `content://` 读法。
+     *
+     * 与 [stashPicked] 的区别: 那条落盘进 `lw-in/` 给门户画 chip; 这条**不落盘**, 只是把字节交给
+     * dsh 自己那条上传链 (会话附件归 dsh 管, 不是 `lw-in/` 的活)。读不动的那一份跳过并记一句,
+     * 不阻断其余几份。
+     *
+     * @param uris 选择器交回来的那几个
+     * @return `{ok, files:[{name, mediaType, data}], rejected:[{name, reason}]}`
+     *   `data` 是 base64 (不含 `data:` 前缀), 判据认这个形状
+     */
+    fun readPickedForPage(uris: List<Uri>): String {
+        val files = JSONArray()
+        val rejected = JSONArray()
+        for (uri in uris) {
+            val name = displayNameOf(uri)
+            var why = ""
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.onFailure { why = "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) {
+                val said = if (why.isEmpty()) PICKED_UNREADABLE else "$PICKED_UNREADABLE ($why)"
+                rejected.put(JSONObject().put("name", name).put("reason", said))
+                Log.w(LOOK_TAG, "read-for-page $name: $said")
+                continue
+            }
+            files.put(JSONObject().apply {
+                put("name", name)
+                put("mediaType", runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty())
+                put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+            })
+            Log.i(LOOK_TAG, "read-for-page ${name} ${bytes.size}B")
+        }
+        return JSONObject().apply {
+            put("ok", files.length() > 0)
+            put("files", files)
+            put("rejected", rejected)
+        }.toString()
+    }
+
+    /**
      * 选择器交回来的那几份由**宿主自己读、自己落** (2.8.1 #13)
      *
      * 为什么不交给页面读: `<input type=file>` 给页面的是一串 `content://` Uri, 而 WebView 的渲染器

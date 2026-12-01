@@ -125,18 +125,13 @@ window.__ModuleLoader__.load({
       '    background: var(--dsw-alias-bg-base, #fff) !important;',
       '  }',
       '',
-      '/* ── 五、回形针那层「上传图片 / 上传附件」菜单永不显示 (2026-12-01 主人) ──────────',
+      '/* ── 五、回形针那层「上传图片 / 上传附件」菜单: 保留 (2026-12-01 改口径) ──────────',
       ' *',
-      ' * 回形针点击已经由下面的 installPaperclip 拦在 capture 阶段直开附件 input, 但 dsh-web-mobile',
-      ' * 那张浮层仍可能在**返回选择器时**闪一下 (它挂在 document.body, 走 pointerdown + 自身计时链),',
-      ' * capture click 拦不全。这里把浮层与它的 backdrop 直接藏掉 —— 不管哪条路径触发, 全过程都不显示。',
-      ' * 抓手用上游有意命名的 `data-mobile-nav` props (file-picker / file-picker-backdrop), 换语言不失效。',
-      ' * 上游哪天去掉这张菜单了, 这两段选择器自然匹配不到, 留着无害。',
+      ' * 主人最新要求「允许用户选择图片或者附件」—— 这一层是 dsh-web-mobile 自己画的入口, 藏掉它等于',
+      ' * 只留附件那一条路, 图片那颗 input (accept=image/*) 就再也点不到。所以这一段**不写** display:none。',
+      ' * 两条路的字节都由宿主读 (HostScreen 的 PICK_MODE_NONE 分支), 不依赖 WebView 读 content://。',
+      ' * 什么时候能删: 上游把「上传图片 / 上传附件」并成一个带类型筛选的选择器之后。',
       ' */',
-      '  [data-mobile-nav="file-picker"],',
-      '  [data-mobile-nav="file-picker-backdrop"] {',
-      '    display: none !important;',
-      '  }',
       '',
     ].join('\n')
 
@@ -183,39 +178,46 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 回形针直接进「附件」 (2026-12-01 主人: "可以留回形针, 但点击直接进入选择附件即可,
-     * 不再出现图片和附件的选择")
+     * 回形针那层「上传图片 / 上传附件」菜单: **不再拦截, 让它正常弹** (2026-12-01 改口径)
      *
-     * 真机 CDP + 截图查实: 那颗 `button[data-mobile-nav="file-upload"]` (aria-label「添加文件」)
-     * 点下去**先弹一张菜单** —— 「上传图片」/「上传附件」两项, 而不是直接开 file input。
-     * 这层菜单就是主人要去掉的那一档。菜单后面常驻两颗 input:
+     * 主人最新要求：「允许用户选择图片或者附件」。所以不能再在 capture 阶段把回形针这一下吃掉、
+     * 直接点附件 input —— 那样图片那颗 input (accept=image/*) 永远没入口, 用户只剩附件一条路。
      *
-     *   <input type="file" multiple hidden>                          ← 上传附件 (accept 属性**不存在**, 多选)
-     *   <input type="file" accept="image/*" data-reverse-upload hidden> ← 上传图片 (生图那颗, 别动)
+     * 现在这一层什么都不做, 回形针交回 dsh-web-mobile 自己的 composer-file-picker:
+     *   点回形针 → 弹「上传图片 / 上传附件」→ 用户自己选 → 插件把点击交回对应的隐藏 input。
      *
-     * 所以做法是: 在 **capture 阶段**接住回形针这一下, `preventDefault` + `stopPropagation` 不让菜单弹,
-     * 直接 `click()` 那颗 multiple input。用户手势还在这一拍的调用栈里, WebView 认这次 click。
+     * 两条路最后都进宿主 `HostScreen.onShowFileChooser` (mode = none), 由宿主读字节、落盘、再把
+     * 成品交回页面 —— 不依赖 WebView 渲染器读 `content://` (相册那种 Uri 有的机器读出来是空的)。
      *
-     * 抓手用 `data-mobile-nav="file-upload"` (上游有意命名的 props, 换语言不失效), 不用 `title` 中文
-     * 或 CSS module 哈希类名。附件 input 用 `input[type=file][multiple]:not([accept])` —— 它压根没有
-     * accept 属性 (`getAttribute('accept')` 返回 null), 写成 `[accept=""]` 永远匹配不到。
+     * 什么时候能删: 不需要, 本函数已经退化成 no-op; 保留它只为写清"为什么故意不拦"。
      */
     function installPaperclip() {
-      var CLIP = 'button[data-mobile-nav="file-upload"]'
-      var ATTACH = 'input[type=file][multiple]:not([accept])'
-      function onClick(event) {
+      // 故意留空: 回形针点击交给上游那份 compositor-file-picker, 它才有「图片 / 附件」两档
+    }
+
+    /**
+     * 记住「最近一次被点的那颗 file input」(2026-12-01)
+     *
+     * 宿主在 `PICK_MODE_NONE` 分支要把读好的字节以 `File` 注入回页面那颗 input ——
+     * 但 dsh 的 composer 里常驻两颗（图片 `accept=image/*` / 附件 `multiple` 无 accept），
+     * 只有**被点过的那一颗**才是这一趟该收文件的那颗。按 accept 猜会在两路同时存在时选错，
+     * 所以点下去那一刻先记下来，宿主注入时读 `window.__lwFileInput`。
+     *
+     * 抓 click 与 pointerdown 两路：插件用 `input.click()` 程序化打开选择器，只派发 click；
+     * 有些版本会先走 pointerdown，两条都记一遍，取最后一次。
+     */
+    function installFileInputMemory() {
+      function remember(event) {
         var target = event.target
         if (!target || typeof target.closest !== 'function') return
-        if (!target.closest(CLIP)) return
-        var input = document.querySelector(ATTACH)
-        if (!input) return
-        event.preventDefault()
-        event.stopPropagation()
-        input.click()
+        var input = target.closest('input[type=file]')
+        if (input) window.__lwFileInput = input
       }
-      document.addEventListener('click', onClick, true)
+      document.addEventListener('click', remember, true)
+      document.addEventListener('pointerdown', remember, true)
       return function () {
-        document.removeEventListener('click', onClick, true)
+        document.removeEventListener('click', remember, true)
+        document.removeEventListener('pointerdown', remember, true)
       }
     }
 
@@ -225,10 +227,12 @@ window.__ModuleLoader__.load({
         ctx.effect(install)
         ctx.effect(installIme)
         ctx.effect(installPaperclip)
+        ctx.effect(installFileInputMemory)
       } else {
         install()
         installIme()
         installPaperclip()
+        installFileInputMemory()
       }
     }
 

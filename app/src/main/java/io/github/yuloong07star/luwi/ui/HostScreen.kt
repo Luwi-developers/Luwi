@@ -1187,6 +1187,15 @@ private fun HostWebView(
         // The platform helper reads either form of result the picker can return, a single data
         // URI or the clip data of a multiple selection
         val picked = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            ?: extractPickedUris(result.resultCode, result.data)
+        // 一行读数: 选择器回来时到底带了什么 —— 2026-12-01 查「图片选完没反应」就是靠这一行
+        // (真机上是 `code=-1 data=true uri=null clip=0 picked=0`, 人明明点了「添加」)
+        Log.i(
+            WEB_TAG,
+            "picker result: code=${result.resultCode} data=${result.data != null} " +
+                "uri=${result.data?.data} clip=${result.data?.clipData?.itemCount ?: -1} " +
+                "picked=${picked?.size ?: -1}",
+        )
         val view = page
         val sticker = pendingSticker
         val mode = pendingPickMode
@@ -1207,13 +1216,23 @@ private fun HostWebView(
             return@rememberLauncherForActivityResult
         }
         if (mode == PICK_MODE_NONE) {
-            // **dsh 自己的界面** (2026-12-01): composer 的「上传图片」也是 `<input type=file>`, 而那一页
-            // 没有门户的 `picked()` 钩子 —— 从前这里回 `null` + 叫门户钩子, 等于"人取消了",
-            // 于是"选了图什么都没发生", 只有走另一条通道的「上传附件」还能用。
-            // 这一档把 Uri 原样交回 WebView, 由 dsh 自己读 (它本来就该这么用)
-            Log.i(WEB_TAG, "picker handed ${picked.size} uri(s) to the host page (no portal mode)")
-            answer.onReceiveValue(picked)
+            // **dsh 自己的界面** (2026-12-01, 改法见 [deliverFilesToPage]): composer 的「上传图片」/
+            // 「上传附件」都是 `<input type=file>`, 而那一页只认 `File` 对象 (它自己 POST 到
+            // `/api/session/uploadFileBinary`), 没有门户的 `picked()` 钩子。
+            //
+            // 从前这里把 `content://` 原样交回 WebView 由它自己读 —— 相册那种 Uri 不是每台机器都读得动
+            // (`FileReader` onerror / 空 buffer, issue #53), 页面就是"选了图点确定没反应"。现在改成
+            // **宿主读字节 → base64 交回 → 页面用 DataTransfer 造 File 塞回 input**, 不经过渲染器读法
+            Log.i(WEB_TAG, "picker read by host for the page (${picked.size} uri(s))")
             view?.pickState(PICK_PICKED)
+            // 答给 WebView 的是"没选": 页面不能再自己读一遍 content:// (读了就是空的, 且会重复上传)
+            answer.onReceiveValue(null)
+            scope.launch {
+                val payload = withContext(Dispatchers.IO) {
+                    runCatching { JSONObject(portal.readPickedForPage(picked.toList())) }.getOrNull()
+                }
+                view?.deliverFilesToPage(payload ?: nothingLanded(picked.size))
+            }
             return@rememberLauncherForActivityResult
         }
         // **字节由宿主读、宿主落** (2.8.1 #13): 相册那种 `content://` Uri 交给渲染器去读, 有的机器上
@@ -2145,6 +2164,84 @@ private fun WebView.pickState(state: String) {
 private fun WebView.pickedFiles(payload: JSONObject) {
     val literal = payload.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     evaluateJavascript("window.__LUWI_PORTAL__ && window.__LUWI_PORTAL__.picked($literal)", null)
+}
+
+/**
+ * 选择器回来那一拍把 Uri 取全 (2026-12-01)
+ *
+ * `FileChooserParams.parseResult` 在 PhotoPicker (Android 13+ 的系统图片选择器) 上可能解析成空:
+ * 2026-12-01 真机读数是 `picker came back empty`, 而人明明选了图并点了「添加」—— 页面于是被当成
+ * "用户取消", 这就是「图片选完没反应」的最后一段。
+ *
+ * 兜底顺序与平台 helper 一致: 先 `data` 里那一个, 再 `clipData` 里的若干; 用 LinkedHashSet 去掉
+ * 重复 (同一份被两处各报一次的情况真机见过), 顺序保持"先主后附"。
+ * @param resultCode 选择器回传的 resultCode (只有 RESULT_OK 才认)
+ * @param data 选择器回传的 Intent
+ * @return 取到的 Uri; 一个都没有时 null (调用方按"人自己退出"处理)
+ */
+private fun extractPickedUris(resultCode: Int, data: Intent?): Array<Uri>? {
+    if (resultCode != Activity.RESULT_OK || data == null) return null
+    val out = LinkedHashSet<Uri>()
+    data.data?.let { out.add(it) }
+    data.clipData?.let { clip ->
+        for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { out.add(it) }
+    }
+    return out.takeIf { it.isNotEmpty() }?.toTypedArray()
+}
+
+/**
+ * 把宿主读好的那几份交回 dsh 自己的页面 (2026-12-01)
+ *
+ * dsh 的 composer 只认 `File` 对象: 它拿到 `input.files` 之后自己 POST 到
+ * `/api/session/uploadFileBinary`。而 `<input type=file>` 的 `files` 是只读的, 唯一能塞的姿势是
+ * `DataTransfer` + `input.files = transfer.files` + 派发 `change` (与 dsh-web-mobile 那个
+ * `handFilesToHost` 同一套做法, 它也验证过这条能过宿主的校验/大小/草稿)。
+ *
+ * 注入对象是 `window.__lwFileInput` —— ui-fix 在用户**点下那颗 input 的那一刻**记下来的
+ * (composer 里同时常驻图片 / 附件两颗, 按 accept 猜会选错)。找不到就退回"点最后那颗
+ * `input[type=file]`", 再找不到就什么都不做 (页面会停在原处, 不会假装成功)。
+ *
+ * 传的是 base64 而不是 blob URL: 一份 3 MB 的图过桥一次是几 MB 的字符串, 但比让渲染器去读
+ * `content://` 稳 —— 那条路在部分 WebView 版本上拿到的是空 buffer (issue #53)。
+ * @param payload [PortalBridge.readPickedForPage] 回来那段 JSON
+ */
+private fun WebView.deliverFilesToPage(payload: JSONObject) {
+    val files = payload.optJSONArray("files") ?: JSONArray()
+    if (files.length() == 0) {
+        Log.w(WEB_TAG, "nothing to hand the page: ${payload.optJSONArray("rejected")?.length() ?: 0} rejected")
+        return
+    }
+    val literal = payload.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    val script = """
+        (function () {
+          try {
+            var data = $literal;
+            if (!data || !data.ok || !data.files || !data.files.length) return 'no-files';
+            var input = window.__lwFileInput;
+            if (!input || !input.isConnected) {
+              var all = document.querySelectorAll('input[type=file]');
+              input = all.length ? all[all.length - 1] : null;
+            }
+            if (!input) return 'no-input';
+            var dt = new DataTransfer();
+            for (var i = 0; i < data.files.length; i++) {
+              var f = data.files[i];
+              var bin = atob(f.data);
+              var bytes = new Uint8Array(bin.length);
+              for (var j = 0; j < bin.length; j++) bytes[j] = bin.charCodeAt(j);
+              dt.items.add(new File([bytes], f.name, { type: f.mediaType || '' }));
+            }
+            input.files = dt.files;
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+            return 'ok:' + data.files.length;
+          } catch (e) {
+            return 'error:' + (e && e.message ? e.message : String(e));
+          }
+        })()
+    """.trimIndent()
+    evaluateJavascript(script) { result ->
+        Log.i(WEB_TAG, "handed files to the page: $result")
+    }
 }
 
 /**
