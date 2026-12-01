@@ -125,6 +125,22 @@ window.__ModuleLoader__.load({
       '    background: var(--dsw-alias-bg-base, #fff) !important;',
       '  }',
       '',
+      '/* ── 六、composer 上那颗「添加文件」回形针去掉 (2026-12-01 主人: "去掉那个回形针") ──────',
+      ' *',
+      ' * 量到的现场 (CDP, 真机 A 393 dp 宽): composer 那一行从左数第四颗是',
+      ' * `button[title="添加文件"]`, 里头是 `<svg data-icon="dsw-icon-paperclip-outline-regular">`,',
+      ' * `getBoundingClientRect()` 读出来 16×16 落在 x=113 / y=474。它所做的事与左边那颗 `+`',
+      ' * (`-QkJja_add`, aria-label「添加文件或调用指令」) 完全重叠 —— 两个入口开的是同一个文件选择器,',
+      ' * 窄屏上白占一格。',
+      ' *',
+      ' * 抓手用 `data-icon` 而不是中文 aria-label / CSS module 哈希类名: 前者是上游有意命名的图标 id,',
+      ' * 换语言也不会失效; 后者一改版就静默失效。`:has()` 由 WebView 116+ 支持 (见 lw-compat 的 MIN_MAJOR)。',
+      ' * 上游哪天把那颗并进 `+` 的菜单了, 这一段整块删掉。',
+      ' */',
+      '  button:has(> svg[data-icon="dsw-icon-paperclip-outline-regular"]) {',
+      '    display: none !important;',
+      '  }',
+      '',
     ].join('\n')
 
     /** 注入一次样式表, 交回一个"把这段样式摘掉"的函数 (cordis 的 effect 认这个形状) */
