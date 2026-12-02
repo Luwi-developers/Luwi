@@ -78,3 +78,15 @@ pwsh -File tools\lw-reupload-signed.ps1 -In Luwi-2.8.1.apk -Tag v2.8.1 `
 > 2.8.1 的安装包签名打错了, 装不上是我们的问题, 不是你的手机。
 > **先不要卸载** —— 卸载会清掉应用里的会话和设置, r3 出来直接覆盖安装就行。
 > 已经卸载重装过的朋友, 数据找不回来了, 非常抱歉。
+
+## 七、已执行的无钥匙解封 (2026-12-03 02:20 至 02:35)
+
+在拿到 release key 之前, 先用**带 lineage 的 2.8.1 构建**把坏资产换掉, 让 2.8.0 用户今晚就能升级:
+
+- 备份旧资产: `Luwi-2.8.1-r2-broken.apk`, 245,095,191 字节, sha256 `54a90be0b8526cc3edc5186c41ab521a6ef809e7fd953ffb40a1ade750813155`
+- 新资产: 244,245,599 字节, sha256 `ac817348f95c75992846a2d540d89015af6978d117b74f2308998f481c3c0490`, asset id `823493461`
+- V3 签名者 `CN=Luwi Release 550c0499…`, lineage `CN=Android Debug 652084a9… -> CN=Luwi Release`
+- 回读校验: 从远端重新下载后自算 sha256 一致, `apksigner lineage` 通过, manifest 无 `application-debuggable`
+- 副作用: 资产下载计数归零 (删后重传); 内容比 12-01 版早一周, 不含 #209 等修复
+
+r3 出来后按同名 `Luwi-2.8.1.apk` 覆盖即可, 三个方向 (2.8.0 / 现网 r2 / 本次临时包) 都能升上来。
