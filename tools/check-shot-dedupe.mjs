@@ -116,20 +116,38 @@ let frame = {
   digest: 'aaaaaaaaaaaaaaaa',
   path: '/tmp/lw-shot/lw-screen-1.png',
   shots: null,
+  topDigest: false,
 }
 
+/**
+ * 桥的真实回执长这样: 顶层是"第一张"的 path/bytes/picture, 指纹在 `shots[]` 每一张里
+ *
+ * 顶层那一份 digest 是新补的 (与 path 同义); `topDigest = false` 演的是老桥, 只能从 shots[] 里翻
+ */
 const answerFor = (request) => {
   if (request.method !== 'screenshot') return { displayId: 0, screen: 'off', lines: [] }
+  const shotOf = (path, digest) => ({
+    path,
+    bytes: 40_960,
+    fullPath: path,
+    digest,
+    picture: { width: 536, height: 1192, scale: 2.015, left: 0, top: 0 },
+  })
+  const shots = frame.shots === null ? [shotOf(frame.path, frame.digest)] : frame.shots
   const base = {
     displayId: request.displayId ?? 0,
     label: 'Settings',
     path: frame.path,
     bytes: 40_960,
     fullPath: frame.path,
-    digest: frame.digest,
     picture: { width: 536, height: 1192, scale: 2.015, left: 0, top: 0 },
+    count: shots.length,
+    intervalMs: 0,
+    spanMs: 0,
+    offsets: shots.map((_shot, index) => index * 300),
+    shots,
   }
-  return frame.shots === null ? base : { ...base, shots: frame.shots, spanMs: 900, intervalMs: 300 }
+  return frame.topDigest ? { ...base, digest: frame.digest } : base
 }
 
 const server = createServer((socket) => {
@@ -227,9 +245,10 @@ frame = {
   digest: 'dddddddddddddddd',
   path: '/tmp/lw-shot/lw-screen-4.png',
   shots: [
-    { path: '/tmp/lw-shot/lw-screen-4a.png', bytes: 40_960, picture: { width: 536, height: 1192, scale: 2.015, left: 0, top: 0 } },
-    { path: '/tmp/lw-shot/lw-screen-4b.png', bytes: 40_960, picture: { width: 536, height: 1192, scale: 2.015, left: 0, top: 0 } },
+    { path: '/tmp/lw-shot/lw-screen-4a.png', bytes: 40_960, digest: 'dddddddddddddddd', picture: { width: 536, height: 1192, scale: 2.015, left: 0, top: 0 } },
+    { path: '/tmp/lw-shot/lw-screen-4b.png', bytes: 40_960, digest: 'eeeeeeeeeeeeeeee', picture: { width: 536, height: 1192, scale: 2.015, left: 0, top: 0 } },
   ],
+  topDigest: false,
 }
 const burstFirst = await shoot({ displayId: 0, count: 2 })
 const burstSecond = await shoot({ displayId: 0, count: 2 })
@@ -248,6 +267,17 @@ check(
   `${textOf(noDigestFirst.answer)}\n---\n${textOf(noDigestSecond.answer)}`,
 )
 
+/* ── 四之二、老桥的形状: 指纹只在 shots[] 里 ────────────────────────────── */
+
+frame = { digest: 'ffffffffffffffff', path: '/tmp/lw-shot/lw-screen-6.png', shots: null, topDigest: false }
+const legacyFirst = await shoot({ displayId: 0 })
+const legacySecond = await shoot({ displayId: 0 })
+check(
+  '顶层不给 digest、只在 shots[] 里带时也认得出同一帧 (老桥不丢功能)',
+  handedOver(legacyFirst.answer) && unchanged(legacySecond.answer),
+  `${textOf(legacyFirst.answer)}\n---\n${textOf(legacySecond.answer)}`,
+)
+
 /* ── 五、两端的接线: 指纹从哪来, 到哪去 ────────────────────────────────── */
 
 const bridge = source('../app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt')
@@ -255,6 +285,11 @@ check(
   '桥把 digest 交出去 (shotJson 里 put("digest", shot.digest))',
   /put\("digest",\s*shot\.digest\)/u.test(bridge),
   '连拍走 shots[] 时同一个 shotJson 也带上, 不必另写一条',
+)
+check(
+  '桥的顶层也带第一张的指纹 (put("digest", first?.digest ...))',
+  /put\("digest",\s*first\?\.digest/u.test(bridge),
+  '顶层没有它时, 工具侧读 answer.digest 恒为 undefined —— 去重一次都不触发, 这一条就是那次 review 抓到的地方',
 )
 
 const picture = source('../app/src/main/java/io/github/yuloong07star/luwi/channel/Picture.kt')
@@ -279,6 +314,14 @@ check(
   'phone.md 把截图写成兜底, 并要求两次之间必须有改变界面的动作',
   /frame unchanged/u.test(phone) && /lw_ui/u.test(phone),
   '纪律反着写的时候, 模型会每个动作之后都拍一张 —— 那才是钱花掉的地方',
+)
+
+const hostIndex = source('../host-plugin/index.mjs')
+check(
+  '工具侧两处都读: 顶层 digest 优先, 退回 shots[0].digest',
+  /const digestOfAnswer/u.test(hostIndex)
+    && /Array\.isArray\(value\?\.shots\) \? value\.shots\[0\] : null/u.test(hostIndex),
+  '只认顶层的话, 老桥一次都去不掉; 只认 shots[] 的话, 顶层语义将来变了又得改一遍',
 )
 
 server.close()
