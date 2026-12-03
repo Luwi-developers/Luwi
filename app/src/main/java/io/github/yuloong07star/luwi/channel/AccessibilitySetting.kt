@@ -188,7 +188,7 @@ object AccessibilitySetting {
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
 
-    /** 一次进程只修一次: 修不好也别每一趟通道连上都写一遍设置 */
+    /** 一次进程只提醒一次: 提醒发不出去也别每一趟通道连上都重试 */
     @Volatile
     private var repairTried = false
 
@@ -211,27 +211,35 @@ object AccessibilitySetting {
         repairTried = true
         working = true
         worker.execute {
-            val inspected = try {
-                LwPermission(context).inspect()
-            } catch (error: Throwable) {
-                Log.w(TAG, "could not read the accessibility state before repairing", error)
-                null
+            try {
+                val inspected = try {
+                    LwPermission(context).inspect()
+                } catch (error: Throwable) {
+                    Log.w(TAG, "could not read the accessibility state before repairing", error)
+                    null
+                }
+                val marks = prefs(context)
+                val dropped = inspected != null && AccessibilityDefault.decideRepair(
+                    listed = inspected.componentListed,
+                    running = LwAccessibility.running,
+                    autoMarked = marks.getBoolean(KEY_AUTO, false),
+                    userOff = marks.getBoolean(KEY_USER_OFF, false),
+                )
+                if (dropped) {
+                    // 提醒自身不该把 working 这颗全局闩卡死: 通知 / PendingIntent / 图标在个别 OEM 上会抛别的运行时异常
+                    try {
+                        AccessibilityNudge.post(context)
+                    } catch (error: Throwable) {
+                        Log.w(TAG, "could not post the accessibility reminder", error)
+                    }
+                }
+                inspected?.let {
+                    state = it
+                    enabled = it.running
+                }
+            } finally {
+                working = false
             }
-            val marks = prefs(context)
-            val dropped = inspected != null && AccessibilityDefault.decideRepair(
-                listed = inspected.componentListed,
-                running = LwAccessibility.running,
-                autoMarked = marks.getBoolean(KEY_AUTO, false),
-                userOff = marks.getBoolean(KEY_USER_OFF, false),
-            )
-            if (dropped) {
-                AccessibilityNudge.post(context)
-            }
-            inspected?.let {
-                state = it
-                enabled = it.running
-            }
-            working = false
         }
     }
 

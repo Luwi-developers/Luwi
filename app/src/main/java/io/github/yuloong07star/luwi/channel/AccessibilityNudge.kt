@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import io.github.yuloong07star.luwi.MainActivity
 import io.github.yuloong07star.luwi.R
 import io.github.yuloong07star.luwi.tool.withLuwiIcon
@@ -34,6 +35,11 @@ internal object AccessibilityNudge {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager == null) {
             Log.w(TAG, "this device has no notification manager, so the reminder was skipped")
+            return
+        }
+        // 通知权限没给时 notify 是被系统**静默丢掉**的, 不抛 SecurityException —— 先查一次, 至少留一行日志
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            Log.w(TAG, "notifications are not granted, the accessibility drop was only logged")
             return
         }
         runCatching {
