@@ -18,6 +18,7 @@
 | 随包插件与 LW 插件 | `插件.md` | imagegen 三段、mneme 补丁、LW 插件落点与签名 |
 | 工作区与存储 / Linux 沙盒 | `存储与沙盒.md` | $DSH_HOME、工作区三档、FUSE、proot 沙盒 |
 | 构建与验证（含推送 / 工位 / 后台 job） | `构建与推送.md` | compile vs assemble、装机、pack-host、推送与兜底、工位备件 |
+| 签名与钥匙（规矩 / 备份分档 / 事故处置） | `签名与钥匙.md` | 四件签名资产、日常规矩、四类事故处置、A/B/C 保管分档、发版前后验收 |
 
 **维护**: 正文只住在这里, `AGENTS.md` 只留一两句摘要 + 指针; 搬动/新增后跑
 `node D:\apk\pipeline\tools\docs-map-check.mjs`（覆盖 / 预算 / 反链三项一起验）。
