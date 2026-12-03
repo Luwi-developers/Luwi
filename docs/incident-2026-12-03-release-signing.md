@@ -36,8 +36,9 @@ r2 是「新 release key 直接 `apksigner sign`」出来的, 没有走
 发布账记载带 `V3.0 CN=Luwi Release + lineage CN=Android Debug -> CN=Luwi Release`)。
 
 ```bash
-gh release upload v2.8.1 Luwi-2.8.1-frozen-20261201.apk --repo Luwi-developers/Luwi \
-  --clobber --name Luwi-2.8.1.apk
+# gh release upload 用**文件名**做资产名, 没有 --name 这个 flag: 先改名再传
+cp Luwi-2.8.1-frozen-20261201.apk Luwi-2.8.1.apk
+gh release upload v2.8.1 Luwi-2.8.1.apk --repo Luwi-developers/Luwi --clobber
 ```
 
 代价: 图片选完发不出去那个 bug (#209 修的) 会回来。**但装得上比重装丢数据重要** ——

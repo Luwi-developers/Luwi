@@ -195,7 +195,7 @@ async function shoot(args) {
   const keep = console.log
   try {
     console.log = () => {}
-    return await screenshot.execute(args)
+    return await screenshot.execute({ note: 'check-shot-inline', ...args })
   } finally {
     console.log = keep
   }

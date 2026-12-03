@@ -7307,7 +7307,8 @@ function thenChainedTap(plainTap) {
       console.log(`lw_tap: then step ${at}/${chain.steps.length} op=${step.op}`)
       let text
       try {
-        text = String(await scriptToolFor(step.op).execute(stepArgs, context) ?? '')
+        const rawAnswer = await scriptToolFor(step.op).execute(stepArgs, context)
+        text = typeof rawAnswer === 'string' ? rawAnswer : String(rawAnswer?.text ?? '')
       } catch (error) {
         const failed = String(error?.message ?? error)
         stoppedAt = at
@@ -7763,7 +7764,7 @@ async function scriptRunSteps({ args, exec, name, parsed, dryrun }) {
       cancelledOut = true
       break
     }
-    const text = String(answer ?? '')
+    const text = typeof answer === 'string' ? answer : String(answer?.text ?? '')
     const failed = scriptStepFailureOf(step.op, text)
     const summary = text.split('\n')[0] ?? ''
     if (failed !== '') {

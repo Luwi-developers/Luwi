@@ -173,7 +173,7 @@ async function shoot(args) {
   const keep = console.log
   try {
     console.log = (...parts) => { lines.push(parts.join(' ')) }
-    const answer = await screenshot.execute(args)
+    const answer = await screenshot.execute({ note: 'check-shot-dedupe', ...args })
     return { answer, logged: lines }
   } finally {
     console.log = keep

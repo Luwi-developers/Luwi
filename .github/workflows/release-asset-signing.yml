@@ -25,8 +25,11 @@ jobs:
     steps:
       - name: 取 tag 与资产名
         id: meta
+        # tag 是 git ref, `$( )` 与反引号都合法 —— 走 env 传值, 不拼进 run: 脚本
+        env:
+          RAW_TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
-          TAG="${{ github.event.release.tag_name || inputs.tag }}"
+          TAG="$RAW_TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           # 资产名沿用 Luwi-<版本>.apk
           VER="${TAG#v}"
@@ -36,10 +39,12 @@ jobs:
       - name: 下载现网资产
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          ASSET: ${{ steps.meta.outputs.asset }}
         run: |
-          gh release download "${{ steps.meta.outputs.tag }}" \
+          gh release download "$TAG" \
             --repo "${{ github.repository }}" \
-            --pattern "${{ steps.meta.outputs.asset }}" \
+            --pattern "$ASSET" \
             --dir out --clobber
           ls -l out
           sha256sum out/*.apk

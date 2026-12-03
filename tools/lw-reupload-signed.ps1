@@ -20,7 +20,7 @@ param(
     [string]$KeystoreDir = 'D:\apk\.android',
     [string]$AssetName = 'Luwi-2.8.1.apk',
     [string]$Repo = 'Luwi-developers/Luwi',
-    [string]$TokenFile = 'D:\k40-desktop\_tmp\gh-token.txt',
+    [string]$TokenFile = $env:LW_GH_TOKEN_FILE,
     [switch]$VerifyOnly
 )
 
@@ -97,7 +97,10 @@ foreach ($need in @($oldKey, $newKey, $newProps, $signScript)) {
     }
 }
 
-$out = [IO.Path]::ChangeExtension($In, $null) + '-r3.apk'
+# 重签产物按**资产名**落盘: `gh release upload` 用文件名做资产名, 名字不对就换不掉现网那份坏包
+$outDir = Join-Path $env:TEMP 'lw-reupload'
+New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+$out = Join-Path $outDir $AssetName
 Write-Host "=== 重签 -> $out ===" -ForegroundColor Cyan
 & pwsh -NoProfile -File $signScript -In $In -Out $out -KeystoreDir $KeystoreDir
 if ($LASTEXITCODE -ne 0) { throw '重签失败, 已中止 (没有上传任何东西)' }
@@ -116,7 +119,7 @@ if ($problems.Count -gt 0) {
     exit 1
 }
 
-$token = if (Test-Path $TokenFile) { (Get-Content $TokenFile -Raw).Trim() } else { '' }
+$token = if ($TokenFile -and (Test-Path $TokenFile)) { (Get-Content $TokenFile -Raw).Trim() } else { '' }
 if ($token -eq '') {
     Write-Host "没有 token ($TokenFile), 跳过上传。手动传:" -ForegroundColor Yellow
     Write-Host "  gh release upload $Tag `"$out`" --repo $Repo --clobber"
