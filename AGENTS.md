@@ -35,6 +35,7 @@
 | 随包插件 / LW 插件 | `docs\rules\插件.md` |
 | 工作区与存储 / Linux 沙盒 | `docs\rules\存储与沙盒.md` |
 | 构建 / `pack-host` / 推送 / 工位 | `docs\rules\构建与推送.md` |
+| 签名与钥匙（规矩 / 备份分档 / 事故处置） | `docs\rules\签名与钥匙.md` |
 
 ## 别做的事
 
