@@ -1332,6 +1332,9 @@
     <string name="settings_dev_new_title">New app</string>
     <string name="settings_dev_new_summary">Create a project and open the dev console on a virtual screen</string>
     <string name="dev_panel_title">Development</string>
+    <string name="notification_a11y_dropped_title">Accessibility was turned off</string>
+    <string name="notification_a11y_dropped_text">The system dropped the accessibility service Luwi uses, so reading the screen and tapping for you stop working. Tap here to turn it back on.</string>
+    <string name="notification_channel_a11y">Accessibility reminders</string>
 </resources>
 
 

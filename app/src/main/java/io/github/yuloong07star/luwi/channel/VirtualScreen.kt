@@ -81,8 +81,9 @@ object VirtualScreen {
      *
      * @property fitted 交给模型的那一份 (装得下预算时就是全尺寸那份本身)
      * @property full 工作区里的全尺寸那份
+     * @property digest 交给模型那一份的指纹, 用来认出"这一帧与上一帧是同一张图"
      */
-    data class Shot(val fitted: Picture.Fitted, val full: File)
+    data class Shot(val fitted: Picture.Fitted, val full: File, val digest: String = "")
 
     /**
      * 一次连拍拼成的那一张网格
@@ -829,7 +830,8 @@ object VirtualScreen {
                 }
             }
             lastError = null
-            Shot(Picture.fit(picture, maxPixels, maxBytes, region), picture)
+            val fitted = Picture.fit(picture, maxPixels, maxBytes, region)
+            Shot(fitted, picture, Picture.digestOf(fitted.file))
         } catch (problem: Throwable) {
             report("screenshot", problem)
             null
@@ -896,7 +898,8 @@ object VirtualScreen {
             target.outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
             sheet.recycle()
             lastError = null
-            Sheet(Shot(Picture.fit(target, maxPixels, maxBytes), target), columns, rows)
+            val fitted = Picture.fit(target, maxPixels, maxBytes)
+            Sheet(Shot(fitted, target, Picture.digestOf(fitted.file)), columns, rows)
         } catch (problem: Throwable) {
             report("sheet", problem)
             null

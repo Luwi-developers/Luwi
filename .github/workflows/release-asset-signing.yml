@@ -1,0 +1,91 @@
+name: 发布资产签名体检
+
+# 2026-12-03 的事故: v2.8.1 现网资产只有 v2 签名、没有 v3 轮换链, 停在 2.8.0 的用户
+# 一律 INSTALL_FAILED_UPDATE_INCOMPATIBLE。发布闸 tools/lw-release-check.ps1 会拦,
+# 但它是人跑在「本地那份包」上的 —— 只要上传时换了一份文件, 闸就形同虚设。
+#
+# 这个 workflow 只做一件事: **对着 GitHub 上现网那份资产**验签, 缺 v3 / 缺 lineage 就红。
+# 它不碰钥匙, 只用 apksigner 的公开信息, 所以任何人 fork 出去也能跑。
+
+on:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要体检的 tag (例如 v2.8.1)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify-asset:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取 tag 与资产名
+        id: meta
+        # tag 是 git ref, `$( )` 与反引号都合法 —— 走 env 传值, 不拼进 run: 脚本
+        env:
+          RAW_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          TAG="$RAW_TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          # 资产名沿用 Luwi-<版本>.apk
+          VER="${TAG#v}"
+          echo "asset=Luwi-${VER}.apk" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG asset=Luwi-${VER}.apk"
+
+      - name: 下载现网资产
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          ASSET: ${{ steps.meta.outputs.asset }}
+        run: |
+          gh release download "$TAG" \
+            --repo "${{ github.repository }}" \
+            --pattern "$ASSET" \
+            --dir out --clobber
+          ls -l out
+          sha256sum out/*.apk
+
+      - name: 装 build-tools (要 apksigner)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: true
+
+      - name: 验签 (v3 + lineage 必须都在)
+        run: |
+          set -euo pipefail
+          APK="$(ls out/*.apk | head -1)"
+          AS="$(ls "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -1)"
+          echo "apksigner: $AS"
+
+          "$AS" verify --verbose --print-certs "$APK" | tee verify.txt
+
+          fail=0
+
+          grep -q 'APK Signature Scheme v3): true' verify.txt \
+            || { echo "::error::这个包没有 v3 签名块, 停在旧 key 的用户装不上"; fail=1; }
+
+          if "$AS" lineage --in "$APK" --print-certs > lineage.txt 2>&1; then
+            cat lineage.txt
+            grep -q 'Luwi Release' lineage.txt || { echo "::error::lineage 里没有新 key (CN=Luwi Release)"; fail=1; }
+            grep -q 'Android Debug' lineage.txt || { echo "::error::lineage 里没有旧 key (CN=Android Debug), 2.8.0 覆盖安装会失败"; fail=1; }
+          else
+            cat lineage.txt
+            echo "::error::读不出 lineage: 这个包没有 v3 轮换链"
+            fail=1
+          fi
+
+          if aapt2 dump badging "$APK" 2>/dev/null | grep -q 'application-debuggable'; then
+            echo "::error::发布包仍带 application-debuggable"
+            fail=1
+          fi
+
+          if [ "$fail" -ne 0 ]; then
+            echo "发布资产不合规 —— 不要叫用户下载, 换一份重签过的包 (tools/lw-reupload-signed.ps1)" >&2
+            exit 1
+          fi
+          echo "发布资产合规: v3 + lineage 两把证书 + 不可调试"

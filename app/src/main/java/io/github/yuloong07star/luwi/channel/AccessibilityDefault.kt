@@ -29,4 +29,27 @@ internal object AccessibilityDefault {
         running -> Act.MARK_ONLY
         else -> Act.ENABLE
     }
+
+    /**
+     * 「本来就该开着, 现在掉线了」要不要接回来
+     *
+     * 与 [decide] 不是一回事: 那条管头一次替他开 (`ENABLE` 只走一趟), 这条管已经开过之后掉线。
+     * 掉线的样子有两种, 都是**静默**的: 强停应用会把组件从 `enabled_accessibility_services` 里摘掉
+     * (MIUI 上实测如此), 或被系统杀掉进程后系统迟迟不重绑 —— 实例没了, 而主人的意思没变
+     *
+     * 判据: 他自己关过就不碰 (那一档是最终口径), 正在跑就没什么可修, 列表里还在说明他要过,
+     * 列表被摘掉则只认「替他开过」那一档记号
+     */
+    fun decideRepair(
+        listed: Boolean,
+        running: Boolean,
+        autoMarked: Boolean,
+        userOff: Boolean,
+    ): Boolean = when {
+        userOff -> false
+        running -> false
+        listed -> true
+        autoMarked -> true
+        else -> false
+    }
 }

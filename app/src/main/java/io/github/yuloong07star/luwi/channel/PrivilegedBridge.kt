@@ -860,6 +860,9 @@ object PrivilegedBridge {
                 put("path", first?.fitted?.file?.absolutePath ?: "")
                 put("bytes", first?.fitted?.file?.length() ?: 0L)
                 put("fullPath", first?.full?.absolutePath ?: "")
+                // 顶层这一份说的是第一张, 与上面的 path / bytes 同义. 工具侧拿它判"同一帧没变过",
+                // 少了它就只能去 shots[] 里翻, 而单张截图时那里也只有一张
+                put("digest", first?.digest ?: "")
                 put("picture", first?.let { shotJson(it, region)["picture"] } ?: buildJsonObject { put("scale", 0f) })
                 put("count", taken.size)
                 put("intervalMs", intervalMs)
@@ -1475,6 +1478,8 @@ object PrivilegedBridge {
         put("path", shot.fitted.file.absolutePath)
         put("bytes", shot.fitted.file.length())
         put("fullPath", shot.full.absolutePath)
+        // 同一帧被拍两次时, 这一条让宿主那一侧认出"和上一次是同一张图", 别再往对话里放一遍
+        put("digest", shot.digest)
         put("picture", buildJsonObject {
             put("width", shot.fitted.width)
             put("height", shot.fitted.height)

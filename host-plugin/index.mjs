@@ -1038,7 +1038,7 @@ const SHOT_PARAMS = {
     intervalMinMs: 50,
     intervalMaxMs: 5000,
     intervalDefaultMs: 120,
-    qualityPixels: [262_144, 640_000, 1_690_000],
+    qualityPixels: [262_144, 589_824, 1_690_000],
     byteMinKiB: 256,
     byteSliderMaxKiB: 1024,
     byteTypedMaxKiB: 4096,
@@ -3108,6 +3108,7 @@ const TOOLS = [
       + 'is for when there is no name to use - a canvas, or a place you measured on a screenshot - '
       + 'and it is in the screen\'s own pixels, with 0,0 at its top left. Either way the call '
       + 'reads the screen back once, about 300ms after the press, and says what that did: '
+      + 'the screen as it is now in this same receipt (do not follow a press with lw_ui), '
       + '"effect=changed" with up to five lines of text that appeared or went, or '
       + '"effect=unchanged" with the three controls that come closest to what you meant - press '
       + 'one of those instead of the same place again. Two presses in a row that leave the screen '
@@ -3156,6 +3157,8 @@ const TOOLS = [
         description: 'Whether to read the screen back after the press. auto (the default) reads '
           + 'it twice - just before and 300ms after - and answers effect=changed with the text '
           + 'difference, or effect=unchanged with the three closest controls to press instead. '
+          + 'The receipt also carries the screen as it is now (the same control list lw_ui would '
+          + 'give you), so do not spend a second call on lw_ui after a press. '
           + 'off sends the press and answers exactly as this tool always did, which is what to '
           + 'use when the screen answers in a picture, a sound or a toast that no tree shows. off '
           + 'also turns off the three prechecks and, on a press by point, the expect check - '
@@ -3174,13 +3177,26 @@ const TOOLS = [
         'A hold past a long press is a press kept down, which is what a voice message being '
         + 'recorded or a drag that has to be started by holding expects.',
       ),
+      then: {
+        type: 'array',
+        description: 'The next one to eight actions, done in this same call right after the press '
+          + 'succeeds: each one {"op": "tap", "args": {...}} where args are exactly the arguments '
+          + 'of the tool that op names (tap, swipe, gesture, type, key, key_combo, wait_text, '
+          + 'screenshot). Use it when the next action is already settled - type after tapping a '
+          + 'field, a swipe after a tap - and skip it when the next move depends on what the '
+          + 'screen does. The answer keeps the press report and adds a receipt {index, op, ok, '
+          + 'summary} per step; a step that fails stops the chain there (stoppedAt=<index>) and no '
+          + 'step after it is sent. Each step passes the same host gates a single call would, and '
+          + 'the whole chain has a 60000ms budget',
+        items: { type: 'object', additionalProperties: true },
+      },
       note: NOTE,
     },
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
-    async execute(args, context) {
+    execute: thenChainedTap(async (args, context) => {
       const named = args?.text !== undefined
       const placed = args?.x !== undefined && args?.y !== undefined
       if (named && placed) {
@@ -3338,10 +3354,11 @@ const TOOLS = [
         point: pressedAt,
       })
       // 坐标那一路也是"真按到了" (第三轮 E): 回执说 tapped 就算按到
-      return remember(said(formatGesture('tapped', delivered, undefined,
-        [anchorLine, effect].filter((line) => line !== '')), args.note),
+      const tapReport = formatGesture('tapped', delivered, undefined,
+        [anchorLine, effect].filter((line) => line !== '')) + batchHint()
+      return remember(said(tapReport, args.note),
       delivered, undefined, exploreMemoryDelivered(delivered))
-    },
+    }),
   }),
 
   defineTool({
@@ -3393,7 +3410,7 @@ const TOOLS = [
         key: args.key,
         code: args.code,
         holdMs: held,
-      }), args.note)
+      }), args.note) + batchHint()
     },
   }),
 
@@ -3426,7 +3443,7 @@ const TOOLS = [
       // 跨应用记忆 (2.8.1 #36): 滑动只算"还在这个应用里", 三个"已确认"格留给 lw_tap 的控件名
       // (审查 m6: 一次滑动一条 `滑动 x,y -> x,y` 会把三个格子全换成坐标)
       exploreMemoryNote(exec, exploreMemoryOnDisplayPkg(args.displayId), 'read', '')
-      return formatGesture('swiped', swiped, args?.note)
+      return formatGesture('swiped', swiped, args?.note) + batchHint()
     },
   }),
 
@@ -3466,7 +3483,7 @@ const TOOLS = [
     async execute(args) {
       const text = typeof args?.text === 'string' ? args.text : ''
       if (text === '') throw new Error('lw_type needs the text to type')
-      return formatTyped(await call('type', drop(args, 'note')), args.note)
+      return formatTyped(await call('type', drop(args, 'note')), args.note) + batchHint()
     },
   }),
 
@@ -3787,6 +3804,10 @@ const TOOLS = [
     },
   }),
 
+  // ---- 帧指纹: 同一块屏、同一组裁切参数、同一帧, 第二次不要再把同一张图放进对话 ----
+  //
+  // 只活在这个进程里, 也不落盘: 它要回答的是"这一帧与刚才那张是不是同一张图", 不是跨重启的缓存。
+  // 指纹由设备那一侧给 (`Picture.digestOf`), 这里只做比对
   defineTool({
     name: 'lw_screenshot',
     description:
@@ -3794,7 +3815,7 @@ const TOOLS = [
       + "or the phone's own screen with displayId 0, which is exactly what a person would be "
       + 'looking at. Works '
       + 'whether or not the phone is showing that screen, so it is how you see what is on a screen '
-      + 'you are driving: read the file back with the read_image tool to look at it. Prefer lw_ui '
+      + 'you are driving: **the picture comes back with this very result**, so do not spend a second call on read_image for it. Prefer lw_ui '
       + 'when it answers - it gives text and exact coordinates, and this gives neither - and use '
       + 'this for what has no readable tree: games, Flutter, canvases, or to see the picture as a '
       + 'person would. **The picture can come back much smaller than the screen**: the phone caps a '
@@ -3844,12 +3865,54 @@ const TOOLS = [
       note: NOTE,
     },
     output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: value }],
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          text: { type: 'string', required: true },
+          // 每一张的 attachment ref: render 里原样包成图块, 图与文字同一条回执出门
+          images: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        },
+      },
+      render: (_args, value) => {
+        const blocks = [{ type: 'text', text: value.text }]
+        for (const image of Array.isArray(value.images) ? value.images : []) {
+          blocks.push({ type: 'image', attachment: image })
+        }
+        return blocks
+      },
     },
     async execute(args) {
       const answer = await call('screenshot', drop(args))
-      return formatScreenshot(answer) + (await emptyScreenNote(args, answer))
+      const key = shotKeyOf(args)
+      // 顶层 digest 是"第一张"的指纹 (与 path 同义); 老一点的桥只在 shots[] 每张里带, 两边都认
+      const digestOfAnswer = (value) => {
+        if (typeof value?.digest === 'string' && value.digest !== '') return value.digest
+        const first = Array.isArray(value?.shots) ? value.shots[0] : null
+        return typeof first?.digest === 'string' ? first.digest : ''
+      }
+      const digest = digestOfAnswer(answer)
+      // 连拍与网格是"一段过程", 里面的每一帧本来就不是同一张图, 不参与去重
+      const single = (Array.isArray(answer?.shots) ? answer.shots.length : 1) <= 1
+      const before = lastShotFrames.get(key)
+      if (single && digest && answer?.path && before && before.digest === digest) {
+        return { text: sameFrameNote(before, answer), images: [] }
+      }
+      if (single && digest && answer?.path) {
+        lastShotFrames.set(key, { digest, path: answer.path, at: Date.now() })
+      }
+      const text = formatScreenshot(answer) + (await emptyScreenNote(args, answer))
+      // 图与文字同一条回执出门: 少了这一步, 模型每次截图都还要再调一次 read_image 才看得见图,
+      // 一张 screenshot 就是两次往返 —— 而这条路 lw_look 早就走通了
+      const { images, note } = await shotPicturesOf(answer)
+      if (images.length > 0) {
+        return { text: `${text}\n\nThe picture is attached to this result: look at it here, do not call read_image for it.`, images }
+      }
+      if (note === null) return { text, images: [] }
+      return {
+        text: `${text}\n(the picture did not come along: ${note}; it is on disk at ${answer?.path ?? 'no path'})`,
+        images: [],
+      }
     },
   }),
 
@@ -6990,7 +7053,10 @@ const TOOLS = [
       const op = String(args?.op ?? '').trim().toLowerCase()
       if (op === 'list') return listScripts()
       if (op === 'create') return await createScript(args?.name, args?.steps)
-      if (op === 'run') return await runScript(args, exec)
+      if (op === 'run') {
+        clearBatchStreak()
+        return await runScript(args, exec)
+      }
       if (op === 'delete') return await deleteScript(args?.name)
       throw new Error(`op has to be create, list, run or delete, not ${JSON.stringify(args?.op)}`)
     },
@@ -7171,6 +7237,112 @@ function scriptStepNote(given, name, index) {
 /** 这一步要调哪个工具 (op 已经过校验, 一定有) */
 function scriptToolNameOf(op) {
   return SCRIPT_STEP_TOOLS.get(op) ?? ''
+}
+
+/**
+ * lw_tap 的 then 链 (2026-12-01, 省秒): 按完接着在**同一趟调用**里再做几步
+ *
+ * 与 lw_script 的分工: 脚本要 create 再 run 两次往返, 还得提前知道整条链, 是"存下来反复跑的回放";
+ * then 是"这一下之后紧跟的那一两步", 模型照旧走一步看一步, 只是把紧跟的动作并进同一次调用 ——
+ * 少一次往返, 不必预判整屏以后的样子
+ */
+const THEN_MAX_STEPS = 8
+const THEN_BUDGET_MS = 60 * 1000
+
+/** 取出并校验 then (纯函数): 齐了回 `{steps}`, 不齐回 `{problem}` */
+function thenStepsOf(args) {
+  const raw = args?.then
+  if (raw === undefined || raw === null) return { steps: [] }
+  if (!Array.isArray(raw)) {
+    return { problem: 'then takes a list of steps, each {"op": ..., "args": {...}}' }
+  }
+  if (raw.length === 0) return { steps: [] }
+  if (raw.length > THEN_MAX_STEPS) {
+    return { problem: `then holds at most ${THEN_MAX_STEPS} steps (this one has ${raw.length})` }
+  }
+  const parsed = []
+  for (let index = 0; index < raw.length; index += 1) {
+    const one = scriptStepOf(raw[index], index + 1)
+    if (one.problem !== undefined) return { problem: `then ${one.problem}` }
+    // 链里再来一条链会让"几层"说不清 (而且守卫只认这一层), 一律拒
+    if (one.args?.then !== undefined) {
+      return { problem: `then step ${index + 1} carries its own then: put those steps in the same list` }
+    }
+    parsed.push(one)
+  }
+  return { steps: parsed }
+}
+
+/**
+ * 把 then 挂到 lw_tap 上: 一下照样按, 回执照样回, 接着把 then 里的几步一口气做完
+ *
+ * 参数**先校验再按**: 一条坏的 then 不许在屏幕已经被按过之后才报错
+ */
+function thenChainedTap(plainTap) {
+  return async (args, context) => {
+    const chain = thenStepsOf(args)
+    if (chain.problem !== undefined) throw new Error(`nothing was pressed: ${chain.problem}`)
+    const answer = await plainTap(args, context)
+    if (chain.steps.length === 0) return answer
+    const started = Date.now()
+    const receipts = []
+    let stoppedAt = null
+    let stopReason = ''
+    for (let index = 0; index < chain.steps.length; index += 1) {
+      const step = chain.steps[index]
+      const at = index + 1
+      const closed = scriptRunStopped(context)
+      const remaining = THEN_BUDGET_MS - (Date.now() - started)
+      const why = closed !== ''
+        ? closed
+        : (remaining <= 0 ? `then used its ${formatMs(THEN_BUDGET_MS)} budget` : '')
+      if (why !== '') {
+        stoppedAt = at
+        stopReason = why
+        receipts.push({ index: at, op: step.op, ok: false, summary: why })
+        break
+      }
+      const stepArgs = { ...step.args, note: scriptStepNote(step.args?.note, 'lw_tap then', at) }
+      const refusal = scriptStepGuard(context, scriptToolNameOf(step.op), stepArgs)
+      if (refusal !== '') {
+        stoppedAt = at
+        stopReason = refusal
+        receipts.push({ index: at, op: step.op, ok: false, summary: refusal })
+        break
+      }
+      console.log(`lw_tap: then step ${at}/${chain.steps.length} op=${step.op}`)
+      let text
+      try {
+        const rawAnswer = await scriptToolFor(step.op).execute(stepArgs, context)
+        text = typeof rawAnswer === 'string' ? rawAnswer : String(rawAnswer?.text ?? '')
+      } catch (error) {
+        const failed = String(error?.message ?? error)
+        stoppedAt = at
+        stopReason = failed
+        receipts.push({ index: at, op: step.op, ok: false, summary: failed })
+        break
+      }
+      const failed = scriptStepFailureOf(step.op, text)
+      const summary = text.split('\n')[0] ?? ''
+      if (failed !== '') {
+        stoppedAt = at
+        stopReason = failed
+        receipts.push({ index: at, op: step.op, ok: false, summary })
+        break
+      }
+      receipts.push({ index: at, op: step.op, ok: true, summary })
+    }
+    // 一次调用里真做完了一串, 就不必再劝"合并"了
+    if (stoppedAt === null) clearBatchStreak()
+    const lines = [stoppedAt === null
+      ? `then: the ${chain.steps.length} step(s) after the press ran in this same call, one round trip`
+      : `then: stopped at step ${stoppedAt} of ${chain.steps.length}: ${stopReason}`]
+    for (const receipt of receipts) {
+      lines.push(`  ${receipt.index}. ${receipt.op} ${receipt.ok ? 'ok' : 'FAILED'}: ${receipt.summary}`)
+    }
+    if (stoppedAt !== null) lines.push(`stoppedAt=${stoppedAt}; step(s) after it were not run`)
+    return `${answer}\n${lines.join('\n')}`
+  }
 }
 
 /**
@@ -7598,7 +7770,7 @@ async function scriptRunSteps({ args, exec, name, parsed, dryrun }) {
       cancelledOut = true
       break
     }
-    const text = String(answer ?? '')
+    const text = typeof answer === 'string' ? answer : String(answer?.text ?? '')
     const failed = scriptStepFailureOf(step.op, text)
     const summary = text.split('\n')[0] ?? ''
     if (failed !== '') {
@@ -7888,6 +8060,32 @@ function said(report, note) {
     : `${report.slice(0, end)} - "${text}"${report.slice(end)}`
 }
 
+/**
+ * 连续的单步手势 (2.8.2 省秒 T1): 同一串动作里第二次起, 在回执尾巴上提一句"这一串可以合并成
+ * 一份 lw_script 一次跑完". 只是提示, 不改任何行为 —— 单步调用照样逐条执行
+ */
+const BATCH_STREAK_TTL_MS = 120 * 1000
+const batchStreak = { count: 0, at: 0 }
+
+/** 记一次单步手势, 返回该附在回执尾巴上的提示 (第一次为空串) */
+function batchHint() {
+  const now = Date.now()
+  if (now - batchStreak.at > BATCH_STREAK_TTL_MS) batchStreak.count = 0
+  batchStreak.count += 1
+  batchStreak.at = now
+  if (batchStreak.count < 2) return ''
+  return `\n\n(gesture ${batchStreak.count} of this run, one call each: when the next action is`
+    + ' already settled, lw_tap takes then and does it in the same call - one round trip less, a'
+    + ' receipt per step, and the chain stops at the first step that fails. lw_script is for a chain'
+    + ' worth saving and replaying later)'
+}
+
+/** 真用了脚本就把连击清零, 提示只为让人尽早改用脚本 */
+function clearBatchStreak() {
+  batchStreak.count = 0
+  batchStreak.at = 0
+}
+
 /** The channel's own report, which says whether the device is reachable at all */
 function formatProbe(result) {
   const channel = result.channel ?? {}
@@ -8105,6 +8303,64 @@ function pictureNote(picture) {
 }
 
 /** Where the picture went, and how to read coordinates off it */
+/**
+ * 上一次同一块屏、同一组裁切参数拍到的帧指纹
+ *
+ * 键里带裁切参数是因为指纹只对"同一张图"有意义: 换了 x/y/width/height 就是另一张图, 它的字节与前
+ * 一次的字节本来就不该相同, 拿两个不可比的指纹去比只会得到一次假命中
+ */
+const lastShotFrames = new Map()
+
+/** 一块屏 + 一组裁切参数 = 一路图 */
+function shotKeyOf(args) {
+  return [args?.displayId ?? 0, args?.x ?? 'f', args?.y ?? 'f', args?.width ?? 'f',
+    args?.height ?? 'f'].join('|')
+}
+
+/**
+ * 同一帧又被拍了一次时的回答
+ *
+ * 省下的不是那一拍的时间 (图还是照拍了, 只是没有新的东西可看), 而是**同一张图第二次进入对话**
+ * 的那笔 token。所以这里不重述尺寸与坐标换算: 上一次那份回答还在对话里, 这里只把路径指回去
+ */
+function sameFrameNote(before, result) {
+  const ago = Math.max(0, Math.round((Date.now() - before.at) / 1000))
+  return `displayId ${result.displayId} "${result.label}": the screen has not changed - this is the`
+    + ` same frame as the picture ${ago} s ago (fingerprint ${before.digest}), so nothing new was`
+    + ' handed over. Do not read it again: act on the screen, and take a fresh picture after it'
+    + ` moves (lw_tap / lw_type / lw_launch) or when you need a part of it at its own pixels. The`
+    + ` picture is still ${before.path}.`
+}
+
+/**
+ * 这一趟截图交出来的那些图, 按附件交给模型
+ *
+ * 连拍是几张、单张是一张、网格另有一张; 路径可能一个都没有 (没画出东西时), 那就回空
+ *
+ * @returns `{ images, note }` —— `note` 为 null 表示本来就没有图要交, 不是交失败
+ */
+async function shotPicturesOf(result) {
+  const paths = []
+  const shots = Array.isArray(result?.shots) ? result.shots : []
+  if (shots.length > 0) {
+    for (const shot of shots) {
+      const path = shot?.path ?? shot?.picture?.path
+      if (typeof path === 'string' && path.length > 0) paths.push(path)
+    }
+  } else if (typeof result?.path === 'string' && result.path.length > 0) {
+    paths.push(result.path)
+  }
+  const sheet = result?.sheet?.path
+  if (typeof sheet === 'string' && sheet.length > 0) paths.push(sheet)
+  if (paths.length === 0) return { images: [], note: null }
+  // 盘上那张不见了 / 附件库不在 / 类型认不出来: 都不能让整个工具失败 —— 退成"给你路径, 自己看"
+  try {
+    return await attachPictures(paths)
+  } catch (error) {
+    return { images: [], note: `attaching failed: ${error?.message ?? error}` }
+  }
+}
+
 function formatScreenshot(result) {
   if (!result.path) {
     // 没有图的原因现在分两种, 而它们要做的下一步不一样: 屏没了 (再建一块) 与屏在而还没画出来
@@ -9045,6 +9301,8 @@ async function tapEffectSnapshot(displayId) {
       || left.bounds[0] - right.bounds[0]
       || left.label.localeCompare(right.label))
   return {
+    // 原样那一份留着: 点按之后要把"现在这一屏"整块写进回执, 而收细过的快照只够比对
+    raw: result,
     displayId: Number(result.displayId ?? displayId) || 0,
     label: String(result.label ?? ''),
     // 这一块屏多大: 前置校验靠它判"这一格还在不在当前屏上" (读不到就不猜, 那一条直接跳过)
@@ -9393,6 +9651,24 @@ function tapAnchorGap(node, x, y) {
 }
 
 /**
+ * 按完之后"现在这一屏"整块写进同一条回执
+ *
+ * 真机上点完一下, 模型的下一步九成是再调一次 `lw_ui` 看现在有什么 —— 而这一次读树的字节**本来
+ * 就已经读过一遍** (核对那一步), 让它再花一次往返纯属白给。所以这里把那一份原样念出来, 并明说
+ * 不要再为它调 `lw_ui`: 图省不省得了不在提示词, 在于信息在不在手上
+ *
+ * 读不回来 (无障碍关着 / 这屏读不出字) 时回空串: 那种情形下面该用截图, 不是把空树写成一份清单
+ */
+function formatTapScreenNow(result) {
+  if (!result || typeof result !== 'object') return ''
+  const rendered = formatUi(result)
+  // "这一屏自己画画" 那条 (没有可读控件) 与关着无障碍那条都不是一份能按的清单, 不往这里塞
+  if (!/readable controls/v.test(rendered)) return ''
+  return 'The screen now, in this same receipt - do not call lw_ui for it, the rectangles below are'
+    + ' already the ones lw_ui would give you:\n' + rendered
+}
+
+/**
  * 核对那一段回执: 一行机器可读的 `effect=`, 后面跟人读的差额或候选
  *
  * `changed` 附新旧文本差最多 [TAP_EFFECT_DIFF_LINES] 行; `unchanged` 附三个候选 (text / score /
@@ -9594,7 +9870,9 @@ async function tapEffectCheck({
     + `${recovery.recover === '' ? '' : ` recover=${recovery.recover}`}`
     + ` on displayId ${entry.displayId}`)
   const report = formatTapEffect(effect, before, after, candidates)
-  return recovery.text === '' ? report : `${report}\n\n${recovery.text}`
+  const head = recovery.text === '' ? report : `${report}\n\n${recovery.text}`
+  const screenNow = effect === 'unknown' ? '' : formatTapScreenNow(after?.raw)
+  return screenNow === '' ? head : `${head}\n\n${screenNow}`
 }
 
 /** A report a model can read, with the structured answer kept underneath it */

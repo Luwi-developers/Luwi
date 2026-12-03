@@ -1331,6 +1331,9 @@
     <string name="settings_dev_new_title">新建应用</string>
     <string name="settings_dev_new_summary">建一个项目，并把开发台拉到虚拟屏上</string>
     <string name="dev_panel_title">开发</string>
+    <string name="notification_a11y_dropped_title">无障碍被关掉了</string>
+    <string name="notification_a11y_dropped_text">系统把 Luwi 的无障碍服务摘掉了，读屏和替你点按都会停。点这里回去把它打开。</string>
+    <string name="notification_channel_a11y">无障碍提醒</string>
 </resources>
 
 
