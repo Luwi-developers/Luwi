@@ -860,6 +860,9 @@ object PrivilegedBridge {
                 put("path", first?.fitted?.file?.absolutePath ?: "")
                 put("bytes", first?.fitted?.file?.length() ?: 0L)
                 put("fullPath", first?.full?.absolutePath ?: "")
+                // 顶层这一份说的是第一张, 与上面的 path / bytes 同义. 工具侧拿它判"同一帧没变过",
+                // 少了它就只能去 shots[] 里翻, 而单张截图时那里也只有一张
+                put("digest", first?.digest ?: "")
                 put("picture", first?.let { shotJson(it, region)["picture"] } ?: buildJsonObject { put("scale", 0f) })
                 put("count", taken.size)
                 put("intervalMs", intervalMs)

@@ -3885,7 +3885,13 @@ const TOOLS = [
     async execute(args) {
       const answer = await call('screenshot', drop(args))
       const key = shotKeyOf(args)
-      const digest = typeof answer?.digest === 'string' ? answer.digest : ''
+      // 顶层 digest 是"第一张"的指纹 (与 path 同义); 老一点的桥只在 shots[] 每张里带, 两边都认
+      const digestOfAnswer = (value) => {
+        if (typeof value?.digest === 'string' && value.digest !== '') return value.digest
+        const first = Array.isArray(value?.shots) ? value.shots[0] : null
+        return typeof first?.digest === 'string' ? first.digest : ''
+      }
+      const digest = digestOfAnswer(answer)
       // 连拍与网格是"一段过程", 里面的每一帧本来就不是同一张图, 不参与去重
       const single = (Array.isArray(answer?.shots) ? answer.shots.length : 1) <= 1
       const before = lastShotFrames.get(key)

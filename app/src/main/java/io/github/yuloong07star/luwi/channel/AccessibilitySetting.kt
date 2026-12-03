@@ -193,13 +193,17 @@ object AccessibilitySetting {
     private var repairTried = false
 
     /**
-     * 「本来就该开着, 现在掉线了」接回来
+     * 「本来就该开着, 现在掉线了」——只提醒, 不代按
      *
      * 掉线的样子很静: 强停应用会把组件从设备的无障碍列表里摘掉 (MIUI 实测), 或进程被杀后系统迟迟
      * 不重绑 —— 此时 `lw_ui` 只会回一句 "the accessibility service off", 而人以为它还开着
      *
+     * 但系统侧分不出「被摘掉」与「主人在系统设置里自己关掉」: 两种情形都只是组件从列表里消失,
+     * 都不会写 [KEY_USER_OFF]。所以这里**不调 setAccessibility(true)**, 只发一条通知请主人自己点
+     * (见 [AccessibilityNudge]) —— 静默恢复等于替人做了一次他没同意的授权
+     *
      * 时机与 [autoEnableOnce] 同一处 (通道真的连上), 顺序在它之后: 先按老规矩决定开不开, 再看要不要
-     * 修。**两档记号都不改**: 修的是掉线, 不是主人的意思
+     * 提醒。**两档记号都不改**
      */
     fun repairIfDropped() {
         if (repairTried || working) return
@@ -214,34 +218,18 @@ object AccessibilitySetting {
                 null
             }
             val marks = prefs(context)
-            val repair = inspected != null && AccessibilityDefault.decideRepair(
+            val dropped = inspected != null && AccessibilityDefault.decideRepair(
                 listed = inspected.componentListed,
                 running = LwAccessibility.running,
                 autoMarked = marks.getBoolean(KEY_AUTO, false),
                 userOff = marks.getBoolean(KEY_USER_OFF, false),
             )
-            if (repair) {
-                Log.i(
-                    TAG,
-                    "the accessibility service was dropped (listed=${inspected!!.componentListed}), putting it back",
-                )
-                val written = try {
-                    PrivilegedChannel.ensure()?.setAccessibility(true) ?: false
-                } catch (error: Throwable) {
-                    Log.w(TAG, "could not put the accessibility service back", error)
-                    false
-                }
-                if (written) {
-                    settle(true)
-                } else {
-                    Log.w(TAG, "the accessibility service is still not back after a repair attempt")
-                    enabled = LwAccessibility.running
-                }
-            } else {
-                inspected?.let {
-                    state = it
-                    enabled = it.running
-                }
+            if (dropped) {
+                AccessibilityNudge.post(context)
+            }
+            inspected?.let {
+                state = it
+                enabled = it.running
             }
             working = false
         }
