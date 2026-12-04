@@ -116,6 +116,12 @@ object PrivilegedBridge {
     private var server: ServerSocket? = null
     private var worker: Thread? = null
 
+    /** 上一次认字的身份与结果: 同一块屏、同一块区域、同一套参数, 就把上次那几行给回去 */
+    private data class OcrMemo(val key: String, val result: LwOcr.Result, val at: Long)
+
+    private val ocrMemoLock = Any()
+    private var ocrMemo: OcrMemo? = null
+
     /** 直连路由: `lw_launch` / `lw_intent` 该走应用进程还是特权 am, 由它一处回答 */
     private val actions = DeviceActionBroker()
 
@@ -1036,8 +1042,29 @@ object PrivilegedBridge {
                     )
                     // 图走端侧那一条 (云端也是同一份 Options); 文档只能走 `ocrFile`
                     val frame = bitmap
-                    val picked = if (file != null) LwOcr.ocrFile(file, options) else LwOcr.ocr(frame!!, options)
-                    val outcome = picked.outcome
+                    // 同一块屏再读一遍时把上次那几行给回去 (2.8.2 HELIOS 第二刀): 拍屏那 500 ms 省不掉,
+                    // 能省的是找字加识别这一半。指纹算的是**整张图**而不是采样, 采样一旦漏掉变化就会
+                    // 把旧文字当成新屏幕交出去 - 那比慢一次糟得多
+                    val ocrKey = frame?.let { picture ->
+                        val digest = LwOcr.digestOf(picture)
+                        if (digest.isEmpty()) {
+                            null
+                        } else {
+                            val route = options.route
+                            "$source|${screen?.displayId ?: 0}|$digest|${options.maxLines}|${options.minScore}|$route"
+                        }
+                    }
+                    val memo = synchronized(ocrMemoLock) { ocrMemo?.takeIf { it.key == ocrKey } }
+                    val picked = when {
+                        memo != null -> memo.result
+                        file != null -> LwOcr.ocrFile(file, options)
+                        else -> LwOcr.ocr(frame!!, options)
+                    }
+                    if (memo == null && ocrKey != null) {
+                        synchronized(ocrMemoLock) { ocrMemo = OcrMemo(ocrKey, picked, SystemClock.elapsedRealtime()) }
+                    }
+                    // 命中时这两个数是上一次的, 报 0 才不误导: cached 那格已经说明这趟没真认
+                    val outcome = if (memo != null) picked.outcome.copy(detMs = 0, recMs = 0, recTotalMs = 0) else picked.outcome
                     // 调试图只在明确要的时候写: 350ms 一次的读屏轮询里每次都画一张全屏 PNG 太贵。
                     // 云端那一档没有 det 框, 画出来只有几块整页框, 所以不画
                     val debug = request["debug"]?.jsonPrimitive?.booleanOrNull == true
@@ -1055,6 +1082,7 @@ object PrivilegedBridge {
                             put("screen", VirtualScreen.displayPower(screen.displayId))
                         }
                         put("source", source)
+                        put("cached", memo != null)
                         // 只读一块时把"读的是哪一块"写出来: 框已经是整屏坐标, 这两格只是让人对账
                         if (piece != null) {
                             put("regionX", offsetX)
