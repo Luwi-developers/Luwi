@@ -106,3 +106,26 @@ OCR 的 1049 ms 拆开：
    微信没这个问题，所以读屏那条线的读数仍然有效。
    以后测这类任务，用 `lw_launch` 或者开一块虚拟屏，别在 Luwi 自己在前台时让模型去切 App。
 3. 小坑：`adb shell input text` 里 `%s` 后面紧跟 `s`（比如 `make sure`）会把那个 `s` 吃掉 —— 以后避开。
+
+### 三个任务的完整对照组（2026-12-05 05:50，小米 14，官方 2.8.1）
+
+清后台（`am kill-all` + 逐个 `force-stop`）、锁屏已解开、`svc power stayon true`，
+用同一组英文口令驱动 Luwi 自己跑，口令原文附在每行后面（方便以后一字不改重跑）。
+
+| # | 任务 | 口令要点 | 读数 |
+| :-- | :-- | :-- | :-- |
+| 1 | 微信 `lw_ocr` 两次 | `open WeChat ... call lw_ocr twice in a row` | 第一次 **756 ms / 37 行**，第二次 **651 ms / 37 行** |
+| 2 | 支付宝 `lw_ui` | `Use lw_launch to open Alipay ... read it with lw_ui` | **com.eg.android.AlipayGphone，134 个控件** |
+| 3 | 美团 `lw_ocr` | `Use lw_launch to open Meituan ... read with lw_ocr` | **48 行，817 ms** |
+
+三个结论：
+
+1. **微信两次只差 105 ms** —— 官方版没有「同屏不重算」，这一刀补齐后同一组第二次应该掉到约 545 ms。
+2. **支付宝 134 个控件** —— 树在支付类 App 上是可用的（覆盖率表里那份 7% 标签率是「可点带标签」口径，不是「有没有控件」）。
+3. **美团 817 ms / 48 行** —— OCR 在电商类 App 上也稳，行数比微信多 11 行，耗时只多 61 ms。
+
+**以后复核的跑法**：手机解锁、清后台、`svc power stayon true`，
+对 `lw_launch` 打开的目标 App 各跑上表的同一条口令，读数直接对着这张表比。
+
+**踩坑记录**：B 站被 `force-stop` 之后 Luwi 拉不到前台（读到的始终是 Luwi 自己的界面，48 个控件）；
+用 `lw_launch` 打开支付宝、美团都正常。所以切 App 一律走 `lw_launch`，别让模型自己按主屏再启动。
