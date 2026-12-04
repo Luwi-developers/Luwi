@@ -81,3 +81,28 @@ OCR 的 1049 ms 拆开：
 
 **为什么到不了 3 s**：拍屏那 512 ms 是系统截屏加解码，备忘省不掉；要再往下就得缓存帧本身，
 那是另一件事（要处理"屏变了但没拍到"的竞态）。所以判据定 3.4 s 以内，不提 3 s。
+
+## 六、对照组：官方 2.8.1 上跑的三次实测（2026-12-05 05:30）
+
+清后台（`am kill-all` + 逐个 `force-stop`）之后，用同一句英文口令驱动 Luwi 自己跑。
+
+| 任务 | 读数 | 说明 |
+| :-- | :-- | :-- |
+| 微信 `lw_ocr` 第一次 | **756 ms / 37 行** | 先读的那次 |
+| 微信 `lw_ocr` 第二次 | **651 ms / 37 行** | 同一屏、没动过，**没有变快** |
+| B 站 `lw_ui` | 48 个控件（读到的是 Luwi 自己的界面） | 见下面的环境问题 |
+
+结论：官方版两次读同一块屏，差的 105 ms 只是抖动 —— **说明"同屏不重算"这一刀在原版确实是缺的**。
+两刀做进去之后，同一组应该变成「第一次约 750 ms，第二次约 545 ms」。
+
+### 这一轮撞到的两个环境问题
+
+1. **这台手机的无障碍原本是关的。** `settings get secure accessibility_enabled` = 0，
+   `lw_ui` 直接回"服务关着，控件 0"。用
+   `adb shell settings put secure enabled_accessibility_services io.github.yuloong07star.luwi/.channel.LwAccessibility`
+   + `settings put secure accessibility_enabled 1` 打开后，`dumpsys accessibility` 里出现 `label=Luwi`，能读了。
+2. **Luwi 拉不起被 force-stop 过的 App。** B 站冷启动后 Luwi 的窗口一直压在最上面，
+   模型试过按主屏再启动也失败，最后读到的是 Luwi 自己的界面（48 个控件）。
+   微信没这个问题，所以读屏那条线的读数仍然有效。
+   以后测这类任务，用 `lw_launch` 或者开一块虚拟屏，别在 Luwi 自己在前台时让模型去切 App。
+3. 小坑：`adb shell input text` 里 `%s` 后面紧跟 `s`（比如 `make sure`）会把那个 `s` 吃掉 —— 以后避开。
