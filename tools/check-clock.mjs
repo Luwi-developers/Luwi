@@ -98,6 +98,19 @@ check('八、单测有六组用例', () => {
   must(/assertEquals\(45, LwClock\.channelOf\("remind"\)\)/.test(test), '通道那条不在')
 })
 
-console.log(fails.length === 0 ? 'check-clock: 八节都过' : `check-clock: ${fails.length} 节没过`)
+// 九、AutomationRule 只做转发 (解析只剩 LwClock 一份)
+check('九、AutomationRule 转发给 LwClock', () => {
+  const rulePath = 'app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationRule.kt'
+  must(existsSync(path(rulePath)), `${rulePath} 不在`)
+  const rule = read(rulePath)
+  must(/import io\.github\.yuloong07star\.luwi\.time\.LwClock/.test(rule), 'AutomationRule 没引 LwClock')
+  must(/fun minutesOf\(text: String\): Int\? = LwClock\.minutesOf\(text\)/.test(rule), 'minutesOf 没转发给 LwClock')
+  must(/fun momentOf\(text: String\): Long\? = LwClock\.momentOf\(text\)/.test(rule), 'momentOf 没转发给 LwClock')
+  must(/LwClock\.next\("daily"/.test(rule) && /LwClock\.next\("weekly"/.test(rule), 'nextTimeAt 没走 LwClock.next')
+  must(!/toIntOrNull\(\)/.test(rule), 'AutomationRule 里还留着自己解析时分的代码')
+  must(!/OffsetDateTime\.parse/.test(rule), 'AutomationRule 里还留着自己解析 ISO 的代码')
+})
+
+console.log(fails.length === 0 ? 'check-clock: 九节都过' : `check-clock: ${fails.length} 节没过`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)

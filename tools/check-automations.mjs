@@ -39,6 +39,7 @@ const plugin = await readHostMerged()
 const TOOL_BLOCKS = await toolBlocks()
 const rule = await read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationRule.kt')
 const engine = await read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
+const clock = await read('app/src/main/java/io/github/yuloong07star/luwi/time/LwClock.kt')
 const store = await read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationStore.kt')
 const tool = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/LwAutomation.kt')
 const bridge = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt')
@@ -315,9 +316,10 @@ check('插件说明里念到 once 与带时区的例子', [
 ], [true, true])
 
 check('once 的时刻必须带时区 (OffsetDateTime 解析)', [
-  /OffsetDateTime\.parse/.test(rule),
-  /absolute moment with a timezone/.test(rule),
-], [true, true])
+  /OffsetDateTime\.parse/.test(clock),
+  /不带时区的不收/.test(clock),
+  /fun momentOf\(text: String\): Long\? = LwClock\.momentOf\(text\)/.test(rule),
+], [true, true, true])
 
 check('once 的排闹钟与自关都在引擎里', [
   /if \(whenKind == "once"\)/.test(rule),
