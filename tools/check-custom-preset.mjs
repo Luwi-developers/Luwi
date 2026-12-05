@@ -144,8 +144,8 @@ check(
 )
 
 check(
-  'Kotlin 那张 PRESET_ROWS 有探索与主动对话那两对 (补声明与报缺哪一份读同一张表)',
-  /val PRESET_ROWS: List<Pair<String, String>> = listOf\(\s*ROW_EXPLORE to "explore",\s*ROW_PROACTIVE to "proactive",\s*\)/.test(kotlin),
+  'Kotlin 那张 PRESET_ROWS 有默认档与那两对 (补声明与报缺哪一份读同一张表)',
+  /val PRESET_ROWS: List<Pair<String, String>> = listOf\(\s*ROW_LUWI to "luwi",\s*ROW_EXPLORE to "explore",\s*ROW_PROACTIVE to "proactive",\s*\)/.test(kotlin),
   true,
 )
 
@@ -160,12 +160,13 @@ check(
 )
 
 check(
-  '默认预设是 custom、而且注册表那一段只在没有时才追加',
+  '默认预设是 luwi (老机器的 custom 走一次性迁移)、而且注册表那一段只在没有时才追加',
   [
-    /const val DEFAULT_PRESET = "custom"/.test(kotlin),
+    /const val DEFAULT_PRESET = "luwi"/.test(kotlin),
+    /const val OLD_DEFAULT_PRESET = "custom"/.test(kotlin),
     /if \(!hasRow\(patch, ROW_REGISTRY\)\) patch = appendBlock\(patch, REGISTRY_ROW\)/.test(kotlin),
   ],
-  [true, true],
+  [true, true, true],
 )
 
 /* ── 四、打包那一步真的把它们拷进树 ───────────────────────────────────── */
@@ -178,7 +179,7 @@ check(
 )
 check(
   'pack-host 摆探索与主动对话那两份声明到 lw-presets/ 下',
-  /const presets = \['explore', 'proactive'\]/.test(pack) && /lw-presets/.test(pack),
+  /const presets = \['luwi', 'explore', 'proactive'\]/.test(pack) && /lw-presets/.test(pack),
   true,
 )
 check(
