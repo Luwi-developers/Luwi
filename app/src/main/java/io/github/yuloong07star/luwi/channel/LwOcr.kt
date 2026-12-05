@@ -23,6 +23,7 @@ import kotlinx.serialization.json.put
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -765,6 +766,25 @@ object LwOcr {
      *   是 2.8.0 那根全局单阈值 (回退开关)
      * @param minScore 只在 [OcrRoute.Mode.LEGACY] 上用; 分档路由的门槛在 [OcrRoute.TABLE] 里, 按场景取
      */
+    /**
+     * 一张图的指纹: SHA-256 前 8 字节, 16 位十六进制, 与截图那条路的 `Picture.digestOf` 同一个形态
+     *
+     * 算的是**整张图**的原始像素, 不采样: 采样会把"只改了一行字"漏过去, 那时候把旧文字交出去比
+     * 慢一次糟得多。一帧 1080x2400 大约 30 ms, 相对于一次识别的一秒可以接受
+     */
+    fun digestOf(bitmap: Bitmap): String {
+        return try {
+            val buffer = ByteBuffer.allocate(bitmap.byteCount)
+            bitmap.copyPixelsToBuffer(buffer)
+            buffer.flip()
+            val digest = MessageDigest.getInstance("SHA-256").apply { update(buffer) }.digest()
+            digest.take(8).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+        } catch (t: Throwable) {
+            Log.w(TAG, "the frame could not be fingerprinted", t)
+            ""
+        }
+    }
+
     fun recognize(
         bitmap: Bitmap,
         maxLines: Int = MAX_LINES,
