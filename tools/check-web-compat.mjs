@@ -11,7 +11,7 @@
  *   1. 在一个"这些 API 全被删掉"的沙箱里跑, 跑完必须**一个都不缺**, 而且垫上的那几个要真能用
  *      (withResolvers 能 resolve / any 能兜第一个成功 / at 负数下标 / groupBy 分组 / 随机 UUID 形状…)
  *   2. 在一个"原生都在"的沙箱里跑, 它必须**一个都不动** (新机器上这段等于空跑, 这一点不许漂)
- *   3. 接线四条: app 那一侧真的在"文档开始"注入它 / 桥名与 asset 里那句一致 / 12 秒卡住有兜底弹窗 /
+ *   3. 接线三条: app 那一侧真的在"文档开始"注入它 / 桥名与 asset 里那句一致 / 12 秒看门狗只写日志 (2026-11-07 撤了兜底弹窗) /
  *      两份 strings 都有那几条文案
  *   4. **更新指引是分步的** (2026-10-26): 四步 + 达标一行 + 应用详情页 / 应用商店两个入口, 正文自己滚
  *
@@ -225,64 +225,25 @@ check(
   host.includes('WebCompat.install(this, compat)') && host.indexOf('WebCompat.install(this, compat)') < host.indexOf('override fun onPageFinished'),
   true,
 )
-check(
-  '12 秒还没画出来就弹窗 (别让人对着连接中干等)',
-  [
-    host.includes('delay(STUCK_SECONDS * 1000L)'),
-    host.includes('if (readyAt == seen)'),
-    host.includes('WebViewTroubleDialog('),
-    compat.includes('internal const val STUCK_SECONDS = 12'),
-  ],
-  [true, true, true, true],
-)
-check(
-  '弹窗用的是真 Dialog (WebView 是子 View, Miuix 的 OverlayDialog 盖不住)',
-  compat.includes('import androidx.compose.ui.window.Dialog') && compat.includes('DialogProperties(usePlatformDefaultWidth = false)'),
-  true,
-)
-
-/* ── 四、两份文案键一致 ─────────────────────────────────────────────────── */
-
-const keys = ['webview_trouble_title', 'webview_trouble_missing', 'webview_trouble_slow', 'webview_trouble_steps',
-  'webview_trouble_step_store', 'webview_trouble_step_manual', 'webview_trouble_step_multi',
-  'webview_trouble_step_reopen', 'webview_trouble_target', 'webview_trouble_details', 'webview_trouble_market',
-  'webview_trouble_retry', 'webview_trouble_later', 'webview_trouble_no_settings', 'webview_trouble_no_market']
-check(
-  '两份 strings 都有那十五条, 一条不落',
-  keys.filter((key) => !zh.includes(`name="${key}"`) || !en.includes(`name="${key}"`)),
-  [],
-)
-check(
-  '带参那几条用的是位置参数 (%1$s / %2$s / %1$d)',
-  [
-    zh.includes('%1$s, 内置兼容层之后仍缺'),
-    zh.includes('界面 %1$d 秒了还没出来'),
-    zh.includes('真正加载的那一份是 %1$s'),
-    zh.includes('到 Chrome %1$d'),
-  ],
-  [true, true, true, true],
-)
-
-/* ── 五、更新指引是分步的 (2026-10-26 主人: "加 webview 更新指引") ──────── */
-
-check('指引四步 + 达标一行都在弹窗里', [
-  compat.includes('R.string.webview_trouble_steps'),
-  compat.includes('R.string.webview_trouble_step_store'),
-  compat.includes('R.string.webview_trouble_step_manual'),
-  compat.includes('R.string.webview_trouble_step_multi'),
-  compat.includes('R.string.webview_trouble_step_reopen'),
-  compat.includes('R.string.webview_trouble_target'),
-], [true, true, true, true, true, true])
-check('两个入口分开: 应用详情页与商店各一个按钮', [
-  compat.includes('WebCompat.openDetails(context, info)'),
-  compat.includes('WebCompat.openMarket(context, info)'),
-  compat.includes('R.string.webview_trouble_details'),
-  compat.includes('R.string.webview_trouble_market'),
-], [true, true, true, true])
-check('正文自己滚, 按钮钉在卡片底下', [
-  compat.includes('verticalScroll(rememberScrollState())'),
-  compat.includes('heightIn(max = 520.dp)'),
-], [true, true])
+// 2026-11-07 主人: "卡住那一档只留日志" —— 原 `WebViewTroubleDialog` 连那 15 条 strings 一起撤了。
+// 现在能钉的是: 看门狗还在、阈值还是 12 s、只写一行日志、弹窗与那套文案不再回来。
+check('12 秒看门狗还在, 阈值也还是 12', [
+  compat.includes('internal const val STUCK_SECONDS = 12'),
+  host.includes('delay(STUCK_SECONDS * 1000L)'),
+  host.includes('if (readyAt == seen)'),
+], [true, true, true])
+check('卡住那一档只写一行日志, 不再弹窗', [
+  host.includes('the page never rendered within ${STUCK_SECONDS}s'),
+  host.includes('WebViewTroubleDialog('),
+  compat.includes('WebViewTroubleDialog('),
+], [true, false, false])
+check('那套撤掉的弹窗文案不许回来 (15 条一条都不许有)', [
+  ['webview_trouble_title', 'webview_trouble_missing', 'webview_trouble_slow', 'webview_trouble_steps',
+    'webview_trouble_step_store', 'webview_trouble_step_manual', 'webview_trouble_step_multi',
+    'webview_trouble_step_reopen', 'webview_trouble_target', 'webview_trouble_details', 'webview_trouble_market',
+    'webview_trouble_retry', 'webview_trouble_later', 'webview_trouble_no_settings', 'webview_trouble_no_market']
+    .filter((key) => zh.includes(`name="${key}"`) || en.includes(`name="${key}"`)),
+], [[]])
 
 console.log(`\n${checks - failures} / ${checks} 通过`)
 if (failures > 0) process.exit(1)

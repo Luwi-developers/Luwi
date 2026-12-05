@@ -35,7 +35,7 @@ const host = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/HostS
 const pageRebuild = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PageRebuild.kt')
 const manifest = await read('app/src/main/AndroidManifest.xml')
 const main = await read('app/src/main/java/io/github/yuloong07star/luwi/MainActivity.kt')
-const tavern = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/TavernChatScreen.kt')
+const tavernStub = await read('app/src/tavern-stub/java/io/github/yuloong07star/luwi/ui/LuwiTavernStub.kt')
 const overlay = await read('app/src/main/java/io/github/yuloong07star/luwi/overlay/OverlayService.kt')
 const whitelist = await read('app/src/main/java/io/github/yuloong07star/luwi/util/BatteryWhitelist.kt')
 const catalog = await read('app/src/main/java/io/github/yuloong07star/luwi/util/PermissionCatalog.kt')
@@ -111,28 +111,18 @@ check('两条新文案两份 strings 都有', [
 
 // 酒馆那块也是"常驻复用"的一条: 退出只摘不 destroy, 再进来直接是上一屏。它比主界面多两件事 ——
 // 令牌换了要重建 / 重载 (host 重启后旧 cookie 会 401), renderer 死了要自己接住 (缺省会杀应用进程)
-check('酒馆 WebView 复用槽带 token, 退出不 destroy', [
-  /internal object TavernWebViewCache/u.test(tavern),
-  /var token: String\?/u.test(tavern),
-  /TavernWebViewCache\.token == token/u.test(tavern),
-  /fun release\(\)/u.test(tavern),
-  /TavernWebViewCache\.store\(this, token\)/u.test(tavern),
-  /runCatching \{ view\.onPause\(\) \}/u.test(tavern),
-  /runCatching \{ view\.onResume\(\) \}/u.test(tavern),
-], [true, true, true, true, true, true, true])
-check('酒馆 renderer 也钉住, 死了换一块新的 (不带走应用进程)', [
-  /setRendererPriorityPolicy\(WebView\.RENDERER_PRIORITY_BOUND, false\)/u.test(tavern),
-  /override fun onRenderProcessGone\(/u.test(tavern),
-  /TavernWebViewCache\.forget\(view\)/u.test(tavern),
-  /generation \+= 1/u.test(tavern),
-  /key\(generation\) \{/u.test(tavern),
-  /TavernWebViewCache\.release\(\)/u.test(main),
-], [true, true, true, true, true, true])
-check('host 令牌变了只重载一次, 不是把坏页面摆出来', [
-  /if \(TavernWebViewCache\.token != token\)/u.test(tavern),
-  /tavern: the host token changed, reloading once/u.test(tavern),
-  /tavern: the host token changed, rebuilding the page/u.test(tavern),
-], [true, true, true])
+// 2026-12-06: 酒馆那屏连 `TavernWebViewCache` 一起搬去独立的 tavern source set 了, 本仓只留 stub
+// (`app/src/tavern-stub/.../LuwiTavernStub.kt`)。能在本仓钉的只剩两条: 退出时真去放缓存, 以及
+// 本仓不再自带第二份 WebView 缓存 (免得私有 source set 里那份和它打架)。
+check('酒馆屏由独立 source set 提供, 本仓只有 stub (releaseCache 是空转)', [
+  /fun releaseCache\(\) = Unit/u.test(tavernStub),
+], [true])
+check('Activity 真要没了时, 酒馆那边的缓存一并放掉', [
+  /runCatching \{ LuwiTavern\.releaseCache\(\) \}/u.test(main),
+], [true])
+check('本仓的 ui/ 里不再自带第二份酒馆 WebView 缓存', [
+  /TavernWebViewCache/u.test(await read('app/src/main/java/io/github/yuloong07star/luwi/ui/HostScreen.kt')),
+], [false])
 
 // 浮标输入条是第三块 dsh WebView: 收起只摘, 展开必须把原来那一块挂回去; host 重启换 URL 才重载
 check('浮标输入条收起再展开是重新挂上, 不是重载', [
