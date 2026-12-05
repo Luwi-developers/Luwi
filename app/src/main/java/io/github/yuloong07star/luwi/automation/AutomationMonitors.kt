@@ -482,5 +482,7 @@ class AutomationAlarmReceiver : android.content.BroadcastReceiver() {
         AutomationEngine.onOnce(context)
         // 响过之后要重排下一次: 这一次的账已经记完, 规则没变也要把闹钟往前挪
         AutomationEngine.invalidate()
+        // 广播到点这一口: 顺手按账本对一次 (五口之一)
+        io.github.yuloong07star.luwi.time.LwJobs.poke(context, "alarm")
     }
 }

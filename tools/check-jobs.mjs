@@ -156,6 +156,31 @@ check('十、写账的单测在', () => {
   }
 })
 
-console.log(fails.length === 0 ? 'check-jobs: 十节都过' : `check-jobs: ${fails.length} 节没过`)
+// 十一、五个对账入口: 服务起 / 解锁 / 广播 / 一场跑完 / 15 分钟心跳
+check('十一、五个对账入口都在', () => {
+  const reasons = new Set()
+  for (const full of ktFiles(join(root, 'app/src/main/java'))) {
+    const text = readFileSync(full, 'utf8')
+    for (const m of text.matchAll(/LwJobs\.poke\([^,]+,\s*"([a-z-]+)"\)/g)) reasons.add(m[1])
+  }
+  must(reasons.size === 5, `对账入口只有 ${reasons.size} 个: ${[...reasons].join(',')}`)
+  for (const why of ['service', 'unlock', 'alarm', 'task-done', 'heartbeat']) {
+    must(reasons.has(why), `少了 ${why} 这一口`)
+  }
+  // 接收器必须真的在 manifest 里: 只建了类不注册, 到点那一条广播谁也收不到
+  const manifest = read('app/src/main/AndroidManifest.xml')
+  must(/<receiver\s+android:name="\.time\.LwJobsReceiver"\s+android:exported="false"/.test(manifest),
+    'LwJobsReceiver 没在 manifest 里注册 (或不是 exported=false)')
+  // poke 自己不许抛: 里面必须是 runCatching
+  must(/fun poke\(context: Context, why: String\) \{\s*runCatching \{ reconcile\(context\) \}/.test(jobs),
+    'poke 没有把 reconcile 包进 runCatching')
+  // 15 分钟闸只给心跳那口用, 不许顺手改 60 s 的拍子
+  const engine = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
+  must(/private const val POKE_INTERVAL_MS = 15 \* 60_000L/.test(engine), '心跳闸不是 15 分钟')
+  must(/private const val HEARTBEAT_SECONDS = 60L/.test(engine), '顺手把心跳拍子改了')
+  must(/if \(now - lastPokeAt >= POKE_INTERVAL_MS\)/.test(engine), '心跳那口没有闸')
+})
+
+console.log(fails.length === 0 ? 'check-jobs: 十一节都过' : `check-jobs: ${fails.length} 节没过`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)

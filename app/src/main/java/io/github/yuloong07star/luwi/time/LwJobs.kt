@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import io.github.yuloong07star.luwi.host.DshHost
 import java.io.File
 import java.time.Instant
@@ -22,6 +23,8 @@ import org.json.JSONObject
  * 写下 `nextAt`; 读的人只有这一层. 拆掉旧闹钟之后, 写者也会一起并进来
  */
 internal object LwJobs {
+    private const val TAG = "LwJobs"
+
     /** 账本文件名: `$DSH_HOME/lw/jobs.json` */
     const val FILE = "jobs.json"
 
@@ -195,6 +198,18 @@ internal object LwJobs {
         if (due == "skip") return reading(job, now, zone) + " · 跳过"
         val exact = arm(context, job)
         return reading(job, now, zone, degraded = !exact)
+    }
+
+    /**
+     * 五个入口都走这一个: 服务起来 / 解锁 / 旧闹钟广播到点 / 一场跑完 / 15 分钟心跳
+     *
+     * 只做对账, 不抛错: 账本空 (reconcile 回 null) 就什么都不打; 出错只记一笔, 绝不让
+     * 广播接收器或心跳线程因为一本账本崩掉
+     */
+    fun poke(context: Context, why: String) {
+        runCatching { reconcile(context) }
+            .onSuccess { line -> if (line != null) Log.i(TAG, "reconcile after $why: $line") }
+            .onFailure { Log.w(TAG, "reconcile after $why failed", it) }
     }
 
     /** 下一次触发离现在还有多久, 读数的另一半 */
