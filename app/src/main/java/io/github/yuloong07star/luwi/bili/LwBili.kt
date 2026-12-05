@@ -26,11 +26,11 @@ internal object LwBili {
         val pn = request.int("pn", 1).coerceIn(1, 50)
 
         if (http.outOfStrikes()) {
-            return answer(op, 0, false, "这一轮不拿了: 连着被挡三次 (-412 风控), 过几分钟再问")
+            return answer(op, 0, false, "这一轮不拿了: 连着被挡三次 (-412 风控), 过几分钟再问", ok = false)
         }
         val wait = http.blockedForMs()
         if (wait > 0L) {
-            return answer(op, 0, false, "刚被挡了一下, 还要等 ${wait / 1000L} 秒再问")
+            return answer(op, 0, false, "刚被挡了一下, 还要等 ${wait / 1000L} 秒再问", ok = false)
         }
 
         val key = BiliCache.keyOf(op, listOf(op, ps.toString(), pn.toString(), request.str("mid"), request.str("bvid"), request.str("keyword")))
@@ -43,12 +43,16 @@ internal object LwBili {
             "up" -> up(http, request.str("mid"), ps, pn)
             "video" -> video(http, request.str("bvid"))
             "search" -> search(http, request.str("keyword"), pn)
-            else -> return answer(op, 0, false, "op 只有 hot / feed / up / video / search, 不是 $op")
-        } ?: return answer(op, 0, false, "这次没拿到: 网络或接口没回, 可以等下再问一次")
+            else -> return answer(op, 0, false, "op 只有 hot / feed / up / video / search, 不是 $op", ok = false)
+        } ?: return answer(op, 0, false, "这次没拿到: 网络或接口没回, 可以等下再问一次", ok = false)
 
-        if (!text.startsWith(FAIL_MARK)) cache.put(key, text)
+        // 失败 (FAIL_MARK 前缀) 不缓存、不清退避、ok=false; 成功才缓存 + noteOk + ok=true
+        if (text.startsWith(FAIL_MARK)) {
+            return answer(op, countOfText(text), false, text.removePrefix(FAIL_MARK), ok = false)
+        }
+        cache.put(key, text)
         http.noteOk()
-        return answer(op, countOfText(text), false, text.removePrefix(FAIL_MARK))
+        return answer(op, countOfText(text), false, text)
     }
 
     private fun hot(http: BiliHttp, ps: Int, pn: Int): String? {
@@ -201,8 +205,8 @@ internal object LwBili {
     private fun indexed(rows: List<String>): List<String> =
         rows.take(MAX_ROWS).mapIndexed { index, row -> "${index + 1}. ${row.trim()}" }
 
-    private fun answer(op: String, count: Int, cached: Boolean, text: String): JsonObject = buildJsonObject {
-        put("ok", !text.startsWith("这一轮") && !text.startsWith("刚被挡") && !text.startsWith("这次没拿到"))
+    private fun answer(op: String, count: Int, cached: Boolean, text: String, ok: Boolean = true): JsonObject = buildJsonObject {
+        put("ok", ok)
         put("op", op)
         put("count", count)
         put("cached", cached)

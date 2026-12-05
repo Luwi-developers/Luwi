@@ -103,6 +103,21 @@ check('首页推荐与搜索 5 分钟', /"feed", "search" -> 5L \* 60L \* 1000L/
 check('up 与单视频 30 分钟', /else -> 30L \* 60L \* 1000L/.test(rows), true)
 check('缓存落在 dsh-home 下', /"dsh-home"\), "lw"\)/.test(cache) && /"bili\/cache"/.test(cache), true)
 
+console.log('五 · 回执与缓存 (补)')
+// 2026-12-06 审出: noteOk 曾无条件清零退避、失败回执曾误报 ok=true —— 钉住这两条别回退
+check('退避不被风控清零 (noteOk 只在成功分支)', [
+  rows.includes('if (text.startsWith(FAIL_MARK))'),
+  rows.includes('cache.put(key, text)'),
+  rows.includes('http.noteOk()'),
+  rows.indexOf('if (text.startsWith(FAIL_MARK))') < rows.indexOf('http.noteOk()'),
+  rows.indexOf('cache.put(key, text)') < rows.indexOf('http.noteOk()'),
+], [true, true, true, true, true])
+check('失败回执 ok=false (answer 显式收 ok)', [
+  rows.includes('ok: Boolean = true'),
+  rows.includes('put("ok", ok)'),
+  rows.includes('ok = false'),
+], [true, true, true])
+
 console.log('六 · 只读')
 const writePaths = ['/x/v2/reply/add', 'coin/add', 'thumbup', 'favorite/add', 'archive/add', 'creative']
 check('源码里没有任何写接口', writePaths.filter((one) => rows.includes(one)).length, 0)
