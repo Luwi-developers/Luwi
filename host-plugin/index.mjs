@@ -302,7 +302,7 @@ export function apply(ctx) {
   }
   // 重启之后把上一场主动对话的记号接回来: 那道闸在旧会话里继续生效 (读不到就当没有)
   void proactiveStateRestore()
-  void runStateRestore()
+  void runStateBoot()
 
   // 语音输入是 dsh 里可选的一套 (voice-input bundle 带的那个客户端录音按钮): 服务在才注册
   // 本机的转写 provider, 不在就什么都不做 —— 一个可选能力不该让 lw_* 那堆工具跟着挂
@@ -15451,6 +15451,43 @@ async function runStateSave(run) {
   if (path === null || !run) return
   currentRunMode = typeof run.mode === 'string' && run.mode !== '' ? run.mode : null
   await writeRouterJson(path, run)
+}
+
+/** 旧账一次性迁移 (T2): `proactive.json` / `explore.json` 里还活着的这一场搬进 `run.json`;
+ *  旧文件一个字节都不改 (只读保留), 已经有 run.json 就什么也不做 */
+async function runStateMigrate() {
+  const path = runStatePath()
+  if (path === null) return false
+  if ((await readRouterJson(path)) !== null) return false
+  let run = null
+  const talk = (await readRouterJson(proactiveStatePath()))?.run
+  if (talk && typeof talk.session === 'string' && talk.session !== '') {
+    const at = Number(talk.startedAt) || Date.now()
+    run = {
+      day: typeof talk.day === 'string' && talk.day !== '' ? talk.day : routerDayKey(at),
+      session: talk.session,
+      mode: 'talk',
+      turns: 0,
+      recent: [],
+    }
+  } else {
+    const walk = (await readRouterJson(exploreStatePath()))?.run
+    if (walk && typeof walk.session === 'string' && walk.session !== '') {
+      const at = Number(walk.startedAt) || Date.now()
+      run = { day: routerDayKey(at), session: walk.session, mode: 'work', turns: 0, recent: [] }
+    }
+  }
+  if (run === null) return false
+  await runStateSave(run)
+  console.log(`luwi-channel: run.json was built from the older books (${run.mode}, day ${run.day});`
+    + ' the old files stay read-only')
+  return true
+}
+
+/** 启动时把这一本账接起来: 先补旧账 (只补一次), 再把今天这一场是哪一档接回来 */
+async function runStateBoot() {
+  await runStateMigrate()
+  await runStateRestore()
 }
 
 /** 重启之后把今天这一场的档接回来 (读不到就当不知道, 闸退回老口径) */

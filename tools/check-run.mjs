@@ -176,7 +176,7 @@ expect(
   '⑨ 落账时没有把档记下来',
 )
 expect(host.includes('async function runStateRestore()'), '⑨ 重启之后没有把档接回来')
-expect(host.includes('void runStateRestore()'), '⑨ 注册时没有调用恢复')
+expect(host.includes('void runStateBoot()'), '⑨ 注册时没有调用恢复')
 expect(
   host.includes("if (screen && currentRunMode === 'talk') {"),
   '⑨ 聊天场的屏闸没接上',
@@ -210,10 +210,24 @@ expect(handoffText({ episodes: ['a'], nextTask: 'b', openWishes: ['c'], checks: 
 expect(handoffMissing({ episodes: [], nextTask: '', openWishes: [], checks: [] }).length === 4,
   '⑩ 四样全缺时该报四样')
 
+/* ⑪ 旧账迁移: 只在 run.json 还没有时补一次, 旧文件只读保留 */
+
+const migrateStart = host.indexOf('async function runStateMigrate()')
+const migrateEnd = host.indexOf('async function runStateBoot()')
+expect(migrateStart > 0 && migrateEnd > migrateStart, '⑪ 没有这一次性迁移')
+const migrate = migrateStart > 0 && migrateEnd > migrateStart ? host.slice(migrateStart, migrateEnd) : ''
+expect(migrate.includes('if ((await readRouterJson(path)) !== null) return false'), '⑪ 已经有 run.json 时不该再写')
+expect(migrate.includes('readRouterJson(proactiveStatePath())'), '⑪ 没有从主动那一本旧账读')
+expect(migrate.includes('readRouterJson(exploreStatePath())'), '⑪ 没有从探索那一本旧账读')
+expect(migrate.includes("mode: 'talk'") && migrate.includes("mode: 'work'"), '⑪ 两本旧账各自该记成什么档')
+expect(migrate.includes('await runStateSave(run)'), '⑪ 迁移结果没有落盘')
+expect(!/unlink\(|\brm\(|rmSync\(|truncate\(/.test(migrate), '⑪ 迁移不许删旧文件')
+expect(host.includes('await runStateMigrate()\n  await runStateRestore()'), '⑪ 启动时应当先迁移再恢复')
+
 /* 收尾 */
 
 if (failures.length === 0) {
-  notes.push('十节都过: 跨天新开 / 同日不切 / 交接四样 / act 三例 / recent 三条 / 顺延 / 接线 / 探索并账 / 聊天场不碰屏 / 跨天交接')
+  notes.push('十一节都过: 跨天新开 / 同日不切 / 交接四样 / act 三例 / recent 三条 / 顺延 / 接线 / 探索并账 / 聊天场不碰屏 / 跨天交接 / 旧账迁移')
   console.log(notes.map((line) => `- ${line}`).join('\n'))
   process.exit(0)
 }
