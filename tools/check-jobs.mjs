@@ -156,15 +156,15 @@ check('十、写账的单测在', () => {
   }
 })
 
-// 十一、五个对账入口: 服务起 / 解锁 / 广播 / 一场跑完 / 15 分钟心跳
-check('十一、五个对账入口都在', () => {
+// 十一、六个对账入口: 服务起 / 解锁 / 广播 / 一场跑完 / 15 分钟心跳 / 开机
+check('十一、六个对账入口都在', () => {
   const reasons = new Set()
   for (const full of ktFiles(join(root, 'app/src/main/java'))) {
     const text = readFileSync(full, 'utf8')
     for (const m of text.matchAll(/LwJobs\.poke\([^,]+,\s*"([a-z-]+)"\)/g)) reasons.add(m[1])
   }
-  must(reasons.size === 5, `对账入口只有 ${reasons.size} 个: ${[...reasons].join(',')}`)
-  for (const why of ['service', 'unlock', 'alarm', 'task-done', 'heartbeat']) {
+  must(reasons.size === 6, `对账入口只有 ${reasons.size} 个: ${[...reasons].join(',')}`)
+  for (const why of ['service', 'unlock', 'alarm', 'task-done', 'heartbeat', 'boot']) {
     must(reasons.has(why), `少了 ${why} 这一口`)
   }
   // 接收器必须真的在 manifest 里: 只建了类不注册, 到点那一条广播谁也收不到
