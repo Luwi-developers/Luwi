@@ -134,10 +134,44 @@ expect(
 )
 expect(!host.includes('requireRunPath('), '⑦ 缺 DSH_HOME 时不该抛错 (应当什么也不做)')
 
+/* ⑧ 探索那一场也记进同一本账, 且留有回退开关 (sim.json.session.legacy) */
+
+expect(
+  host.includes('async function runLegacyMode()') && host.includes('sim?.session?.legacy === true'),
+  '⑧ 没有 session.legacy 这条回退开关',
+)
+expect(
+  host.includes("planNextRun(runBook, { day: today, session: exploreRun.session, act: 'explore' })"),
+  '⑧ 探索那一场没有走 planNextRun',
+)
+expect(
+  host.includes('if (legacyRun || runPlan.start) {'),
+  '⑧ 探索那一场没有按判定决定要不要新建会话',
+)
+expect(
+  host.includes('created === null ? String(runPlan.run.session) : String(created.sessionId)'),
+  '⑧ 探索那一场没有复用今天这一场的 session',
+)
+expect(
+  host.includes('runStateSave(appendRecent({ ...runPlan.run, day: today, session: sessionId, mode: MODE_WORK }, openLine))'),
+  '⑧ 探索那一场没有记进 run.json',
+)
+expect(modeOf('explore') === 'work', '⑧ explore 应当记成 work 档')
+expect(
+  planNextRun({ day: '2026-12-05', session: 's1', mode: 'work', turns: 3, recent: [] },
+    { day: '2026-12-05', session: 's1', act: 'explore' }).start === false,
+  '⑧ 同一天同一场再点探索时不该新开',
+)
+expect(
+  planNextRun({ day: '2026-12-05', session: 's1', mode: 'work', turns: 3, recent: [] },
+    { day: '2026-12-06', session: 's1', act: 'explore' }).start === true,
+  '⑧ 跨天点探索时应当新开',
+)
+
 /* 收尾 */
 
 if (failures.length === 0) {
-  notes.push('七节都过: 跨天新开 / 同日不切 / 交接四样 / act 三例 / recent 三条 / 顺延 / 接线')
+  notes.push('八节都过: 跨天新开 / 同日不切 / 交接四样 / act 三例 / recent 三条 / 顺延 / 接线 / 探索并账')
   console.log(notes.map((line) => `- ${line}`).join('\n'))
   process.exit(0)
 }

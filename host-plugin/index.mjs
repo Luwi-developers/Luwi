@@ -32,7 +32,7 @@ import { defineTool as registerTool } from '@deepseek-ai/dsh-tools'
 // 纯函数都放那一个文件里: 宿主这一侧只负责"喂读数 / 拼进提示词", 判据可以直接 import 它真跑
 import * as emotion from './emotion/state.mjs'
 import { appendJsonl, readJsonl, writeJsonl } from './emotion/ledger.mjs'
-import { appendRecent, bumpTurns, normalizeRun, planNextRun } from './run-state.mjs'
+import { MODE_WORK, appendRecent, bumpTurns, normalizeRun, planNextRun } from './run-state.mjs'
 
 /** Set by the app when it starts the host; both absent everywhere else */
 const ENDPOINT_VARIABLE = 'LW_CHANNEL_ENDPOINT'
@@ -15450,6 +15450,12 @@ async function runStateSave(run) {
   await writeRouterJson(path, run)
 }
 
+/** `sim.json.session.legacy` 为 true 时退回各自开一场的老路 (T2 的回退口径) */
+async function runLegacyMode() {
+  const sim = await readSimJson()
+  return sim?.session?.legacy === true
+}
+
 /* ── 主动开口的节拍 (2026-11-28, R10) ───────────────────────────────────────
  *
  * 以前"到点"靠 `AlarmManager` (Kotlin 的 `RouterTick`), 而这台 vivo 会把后台闹钟冻住 —— 真机上
@@ -19763,6 +19769,11 @@ async function startExplore(ctx, options = {}) {
   // 省电只当读数: 读到什么都不拒, 只把"探针抛错过"记下来
   const power = await explorePowerSave()
   if (!power.known) exploreState.powerSaveUnknown = true
+  const startedAt = Date.now()
+  const today = routerDayKey(startedAt)
+  const runBook = await runStateLoad()
+  const runPlan = planNextRun(runBook, { day: today, session: exploreRun.session, act: 'explore' })
+  const legacyRun = await runLegacyMode()
   const controller = ctx?.get?.('sessionController')
   if (!controller) throw new Error('this profile has no session controller, so an exploration has nowhere to go')
   const workspace = await ensureExploreWorkspace(ctx)
@@ -19771,23 +19782,24 @@ async function startExplore(ctx, options = {}) {
   exploreState.presetWhy = preset.why
   const minutes = exploreClamp(options?.minutes, EXPLORE_MINUTES_RANGE, EXPLORE_MINUTES_DEFAULT)
   const stepLimit = exploreClamp(options?.steps, EXPLORE_STEPS_RANGE, EXPLORE_STEPS_DEFAULT)
-  const startedAt = Date.now()
   const summaryPath = await exploreLatestSummary()
   const request = {
     ...ballCreatePlace(workspace),
     ...(preset.id === undefined ? {} : { agentPreset: preset.id }),
   }
   let created = null
-  try {
-    created = await controller.create(request)
-  } catch (error) {
-    if (preset.id === undefined || preset.id === 'standard') throw error
-    created = await controller.create({ ...ballCreatePlace(workspace), agentPreset: 'standard' })
-    exploreState.preset = 'standard'
-    exploreState.presetWhy = `${preset.why}; the create failed (${describePresetFailure(error)}),`
-      + ' so standard was used instead'
+  if (legacyRun || runPlan.start) {
+    try {
+      created = await controller.create(request)
+    } catch (error) {
+      if (preset.id === undefined || preset.id === 'standard') throw error
+      created = await controller.create({ ...ballCreatePlace(workspace), agentPreset: 'standard' })
+      exploreState.preset = 'standard'
+      exploreState.presetWhy = `${preset.why}; the create failed (${describePresetFailure(error)}),`
+        + ' so standard was used instead'
+    }
   }
-  const sessionId = String(created.sessionId)
+  const sessionId = created === null ? String(runPlan.run.session) : String(created.sessionId)
   exploreRun.session = sessionId
   exploreRun.workspace = workspace?.path ?? ''
   exploreRun.startedAt = startedAt
@@ -19808,8 +19820,10 @@ async function startExplore(ctx, options = {}) {
     ? options.speakOnFinish.trim()
     : ''
   await exploreStateWrite()
+  const openLine = exploreStartLine(options?.text, exploreRun, summaryPath)
+  await runStateSave(appendRecent({ ...runPlan.run, day: today, session: sessionId, mode: MODE_WORK }, openLine))
   try {
-    await exploreSay(ctx, exploreStartLine(options?.text, exploreRun, summaryPath))
+    await exploreSay(ctx, openLine)
   } catch (error) {
     exploreState.lastError = `the first line was not delivered: ${error?.message ?? error}`
     exploreReset()
