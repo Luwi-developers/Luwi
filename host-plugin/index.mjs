@@ -32,7 +32,7 @@ import { defineTool as registerTool } from '@deepseek-ai/dsh-tools'
 // 纯函数都放那一个文件里: 宿主这一侧只负责"喂读数 / 拼进提示词", 判据可以直接 import 它真跑
 import * as emotion from './emotion/state.mjs'
 import { appendJsonl, readJsonl, writeJsonl } from './emotion/ledger.mjs'
-import { MODE_WORK, appendRecent, bumpTurns, normalizeRun, planNextRun } from './run-state.mjs'
+import { MODE_WORK, appendRecent, bumpTurns, handoffMissing, handoffText, normalizeRun, planNextRun } from './run-state.mjs'
 
 /** Set by the app when it starts the host; both absent everywhere else */
 const ENDPOINT_VARIABLE = 'LW_CHANNEL_ENDPOINT'
@@ -15463,6 +15463,48 @@ async function runStateRestore() {
   }
 }
 
+/** 交接包四样 (T2 的跨天开场用): 情节最近 8 条 / 探索卡里的 nextTask / 未闭合的 wish / 还在盯的 checks */
+async function runHandoffPack() {
+  const pack = { episodes: [], nextTask: '', openWishes: [], checks: [] }
+  const keep = (value) => {
+    const one = typeof value === 'string' ? value.trim() : ''
+    return one === '' ? null : one
+  }
+  try {
+    const rows = await readEpisodes()
+    pack.episodes = rows.slice(-8).map((one) => keep(one?.text ?? one?.summary ?? one?.what)).filter(Boolean)
+  } catch (error) {
+    console.warn(`luwi-channel: the handoff episodes were not read: ${error?.message ?? error}`)
+  }
+  try {
+    const path = exploreTaskPath()
+    if (path !== null) {
+      const text = await readFile(path, 'utf8')
+      const line = text.split('\n').map((one) => one.trim())
+        .find((one) => one !== '' && !one.startsWith('#') && !one.startsWith('-') && !one.startsWith('>'))
+      pack.nextTask = keep(line) ?? ''
+    }
+  } catch (error) {
+    console.warn(`luwi-channel: the handoff nextTask was not read: ${error?.message ?? error}`)
+  }
+  try {
+    const wishes = await readWishes()
+    pack.openWishes = wishes
+      .filter((one) => one?.done !== true && one?.closed !== true)
+      .map((one) => keep(one?.text ?? one?.what ?? one?.title)).filter(Boolean).slice(0, 5)
+  } catch (error) {
+    console.warn(`luwi-channel: the handoff wishes were not read: ${error?.message ?? error}`)
+  }
+  try {
+    const state = (await readRouterJson(routerStatePath())) ?? {}
+    const checks = Array.isArray(state.checks) ? state.checks : []
+    pack.checks = checks.map((one) => keep(one?.what ?? one?.text)).filter(Boolean).slice(0, 5)
+  } catch (error) {
+    console.warn(`luwi-channel: the handoff checks were not read: ${error?.message ?? error}`)
+  }
+  return pack
+}
+
 /** `sim.json.session.legacy` 为 true 时退回各自开一场的老路 (T2 的回退口径) */
 async function runLegacyMode() {
   const sim = await readSimJson()
@@ -18193,6 +18235,14 @@ async function startProactive(ctx, options = {}) {
   proactiveStarts += 1
   // 这一场第一次开: 账本换成今天这一场 (mode 由 `last.act` 映射, 开场定死)
   await runStateSave(appendRecent({ ...runPlan.run, day: today, session: sessionId }, openLine))
+  // 跨天新开这一场: 把上一场留下的四样接过来 (T2); 缺哪样就写出来, 不假装齐全
+  let handoff = ''
+  if (runPlan.why === 'cross-day') {
+    const pack = await runHandoffPack()
+    const missing = handoffMissing(pack)
+    handoff = `\n\n${handoffText(pack)}`
+    if (missing.length > 0) handoff += `\n交接包不全: 缺 ${missing.join(' / ')}, 已知的就这些.`
+  }
   // 快照的读数 (判据与真机验收都看这一行): 几条、多少字进了哪一场
   if (snapshot !== '') {
     console.log(`luwi-channel: proactive snapshot ${Math.max(0, snapshot.split('\n').length - 2)} row(s),`
@@ -18213,7 +18263,7 @@ async function startProactive(ctx, options = {}) {
       controller,
       sessionId,
       // `via: 'proactive'` 是给门户的记号: 开场提示词不进门户正文, 但她说的那几句照常投 (2026-11-12 #38)
-      { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, mood?.block ?? ''), via: 'proactive' },
+      { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, mood?.block ?? '') + handoff, via: 'proactive' },
       { images: [] },
     )
   } catch (error) {

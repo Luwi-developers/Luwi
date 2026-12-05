@@ -191,10 +191,29 @@ expect(
   '⑨ 聊天场的屏闸应当在档位判定之前',
 )
 
+/* ⑩ 跨天开场: 交接包四样拼进新开那一场的正文, 缺哪样就写出来 */
+
+expect(host.includes('async function runHandoffPack()'), '⑩ 没有读交接包这一步')
+expect(host.includes('await readEpisodes()'), '⑩ 交接的"情节"没有从 episodes 读')
+expect(host.includes('exploreTaskPath()'), '⑩ 交接的 nextTask 没有读探索卡')
+expect(host.includes('await readWishes()'), '⑩ 交接的 wish 没有读')
+expect(host.includes('routerStatePath()'), '⑩ 交接的 checks 没有读')
+expect(host.includes("if (runPlan.why === 'cross-day') {"), '⑩ 只在跨天那一次接交接包')
+expect(host.includes('handoffMissing(pack)'), '⑩ 缺哪样没算出来')
+expect(host.includes("交接包不全: 缺 ${missing.join(' / ')}, 已知的就这些"), '⑩ 缺了也不说')
+expect(
+  (host.match(/\+ handoff, via: 'proactive'/g) ?? []).length === 1,
+  '⑩ 交接包只该拼在"新开这一场"那一处',
+)
+expect(handoffText({ episodes: ['a'], nextTask: 'b', openWishes: ['c'], checks: ['d'] }).includes('b'),
+  '⑩ handoffText 没把 nextTask 写进正文')
+expect(handoffMissing({ episodes: [], nextTask: '', openWishes: [], checks: [] }).length === 4,
+  '⑩ 四样全缺时该报四样')
+
 /* 收尾 */
 
 if (failures.length === 0) {
-  notes.push('九节都过: 跨天新开 / 同日不切 / 交接四样 / act 三例 / recent 三条 / 顺延 / 接线 / 探索并账 / 聊天场不碰屏')
+  notes.push('十节都过: 跨天新开 / 同日不切 / 交接四样 / act 三例 / recent 三条 / 顺延 / 接线 / 探索并账 / 聊天场不碰屏 / 跨天交接')
   console.log(notes.map((line) => `- ${line}`).join('\n'))
   process.exit(0)
 }
