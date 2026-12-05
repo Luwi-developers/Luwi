@@ -43,3 +43,5 @@ logcat.log
 
 # docx-preview 打包器第一次跑时 npm install 的依赖 (tools/build-docx-preview.mjs), 产物是 lib/client.js
 /presets/docx-preview/.deps/
+# 一次性审计产物 (tools/audit 那些跑完就删的目录)
+.lwtmp/
