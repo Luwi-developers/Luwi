@@ -1,8 +1,6 @@
 package io.github.yuloong07star.luwi.tool
 
 import io.github.yuloong07star.luwi.time.LwJobs
-import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -82,8 +80,6 @@ internal object RouterTick {
     data class Lead(val next: Long = 0L, val open: Boolean = false)
 
     /** 与自动指令 (41) / 探索 (42) / 主动对话 (43) 各占一个, 互不覆盖 */
-    private const val REQUEST = 44
-
     private val json = Json { ignoreUnknownKeys = true }
     private val worker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "lw-router-tick").apply { isDaemon = true }
@@ -263,10 +259,8 @@ internal object RouterTick {
 
     /** 按当前开关排下一次 (关着就撤销) */
     fun arm(context: Context) {
-        val manager = context.getSystemService(AlarmManager::class.java) ?: return
-        val pending = intent(context)
+        // T5 第六刀: 不再自己排闹钟, 只把"下次几点"记进账本
         if (!enabled(context)) {
-            manager.cancel(pending)
             runCatching { LwJobs.drop(context, "router", "tick") }
             return
         }
@@ -281,24 +275,9 @@ internal object RouterTick {
             lead,
             now,
         )
-        val exact = runCatching { manager.canScheduleExactAlarms() }.getOrDefault(false)
-        runCatching {
-            if (exact) {
-                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
-            } else {
-                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
-            }
-        }.onFailure { Log.w(TAG, "the router alarm could not be armed", it) }
-        // 记账: 判断层走 router 那一条 (常规档); 现在只写不读
         runCatching { LwJobs.upsert(context, "router", "tick", next, "router") }
+            .onFailure { Log.w(TAG, "the router tick could not be recorded", it) }
     }
-
-    private fun intent(context: Context): PendingIntent = PendingIntent.getBroadcast(
-        context,
-        REQUEST,
-        Intent(context, RouterTickReceiver::class.java),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
 
     /** 接收器那条: 放到自己的工作线程上做, 不占主线程 */
     fun fireAsync(context: Context, done: () -> Unit) {
@@ -337,12 +316,3 @@ internal object RouterTick {
     }
 }
 
-/** 唤醒的闹钟广播: `exported=false`, 只可能被本应用自己的 `PendingIntent` 叫到 */
-class RouterTickReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent?) {
-        // 广播到点这一口: 顺手按账本对一次 (五口之一)
-        io.github.yuloong07star.luwi.time.LwJobs.poke(context, "alarm")
-        val pending = goAsync()
-        RouterTick.fireAsync(context) { pending.finish() }
-    }
-}

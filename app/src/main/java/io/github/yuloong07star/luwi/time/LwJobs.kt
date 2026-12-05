@@ -120,14 +120,20 @@ internal object LwJobs {
      */
     fun upsert(context: Context, source: String, id: String, nextAt: Long, thenKind: String): Boolean {
         if (source !in SOURCES || id.isBlank() || nextAt <= 0L) return false
-        return write(context, merge(read(context), Job(source, id, nextAt, thenKind)))
+        val saved = write(context, merge(read(context), Job(source, id, nextAt, thenKind)))
+        // 写完顺手把最近那一响排上: 全仓只有这一层碰 AlarmManager, 写的人不用管闹钟
+        if (saved) reconcile(context)
+        return saved
     }
 
     /** 撤掉自己那一条: 排期关掉之后, 账本上不许留一个不会响的幽灵 */
     fun drop(context: Context, source: String, id: String): Boolean {
         val jobs = read(context)
         val rest = without(jobs, source, id)
-        return if (rest.size == jobs.size) true else write(context, rest)
+        if (rest.size == jobs.size) return true
+        val saved = write(context, rest)
+        if (saved) reconcile(context)
+        return saved
     }
 
     /** 同一来源同一条目替换掉, 别人的那一行原样留着 (纯函数, 好测) */
@@ -166,17 +172,7 @@ internal object LwJobs {
      */
     fun arm(context: Context, job: Job): Boolean {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pending = PendingIntent.getBroadcast(
-            context,
-            channelOf(job),
-            Intent(context, LwJobsReceiver::class.java).apply {
-                action = LwJobsReceiver.ACTION
-                putExtra(LwJobsReceiver.EXTRA_SOURCE, job.source)
-                putExtra(LwJobsReceiver.EXTRA_ID, job.id)
-                putExtra(LwJobsReceiver.EXTRA_CHANNEL, channelOf(job))
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val pending = pendingOf(context, channelOf(job))
         return runCatching {
             if (canArmExactly(context)) {
                 manager.setAlarmClock(AlarmManager.AlarmClockInfo(job.nextAt, pending), pending)
@@ -188,14 +184,38 @@ internal object LwJobs {
         }.getOrElse { false }
     }
 
+    /** 撤掉两条通道的闹钟 (账空了、或者整条作废时用) */
+    fun cancel(context: Context) {
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        for (channel in intArrayOf(LwClock.RC_HARD, LwClock.RC_REGULAR)) {
+            runCatching { manager.cancel(pendingOf(context, channel)) }
+        }
+    }
+
+    /** 与 [arm] 里同一个 PendingIntent (extras 不参与匹配, 所以这里不带也行) */
+    private fun pendingOf(context: Context, channel: Int): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        channel,
+        Intent(context, LwJobsReceiver::class.java).setAction(LwJobsReceiver.ACTION),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
     /**
      * 对账: 挑下一响排上; 过期的那条按 [whenDue] 处理
      * 回一行读数 (没有账就 null)
      */
     fun reconcile(context: Context, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String? {
-        val job = nextOf(read(context)) ?: return null
+        val job = nextOf(read(context))
+        if (job == null) {
+            cancel(context)
+            return null
+        }
         val due = whenDue(job, now)
-        if (due == "skip") return reading(job, now, zone) + " · 跳过"
+        if (due == "skip") {
+            // 过期太久的整条作废: 撤掉闹钟, 下一笔账由写者补
+            cancel(context)
+            return reading(job, now, zone) + " · 跳过"
+        }
         val exact = arm(context, job)
         return reading(job, now, zone, degraded = !exact)
     }

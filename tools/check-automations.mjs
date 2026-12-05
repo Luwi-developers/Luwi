@@ -319,8 +319,10 @@ check('once 的排闹钟与自关都在引擎里', [
   /if \(whenKind == "once"\)/.test(rule),
   /private fun retireOnce\(/.test(engine),
   /retireMissedOnce/.test(engine),
-  /AutomationEngine\.onOnce\(context\)/.test(await read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationMonitors.kt')),
-], [true, true, true, true])
+  // 2026-12-05 T5 第六刀: 到点的分派从旧接收器搬进 LwJobsReceiver, 且旧文件里不许再有
+  /AutomationEngine\.onOnce\(app\)/.test(await read('app/src/main/java/io/github/yuloong07star/luwi/time/LwJobsReceiver.kt')),
+  !/AutomationEngine\.onOnce\(context\)/.test(await read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationMonitors.kt')),
+], [true, true, true, true, true])
 
 check('设置页那一行念「只响一次 · 时刻」', /"只响一次 · "/.test(rule), true)
 

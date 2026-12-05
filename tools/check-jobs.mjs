@@ -77,7 +77,7 @@ check('五、过期处理走 LwClock.late', () => {
 // 六、到点那个入口: 只对账, 异步收尾
 check('六、接收器只对账且 goAsync', () => {
   must(/goAsync\(\)/.test(receiver), '没收尾, 广播里做长活会被杀')
-  must(/LwJobs\.reconcile\(context\)/.test(receiver), '没有对账')
+  must(/LwJobs\.poke\(context, "alarm"\)/.test(receiver), '没有对账 (poke 那一口)')
   must(/channel=/.test(receiver), '日志里没写 channel')
 })
 
@@ -181,6 +181,33 @@ check('十一、五个对账入口都在', () => {
   must(/if \(now - lastPokeAt >= POKE_INTERVAL_MS\)/.test(engine), '心跳那口没有闸')
 })
 
-console.log(fails.length === 0 ? 'check-jobs: 十一节都过' : `check-jobs: ${fails.length} 节没过`)
+// 十二、旧闹钟接收器删净; 到点这一层自己分派三种来源
+check('十二、旧接收器删净且分派齐全', () => {
+  const all = ktFiles(join(root, 'app/src/main/java')).map((f) => readFileSync(f, 'utf8'))
+  for (const name of ['AutomationAlarmReceiver', 'ProactiveAlarmReceiver', 'RouterTickReceiver']) {
+    must(!all.some((text) => new RegExp(`class ${name}\\b`).test(text)), `还有 ${name} 的类定义`)
+    must(!read('app/src/main/AndroidManifest.xml').includes(name), `清单里还挂着 ${name}`)
+  }
+  // 分派: 三种来源都在, 而且是"先干活后对账"
+  const receiver = read('app/src/main/java/io/github/yuloong07star/luwi/time/LwJobsReceiver.kt')
+  for (const source of ['automation', 'proactive', 'router']) {
+    must(new RegExp(`"${source}" ->`).test(receiver), `LwJobsReceiver 不分派 ${source}`)
+  }
+  must(receiver.indexOf('dispatch(context, source, id)') < receiver.indexOf('LwJobs.poke(context, "alarm")'),
+    '顺序反了: 必须先让执行者干活, 再按账本对账')
+  // 写者不再自己排闹钟: 三个旧文件里一个 set* 都不许有
+  for (const path of [
+    'app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationMonitors.kt',
+    'app/src/main/java/io/github/yuloong07star/luwi/tool/ProactiveSchedule.kt',
+    'app/src/main/java/io/github/yuloong07star/luwi/tool/RouterTick.kt',
+  ]) {
+    const text = read(path)
+    for (const call of ['setExact', 'setAlarmClock', 'setAndAllowWhileIdle', 'AlarmManager']) {
+      must(!text.includes(call), `${path.split('/').pop()} 还在碰 ${call}`)
+    }
+  }
+})
+
+console.log(fails.length === 0 ? 'check-jobs: 十二节都过' : `check-jobs: ${fails.length} 节没过`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)
