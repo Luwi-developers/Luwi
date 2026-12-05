@@ -161,7 +161,7 @@ check('30 分钟闸是一笔单独的账 (proactive-gate.json)', [
   /const val GAP_MINUTES = 30/u.test(gateKotlin),
   /const val GAP_MS = GAP_MINUTES \* 60_000L/u.test(gateKotlin),
   /const val FILE = "proactive-gate\.json"/u.test(gateKotlin),
-  /fun open\(lastAt: Long, now: Long\): Boolean/u.test(gateKotlin),
+  /fun open\(lastAt: Long, now: Long, gapMs: Long = GAP_MS\): Boolean/u.test(gateKotlin),
 ], [true, true, true, true])
 
 check('闸跨两个来源: 自动指令与主动排期走同一个投递口', [
@@ -201,7 +201,7 @@ check('静默窗口走统一接口 (QuietHours, 缺省 23:00-07:00, 同一个解
 ], [true, true, true, true])
 
 check('30 分钟闸挡住时也记 skipped 与那一句读数', [
-  /ProactiveGate\.blockedReason\(lastSpoken, now\)/u.test(schedule),
+  /ProactiveGate\.blockedReason\(lastSpoken, now, gateGap\)/u.test(schedule),
   /is ProactiveGate\.Outcome\.Blocked ->/u.test(schedule),
   /上一条主动投递才/.test(gateKotlin),
 ], [true, true, true])
