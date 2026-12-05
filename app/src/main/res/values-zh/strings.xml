@@ -1147,7 +1147,10 @@
 
     <string name="settings_section_plugin">插件</string>
     <string name="settings_section_plugin_summary">装上别人写的包, 给这台手机加能力</string>
-    <string name="settings_plugin_empty">一个插件都没有装。插件落在 %1$s —— 点下面的「装入插件包」收一份进来</string>
+    <string name="settings_plugin_empty">还没有装任何插件</string>
+    <string name="settings_plugin_empty_hint">插件落在 %1$s, 点下面的「装入插件包」收一份进来</string>
+    <string name="settings_plugin_tally">在岗 %1$d · 没接通 %2$d · 停着 %3$d · 需修复 %4$d</string>
+    <string name="settings_plugin_badge_unlinked">没接通</string>
     <string name="settings_plugin_install">装入插件包</string>
     <string name="settings_plugin_install_summary">.lwp 文件或解开的目录</string>
     <string name="settings_plugin_link">从链接装入</string>
@@ -1190,7 +1193,7 @@
     <string name="settings_plugin_trust_signed">已签名</string>
     <string name="settings_plugin_trust_new">新发布者</string>
     <string name="settings_plugin_trust_unsigned">未签名</string>
-    <string name="settings_plugin_summary_line">%1$s · %2$s · 授权 %3$d/%4$d 条能力</string>
+    <string name="settings_plugin_summary_line">%1$s · 授权 %2$d/%3$d 条能力</string>
     <string name="settings_plugin_not_wired">这一版还没接通</string>
     <string name="settings_plugin_enable">启用</string>
     <string name="settings_plugin_disable">停用</string>
