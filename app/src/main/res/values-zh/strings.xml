@@ -579,6 +579,9 @@
 
     <string name="settings_section_activity">活动</string>
     <string name="settings_section_activity_summary">她自己看看手机, 择时开口</string>
+    <string name="settings_activity_run_today">今天这场 · %1$d 轮 · %2$s</string>
+    <string name="settings_activity_run_talk">聊天</string>
+    <string name="settings_activity_run_work">干活</string>
     <string name="settings_activity_daily">她自己看看手机</string>
     <string name="settings_activity_speak">她什么时候开口</string>
     <string name="settings_activity_knows">她记着你哪些事</string>

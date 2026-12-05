@@ -32,6 +32,7 @@ import { defineTool as registerTool } from '@deepseek-ai/dsh-tools'
 // 纯函数都放那一个文件里: 宿主这一侧只负责"喂读数 / 拼进提示词", 判据可以直接 import 它真跑
 import * as emotion from './emotion/state.mjs'
 import { appendJsonl, readJsonl, writeJsonl } from './emotion/ledger.mjs'
+import { MODE_WORK, appendRecent, bumpTurns, handoffMissing, handoffText, normalizeRun, planNextRun } from './run-state.mjs'
 
 /** Set by the app when it starts the host; both absent everywhere else */
 const ENDPOINT_VARIABLE = 'LW_CHANNEL_ENDPOINT'
@@ -301,6 +302,7 @@ export function apply(ctx) {
   }
   // 重启之后把上一场主动对话的记号接回来: 那道闸在旧会话里继续生效 (读不到就当没有)
   void proactiveStateRestore()
+  void runStateBoot()
 
   // 语音输入是 dsh 里可选的一套 (voice-input bundle 带的那个客户端录音按钮): 服务在才注册
   // 本机的转写 provider, 不在就什么都不做 —— 一个可选能力不该让 lw_* 那堆工具跟着挂
@@ -15473,6 +15475,135 @@ async function writeRouterJson(path, payload) {
   }
 }
 
+/* ── 一天一场的账 (2.8.2 T2) ─────────────────────────────────────────────────
+ *
+ * `$DSH_HOME/lw/run.json` 是这一天这一场的唯一一本账: 哪一天、哪一场、哪一档、几轮、最近结论
+ * `proactive.json` / `explore.json` 那两份照旧写 (面板与门户读它们), 这一本只加不改
+ *
+ * 判定全在 `run-state.mjs` 里 (纯函数, 判据 `tools/check-run.mjs` 真跑它), 这里只管读写
+ */
+
+/** 那一天那一场: `$DSH_HOME/lw/run.json` */
+const RUN_STATE_FILE = 'run.json'
+
+
+/** 这一本账在哪: 没设 DSH_HOME 就是 null */
+function runStatePath() {
+  const home = process.env.DSH_HOME
+  return home ? join(home, 'lw', RUN_STATE_FILE) : null
+}
+
+/** 读这一本账, 读不动当没有 (坏了与没有在这件事上是同一个意思) */
+async function runStateLoad() {
+  const path = runStatePath()
+  if (path === null) return null
+  const raw = await readRouterJson(path)
+  return raw === null ? null : normalizeRun(raw, {})
+}
+
+/** 把这一本账落下去 (原子写, 与 router.json 同一条路); 没有 DSH_HOME 就什么也不做 */
+async function runStateSave(run) {
+  const path = runStatePath()
+  if (path === null || !run) return
+  currentRunMode = typeof run.mode === 'string' && run.mode !== '' ? run.mode : null
+  await writeRouterJson(path, run)
+}
+
+/** 旧账一次性迁移 (T2): `proactive.json` / `explore.json` 里还活着的这一场搬进 `run.json`;
+ *  旧文件一个字节都不改 (只读保留), 已经有 run.json 就什么也不做 */
+async function runStateMigrate() {
+  const path = runStatePath()
+  if (path === null) return false
+  if ((await readRouterJson(path)) !== null) return false
+  let run = null
+  const talk = (await readRouterJson(proactiveStatePath()))?.run
+  if (talk && typeof talk.session === 'string' && talk.session !== '') {
+    const at = Number(talk.startedAt) || Date.now()
+    run = {
+      day: typeof talk.day === 'string' && talk.day !== '' ? talk.day : routerDayKey(at),
+      session: talk.session,
+      mode: 'talk',
+      turns: 0,
+      recent: [],
+    }
+  } else {
+    const walk = (await readRouterJson(exploreStatePath()))?.run
+    if (walk && typeof walk.session === 'string' && walk.session !== '') {
+      const at = Number(walk.startedAt) || Date.now()
+      run = { day: routerDayKey(at), session: walk.session, mode: 'work', turns: 0, recent: [] }
+    }
+  }
+  if (run === null) return false
+  await runStateSave(run)
+  console.log(`luwi-channel: run.json was built from the older books (${run.mode}, day ${run.day});`
+    + ' the old files stay read-only')
+  return true
+}
+
+/** 启动时把这一本账接起来: 先补旧账 (只补一次), 再把今天这一场是哪一档接回来 */
+async function runStateBoot() {
+  await runStateMigrate()
+  await runStateRestore()
+}
+
+/** 重启之后把今天这一场的档接回来 (读不到就当不知道, 闸退回老口径) */
+async function runStateRestore() {
+  try {
+    const run = await runStateLoad()
+    currentRunMode = typeof run?.mode === 'string' && run.mode !== '' ? run.mode : null
+  } catch {
+    currentRunMode = null
+  }
+}
+
+/** 交接包四样 (T2 的跨天开场用): 情节最近 8 条 / 探索卡里的 nextTask / 未闭合的 wish / 还在盯的 checks */
+async function runHandoffPack() {
+  const pack = { episodes: [], nextTask: '', openWishes: [], checks: [] }
+  const keep = (value) => {
+    const one = typeof value === 'string' ? value.trim() : ''
+    return one === '' ? null : one
+  }
+  try {
+    const rows = await readEpisodes()
+    pack.episodes = rows.slice(-8).map((one) => keep(one?.text ?? one?.summary ?? one?.what)).filter(Boolean)
+  } catch (error) {
+    console.warn(`luwi-channel: the handoff episodes were not read: ${error?.message ?? error}`)
+  }
+  try {
+    const path = exploreTaskPath()
+    if (path !== null) {
+      const text = await readFile(path, 'utf8')
+      const line = text.split('\n').map((one) => one.trim())
+        .find((one) => one !== '' && !one.startsWith('#') && !one.startsWith('-') && !one.startsWith('>'))
+      pack.nextTask = keep(line) ?? ''
+    }
+  } catch (error) {
+    console.warn(`luwi-channel: the handoff nextTask was not read: ${error?.message ?? error}`)
+  }
+  try {
+    const wishes = await readWishes()
+    pack.openWishes = wishes
+      .filter((one) => one?.done !== true && one?.closed !== true)
+      .map((one) => keep(one?.text ?? one?.what ?? one?.title)).filter(Boolean).slice(0, 5)
+  } catch (error) {
+    console.warn(`luwi-channel: the handoff wishes were not read: ${error?.message ?? error}`)
+  }
+  try {
+    const state = (await readRouterJson(routerStatePath())) ?? {}
+    const checks = Array.isArray(state.checks) ? state.checks : []
+    pack.checks = checks.map((one) => keep(one?.what ?? one?.text)).filter(Boolean).slice(0, 5)
+  } catch (error) {
+    console.warn(`luwi-channel: the handoff checks were not read: ${error?.message ?? error}`)
+  }
+  return pack
+}
+
+/** `sim.json.session.legacy` 为 true 时退回各自开一场的老路 (T2 的回退口径) */
+async function runLegacyMode() {
+  const sim = await readSimJson()
+  return sim?.session?.legacy === true
+}
+
 /* ── 主动开口的节拍 (2026-11-28, R10) ───────────────────────────────────────
  *
  * 以前"到点"靠 `AlarmManager` (Kotlin 的 `RouterTick`), 而这台 vivo 会把后台闹钟冻住 —— 真机上
@@ -17487,6 +17618,10 @@ function proactiveAudit(acting, name, args) {
   })
 }
 
+/** 今天这一场是聊天还是干活 (T2, 值与 run-state 的 MODE_TALK / MODE_WORK 同一个字面量):
+ *  只在 [runStateSave] 与 [runStateRestore] 里更新, null = 还不知道 (闸退回老口径) */
+let currentRunMode = null
+
 /**
  * 这一次调用是不是在主动场里 (纯函数)
  *
@@ -17516,6 +17651,12 @@ function proactiveGate(exec) {
   const command = PROACTIVE_COMMAND_DENIED.has(name)
   if (!screen && !act && !command) return undefined
   if (!proactiveSessionOf(exec)) return undefined
+  // T2: 今天这一场是聊天场时, 连 full 档也不碰屏 —— 要看屏就改走一场探索
+  if (screen && currentRunMode === 'talk') {
+    return `refused: ${name} needs a screen, and today's run is a talk one - the screen stays with`
+      + ' the owner here. If you really need to look, start an exploration (lw_explore op=start)'
+      + ' and look from there.'
+  }
   const acting = proactiveActing()
   if (screen) {
     if (acting !== PROACTIVE_ACTING_FULL) return proactiveActingRefusal(name, acting, 'screen')
@@ -18098,6 +18239,9 @@ async function startProactive(ctx, options = {}) {
   }
   // 这一场属于哪一天 + 同一句"她先说出口"的写法 (新建那条与复用那条共用, 2026-11-28 R10)
   const today = routerDayKey(startedAt)
+  // 一天一场的账 (2.8.2 T2): 这一句之前可能还没有这一本, 读不到就当是今天第一次
+  const runBook = await runStateLoad()
+  const runPlan = planNextRun(runBook, { day: today, session: proactiveRun.session, act: 'say' })
   const openLine = String(options?.openLine ?? '').trim()
   const openTopic = String(options?.openTopic ?? '').trim()
   const writeOpenLine = async (session) => {
@@ -18139,6 +18283,7 @@ async function startProactive(ctx, options = {}) {
       proactiveRun.startedAt = startedAt
       rememberRecent(sessionId)
       await proactiveStateWrite()
+      await runStateSave(appendRecent(bumpTurns(runPlan.run), openLine))
       console.log(
         `luwi-channel: proactive conversation ${sessionId} continued (via ${via}, tier ${acting}, day ${today})`,
       )
@@ -18182,6 +18327,16 @@ async function startProactive(ctx, options = {}) {
   proactiveRun.acting = acting
   proactiveRun.day = today
   proactiveStarts += 1
+  // 这一场第一次开: 账本换成今天这一场 (mode 由 `last.act` 映射, 开场定死)
+  await runStateSave(appendRecent({ ...runPlan.run, day: today, session: sessionId }, openLine))
+  // 跨天新开这一场: 把上一场留下的四样接过来 (T2); 缺哪样就写出来, 不假装齐全
+  let handoff = ''
+  if (runPlan.why === 'cross-day') {
+    const pack = await runHandoffPack()
+    const missing = handoffMissing(pack)
+    handoff = `\n\n${handoffText(pack)}`
+    if (missing.length > 0) handoff += `\n交接包不全: 缺 ${missing.join(' / ')}, 已知的就这些.`
+  }
   // 快照的读数 (判据与真机验收都看这一行): 几条、多少字进了哪一场
   if (snapshot !== '') {
     console.log(`luwi-channel: proactive snapshot ${Math.max(0, snapshot.split('\n').length - 2)} row(s),`
@@ -18202,7 +18357,7 @@ async function startProactive(ctx, options = {}) {
       controller,
       sessionId,
       // `via: 'proactive'` 是给门户的记号: 开场提示词不进门户正文, 但她说的那几句照常投 (2026-11-12 #38)
-      { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, mood?.block ?? ''), via: 'proactive' },
+      { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, mood?.block ?? '') + handoff, via: 'proactive' },
       { images: [] },
     )
   } catch (error) {
@@ -19781,6 +19936,11 @@ async function startExplore(ctx, options = {}) {
   // 省电只当读数: 读到什么都不拒, 只把"探针抛错过"记下来
   const power = await explorePowerSave()
   if (!power.known) exploreState.powerSaveUnknown = true
+  const startedAt = Date.now()
+  const today = routerDayKey(startedAt)
+  const runBook = await runStateLoad()
+  const runPlan = planNextRun(runBook, { day: today, session: exploreRun.session, act: 'explore' })
+  const legacyRun = await runLegacyMode()
   const controller = ctx?.get?.('sessionController')
   if (!controller) throw new Error('this profile has no session controller, so an exploration has nowhere to go')
   const workspace = await ensureExploreWorkspace(ctx)
@@ -19789,23 +19949,24 @@ async function startExplore(ctx, options = {}) {
   exploreState.presetWhy = preset.why
   const minutes = exploreClamp(options?.minutes, EXPLORE_MINUTES_RANGE, EXPLORE_MINUTES_DEFAULT)
   const stepLimit = exploreClamp(options?.steps, EXPLORE_STEPS_RANGE, EXPLORE_STEPS_DEFAULT)
-  const startedAt = Date.now()
   const summaryPath = await exploreLatestSummary()
   const request = {
     ...ballCreatePlace(workspace),
     ...(preset.id === undefined ? {} : { agentPreset: preset.id }),
   }
   let created = null
-  try {
-    created = await controller.create(request)
-  } catch (error) {
-    if (preset.id === undefined || preset.id === 'standard') throw error
-    created = await controller.create({ ...ballCreatePlace(workspace), agentPreset: 'standard' })
-    exploreState.preset = 'standard'
-    exploreState.presetWhy = `${preset.why}; the create failed (${describePresetFailure(error)}),`
-      + ' so standard was used instead'
+  if (legacyRun || runPlan.start) {
+    try {
+      created = await controller.create(request)
+    } catch (error) {
+      if (preset.id === undefined || preset.id === 'standard') throw error
+      created = await controller.create({ ...ballCreatePlace(workspace), agentPreset: 'standard' })
+      exploreState.preset = 'standard'
+      exploreState.presetWhy = `${preset.why}; the create failed (${describePresetFailure(error)}),`
+        + ' so standard was used instead'
+    }
   }
-  const sessionId = String(created.sessionId)
+  const sessionId = created === null ? String(runPlan.run.session) : String(created.sessionId)
   exploreRun.session = sessionId
   exploreRun.workspace = workspace?.path ?? ''
   exploreRun.startedAt = startedAt
@@ -19826,8 +19987,10 @@ async function startExplore(ctx, options = {}) {
     ? options.speakOnFinish.trim()
     : ''
   await exploreStateWrite()
+  const openLine = exploreStartLine(options?.text, exploreRun, summaryPath)
+  await runStateSave(appendRecent({ ...runPlan.run, day: today, session: sessionId, mode: MODE_WORK }, openLine))
   try {
-    await exploreSay(ctx, exploreStartLine(options?.text, exploreRun, summaryPath))
+    await exploreSay(ctx, openLine)
   } catch (error) {
     exploreState.lastError = `the first line was not delivered: ${error?.message ?? error}`
     exploreReset()

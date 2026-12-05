@@ -580,6 +580,9 @@
 
     <string name="settings_section_activity">Activity</string>
     <string name="settings_section_activity_summary">She looks around daily, speaks when it fits</string>
+    <string name="settings_activity_run_today">Today\'s run · %1$d turn(s) · %2$s</string>
+    <string name="settings_activity_run_talk">talk</string>
+    <string name="settings_activity_run_work">work</string>
     <string name="settings_activity_daily">What she looks at on her own</string>
     <string name="settings_activity_speak">When she speaks up</string>
     <string name="settings_activity_knows">What she remembers about you</string>

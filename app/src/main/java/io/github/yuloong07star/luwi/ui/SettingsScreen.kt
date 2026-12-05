@@ -97,6 +97,7 @@ import io.github.yuloong07star.luwi.lock.LockSecretData
 import io.github.yuloong07star.luwi.lock.LockSetting
 import io.github.yuloong07star.luwi.tool.ExploreSchedule
 import io.github.yuloong07star.luwi.tool.ExploreStatus
+import io.github.yuloong07star.luwi.tool.RunState
 import io.github.yuloong07star.luwi.tool.ExploreTask
 import io.github.yuloong07star.luwi.tool.ProactiveGate
 import io.github.yuloong07star.luwi.tool.RouterChecks
@@ -845,6 +846,7 @@ fun SettingsScreen() {
                 onToggle = toggleSection,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.Medium)) {
+                    TodayRunLine()
                     SectionSmallTitle(stringResource(R.string.settings_activity_daily))
                     ExploreOverview()
                     SettingsPanel { ExploreItems() }
@@ -3889,6 +3891,33 @@ private fun clockStamp(at: Long): String =
  * 看着像被压住。现在它**挪到卡片外面**, 与 [SectionSmallTitle] 同一层、同一缩进, 卡片里
  * 第一行就是开关本身
  */
+/**
+ * 今天这一场 (2.8.2 T2): 几轮、聊天还是干活
+ *
+ * 账在宿主的 `lw/run.json` 里 (只读); 没有这一本 (2.8.1 及更早) 就不画这一行 —— 不是错,
+ * 只是那一天之前还没有这个读数
+ */
+@Composable
+private fun TodayRunLine() {
+    val context = LocalContext.current
+    val run = remember { RunState.read(context) }
+    if (run == null || (run.session.isEmpty() && run.turns <= 0)) return
+    val text = context.getString(
+        R.string.settings_activity_run_today,
+        run.turns,
+        context.getString(
+            if (run.acts) R.string.settings_activity_run_work else R.string.settings_activity_run_talk,
+        ),
+    )
+    Text(
+        text = text,
+        color = colorScheme.onSurfaceVariantActions,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = UiSpacing.Large, vertical = UiSpacing.Small),
+    )
+}
+
 @Composable
 private fun ExploreOverview() {
     val context = LocalContext.current
