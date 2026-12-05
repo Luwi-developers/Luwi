@@ -15479,12 +15479,30 @@ async function writeRouterNextAt(next, patch = {}) {
 }
 
 /**
+ * 这一刻该不该由宿主自己拍 (2026-12-05 T5 第七刀)
+ *
+ * 装了壳的安卓上, `router/tick` 已经由应用的 `LwJobs` 用 `setAlarmClock` 排好, 到点再叫宿主;
+ * 这里若也开一条 `setTimeout` 链, 同一件事就排了两次 —— 主人会听见两拍。桌面上 (没有壳) 才轮到
+ * 这里自己拍。
+ */
+function deviceShellOwnsClock() {
+  return process.platform === 'android'
+}
+
+/**
  * 判断层的节拍器: 开一次 `setTimeout` 链, 到点直接 `routerTick` (不再绕收件箱)
  *
  * 三种等待: 关着 → 60 s 后再看; 没排过 / 已过期 → 立刻一拍; 还没到 → 等到那一刻.
  * 任何一拍失败都按 gap 继续排 (一次投不出去不该把节拍停掉)
+ *
+ * 只在没有壳的机器上这么做; 壳里那一侧排了 (见 [deviceShellOwnsClock])。
  */
 function startProactiveClock(ctx) {
+  // 第一句就让位: 不 set 定时器, 也不掷 gap —— 到点由应用那条闹钟叫醒宿主
+  if (deviceShellOwnsClock()) {
+    console.log('luwi-channel: the judgement clock stands down (the app shell owns router/tick)')
+    return
+  }
   let disposed = false
   let timer = null
   const clear = () => {

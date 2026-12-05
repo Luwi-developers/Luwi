@@ -1074,5 +1074,26 @@ check('唤醒那一支不吃判断闸 (人点了就必须出声)', [
   /quiet|cooldown|preSleep/.test(wakeSlice) === false,
 ], [true, true])
 
+/* ── 节拍器: 壳里那一侧排了, 宿主这条链让位 (T5 第七刀) ──────────────────── */
+
+check('装了壳的安卓上, 判断层的节拍器让位给应用的闹钟', [
+  // 认平台的谓词只认 android (Windows 开发机照旧自己拍)
+  /function deviceShellOwnsClock\(\) \{\s*return process\.platform === 'android'/.test(host),
+  // 让位必须是 startProactiveClock 的第一步 (在第一个 setTimeout 之前)
+  (() => {
+    const fn = host.slice(host.indexOf('function startProactiveClock(ctx)'))
+    const guard = fn.indexOf('if (deviceShellOwnsClock())')
+    const timer = fn.indexOf('setTimeout(')
+    return guard > 0 && timer > 0 && guard < timer
+  })(),
+  // 让位那一段要真的 return, 不许边让位边掷骰子
+  /if \(deviceShellOwnsClock\(\)\) \{[\s\S]{0,240}?return\b/.test(host),
+  (() => {
+    const fn = host.slice(host.indexOf('function startProactiveClock(ctx)'))
+    const seg = fn.slice(0, fn.indexOf('setTimeout('))
+    return seg.includes('deviceShellOwnsClock()') && seg.includes('return') && !seg.includes('routerTick(ctx)')
+  })(),
+], [true, true, true, true])
+
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) process.exit(1)
