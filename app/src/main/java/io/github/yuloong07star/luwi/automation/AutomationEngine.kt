@@ -979,7 +979,7 @@ internal object AutomationEngine {
             VoiceInbox.append(context, line, source = VoiceInbox.SOURCE_AUTOMATION)
         }
         if (sent is ProactiveGate.Outcome.Blocked) {
-            noteBlocked(context, rule, "throttle", ProactiveGate.blockedReason(sent.lastAt, now), now)
+            noteBlocked(context, rule, "throttle", ProactiveGate.blockedReason(sent.lastAt, now, ProactiveGate.gapMs(context)), now)
             clearFresh(rule)
             retireOnce(context, rule)
             return

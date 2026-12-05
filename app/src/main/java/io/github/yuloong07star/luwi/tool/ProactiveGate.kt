@@ -30,7 +30,7 @@ internal object ProactiveGate {
 
     private const val TAG = "LwProactiveGate"
 
-    /** 两次主动开口之间至少隔多少分钟 (硬编码: 这是产品闸, 不跟单条规则的冷却走) */
+    /** 两次主动开口之间的缺省间隔 (2.8.2 T3 起由 `sim.json.router.cooldownMs` 决定, 这里只是缺省) */
     const val GAP_MINUTES = 30
 
     /** 30 分钟换成毫秒 */
@@ -72,7 +72,10 @@ internal object ProactiveGate {
      * [GAP_MS]", 所以 29:59 拒绝而 30:00 放行, 时钟往回跳时 `now - lastAt` 为负, 一样算"还没过
      * 30 分钟", 宁可少说一句也不在时间跳变里连说两次
      */
-    fun open(lastAt: Long, now: Long): Boolean = lastAt <= 0L || now - lastAt >= GAP_MS
+    fun open(lastAt: Long, now: Long, gapMs: Long = GAP_MS): Boolean = lastAt <= 0L || now - lastAt >= gapMs
+
+    /** 现在的冷却 (2.8.2 T3): 主人可以在设置页拨, 夹取与缺省都在 [SimSetting.plan] 里做过 */
+    fun gapMs(context: Context): Long = SimSetting.plan(context).router.cooldownMs
 
     /** 上一次主动开口是什么时候 (没记过 / 读坏了都是 0) */
     fun lastAt(context: Context): Long {
@@ -97,7 +100,7 @@ internal object ProactiveGate {
      */
     fun deliver(context: Context, now: Long, source: String, append: () -> Long?): Outcome = synchronized(lock) {
         val last = lastAt(context)
-        if (!open(last, now)) {
+        if (!open(last, now, gapMs(context))) {
             Outcome.Blocked(last)
         } else {
             val seq = append()
@@ -111,9 +114,9 @@ internal object ProactiveGate {
     }
 
     /** 被闸拦下时给人看的那一句 (两处借它, 字面一样) */
-    fun blockedReason(lastAt: Long, now: Long): String {
+    fun blockedReason(lastAt: Long, now: Long, gapMs: Long = GAP_MS): String {
         val minutes = ((now - lastAt).coerceAtLeast(0L) / 60_000L)
-        return "上一条主动投递才 $minutes 分钟, ${GAP_MINUTES} 分钟内不开口"
+        return "上一条主动投递才 $minutes 分钟, ${gapMs / 60_000L} 分钟内不开口"
     }
 
     /** 把这一笔记下来 (原子写; 写不进去只留一行日志, 不许让投递失败) */

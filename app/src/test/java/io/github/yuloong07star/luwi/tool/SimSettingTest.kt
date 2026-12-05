@@ -196,4 +196,52 @@ class SimSettingTest {
             assertTrue("写盘里缺 $it", text.contains(it))
         }
     }
+    @Test
+    fun `冷却缺键回 30 分钟`() {
+        assertEquals(30 * 60_000L, SimSetting.planFrom(root("""{"v":1}""")).router.cooldownMs)
+    }
+
+    @Test
+    fun `冷却写 0 夹到下限 10 分钟, 写 9999 分钟夹到上限 720 分钟`() {
+        // 键叫 cooldownMs, 所以 9999 分钟要先换成毫秒再喂进来
+        assertEquals(10 * 60_000L, SimSetting.planFrom(root("""{"router":{"cooldownMs":0}}""")).router.cooldownMs)
+        assertEquals(
+            720 * 60_000L,
+            SimSetting.planFrom(root("""{"router":{"cooldownMs":599940000}}""")).router.cooldownMs,
+        )
+    }
+
+    @Test
+    fun `冷却的边界值原样保留`() {
+        assertEquals(10 * 60_000L, SimSetting.planFrom(root("""{"router":{"cooldownMs":600000}}""")).router.cooldownMs)
+        assertEquals(720 * 60_000L, SimSetting.planFrom(root("""{"router":{"cooldownMs":43200000}}""")).router.cooldownMs)
+    }
+
+    @Test
+    fun `冷却写坏了回 30 分钟`() {
+        assertEquals(30 * 60_000L, SimSetting.planFrom(root("""{"router":{"cooldownMs":"abc"}}""")).router.cooldownMs)
+    }
+
+    @Test
+    fun `闸按拨出来的分钟数放行, 不再写死 30`() {
+        val last = 1_000_000L
+        // 拨到 10: 9 分不放、11 分放行
+        assertEquals(false, ProactiveGate.open(last, last + 9 * 60_000L, 10 * 60_000L))
+        assertTrue(ProactiveGate.open(last, last + 11 * 60_000L, 10 * 60_000L))
+        // 拨到 720: 719 分不放、721 分放行
+        assertEquals(false, ProactiveGate.open(last, last + 719 * 60_000L, 720 * 60_000L))
+        assertTrue(ProactiveGate.open(last, last + 721 * 60_000L, 720 * 60_000L))
+        // 不给参数时仍是缺省 30 分钟
+        assertEquals(false, ProactiveGate.open(last, last + 29 * 60_000L))
+        assertTrue(ProactiveGate.open(last, last + 31 * 60_000L))
+    }
+
+    @Test
+    fun `被拦时那句话报的是拨出来的分钟数`() {
+        val last = 1_000_000L
+        val why = ProactiveGate.blockedReason(last, last + 5 * 60_000L, 10 * 60_000L)
+        assertTrue(why.contains("10 分钟"))
+        assertTrue(why.contains("5 分钟"))
+    }
+
 }
