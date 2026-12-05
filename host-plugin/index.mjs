@@ -4093,6 +4093,46 @@ const TOOLS = [
   ),
 
   simpleTool(
+    'lw_bili',
+    'Read-only Bilibili data: what is hot right now, the home feed, one up owner\'s newest'
+    + ' videos, one video with its numbers, or a search. Every answer is a handful of lines -'
+    + ' title, who made it, how many watched, how long, how long ago, and the BV id - and the'
+    + ' answer says when it came from a cache. Nothing here writes: no like, no coin, no'
+    + ' favourite, no comment. The phone has no login, so the home feed and the search may come'
+    + ' back saying they were blocked or asked for a check, which is normal rather than a bug.',
+    'bili',
+    {
+      op: {
+        type: 'string',
+        required: true,
+        description: 'hot for what everyone is watching, feed for the home recommendation, up for'
+          + ' one owner\'s videos (needs mid), video for one (needs bvid), search for a keyword',
+        enum: ['hot', 'feed', 'up', 'video', 'search'],
+      },
+      mid: {
+        type: 'string',
+        description: 'The numeric id of an up owner, only for op=up',
+      },
+      bvid: {
+        type: 'string',
+        description: 'The BV id of one video, only for op=video',
+      },
+      keyword: {
+        type: 'string',
+        description: 'What to look for, only for op=search',
+      },
+      ps: {
+        type: 'integer',
+        description: 'How many to ask for, 1 to 50, default 20; the answer still lists at most 6',
+      },
+      pn: {
+        type: 'integer',
+        description: 'Which page, default 1',
+      },
+    },
+  ),
+
+  simpleTool(
     'lw_net',
     'Read the network state (active transport, WiFi name, IP addresses, airplane mode), or change'
     + ' one of the radios: airplane, data, wifi, bluetooth. Reading is free; changing needs the'
@@ -17296,6 +17336,7 @@ const PROACTIVE_ACT_TABLE = new Map([
   ['lw_keep_awake', new Set(['status'])],
   // 各家自己那套只读 op
   ['lw_automation', new Set(['list', 'read', 'status', 'history'])],
+  ['lw_bili', new Set(['hot', 'feed', 'up', 'video', 'search'])],
   ['lw_plugin', new Set(['list', 'read', 'audit'])],
   ['lw_skill', new Set(['scan'])],
   ['lw_sync', new Set(['status'])],
