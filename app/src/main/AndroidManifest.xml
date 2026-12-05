@@ -377,6 +377,11 @@
             android:name=".tool.RouterTickReceiver"
             android:exported="false" />
 
+        <!-- 唯一的排程者: 账本里最近那一响落到这里; 只可能被本应用的 PendingIntent 叫到 -->
+        <receiver
+            android:name=".time.LwJobsReceiver"
+            android:exported="false" />
+
         <!-- 桌面组件那两个槽 (插件方案 v2 的 3.1): 组件由**主 APK**声明, 插件只往里填内容 ——
              于是"往桌面加一只鲸鱼娘"不再需要第二个 APK。同槽互斥, 一个槽同一时刻只挂一只插件 -->
         <receiver

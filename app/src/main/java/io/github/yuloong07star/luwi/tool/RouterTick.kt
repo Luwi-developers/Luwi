@@ -342,6 +342,8 @@ internal object RouterTick {
 /** 唤醒的闹钟广播: `exported=false`, 只可能被本应用自己的 `PendingIntent` 叫到 */
 class RouterTickReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        // 广播到点这一口: 顺手按账本对一次 (五口之一)
+        io.github.yuloong07star.luwi.time.LwJobs.poke(context, "alarm")
         val pending = goAsync()
         RouterTick.fireAsync(context) { pending.finish() }
     }

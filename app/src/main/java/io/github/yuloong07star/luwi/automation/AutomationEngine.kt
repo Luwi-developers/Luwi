@@ -9,6 +9,7 @@ import io.github.yuloong07star.luwi.tool.ExploreTask
 import io.github.yuloong07star.luwi.tool.LwSessionLock
 import io.github.yuloong07star.luwi.tool.LwWakeWord
 import io.github.yuloong07star.luwi.tool.ProactiveGate
+import io.github.yuloong07star.luwi.time.LwJobs
 import io.github.yuloong07star.luwi.tool.UsageLedger
 import io.github.yuloong07star.luwi.voice.VoiceInbox
 import io.github.yuloong07star.luwi.wake.PowerWindow
@@ -48,6 +49,9 @@ internal object AutomationEngine {
 
     /** 心跳多久一次: 重读规则、拨监测器、看一眼天气该不该问 */
     private const val HEARTBEAT_SECONDS = 60L
+
+    /** 账本对账的心跳间隔: 15 分钟一次, 不另起闹钟 (T5 第五刀) */
+    private const val POKE_INTERVAL_MS = 15 * 60_000L
 
     /** 时间条件迟到多少还算命中 (闹钟在打盹的设备上晚几分钟是常事, 记 `late` 而不是当没发生) */
     private const val LATE_WINDOW_MINUTES = 10L
@@ -116,6 +120,9 @@ internal object AutomationEngine {
 
     /** 最近一次解锁 / 今天第一次解锁 (两个读数源之一, 也是 activity 的一半) */
     private var lastUnlockAt = 0L
+
+    /** 上一次按账本对账的时刻 (15 分钟闸, 五口之一) */
+    private var lastPokeAt = 0L
     private var firstUnlockTodayAt = 0L
 
     /** `firstUnlockTodayAt` 是哪一个本地日的 (跨日归零) */
@@ -233,6 +240,8 @@ internal object AutomationEngine {
                 firedToday[name] = pair.second
             }
             refresh(application, force = true)
+            // 服务起来那一口: 先按账本对一次, 之后交给心跳 (五口之一)
+            LwJobs.poke(application, "service")
             beat = worker.scheduleWithFixedDelay(
                 { runCatching { heartbeat(application) }.onFailure { warn("heartbeat", it) } },
                 5L,
@@ -402,6 +411,10 @@ internal object AutomationEngine {
         // 窗口事件与「动手」会一直挂不上 (2026-10-17 模拟器上量到的); apply 是幂等的, 已挂上的不重挂
         AutomationMonitors.apply(context, requiredMonitors(settings), paused)
         val now = System.currentTimeMillis()
+        if (now - lastPokeAt >= POKE_INTERVAL_MS) {
+            lastPokeAt = now
+            LwJobs.poke(context, "heartbeat")
+        }
         val key = AutomationRule.dayKey(now)
         if (key != todayKey) {
             todayKey = key
@@ -520,6 +533,8 @@ internal object AutomationEngine {
         }
         UsageLedger.signal(application, "unlock")
         Log.i(TAG, "screen unlocked: first=${AutomationRule.formatMoment(firstUnlockTodayAt, timeZone())}")
+        // 解锁这一口不依赖规则: 账本该对还得对 (五口之一)
+        LwJobs.poke(application, "unlock")
         if (rules.none { it.enabled && it.involves("unlock") }) return
         worker.execute {
             runCatching { evaluate(application, Trigger("unlock")) }.onFailure { warn("unlock", it) }

@@ -337,6 +337,8 @@ internal object ProactiveSchedule {
                 Log.w(TAG, "the scheduled proactive conversation could not be fired", problem)
             } finally {
                 release()
+                // 一场跑完这一口 (五口之一)
+                io.github.yuloong07star.luwi.time.LwJobs.poke(application, "task-done")
             }
         }
     }
@@ -442,6 +444,8 @@ internal object ProactiveSchedule {
  */
 class ProactiveAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        // 广播到点这一口: 顺手按账本对一次 (五口之一)
+        io.github.yuloong07star.luwi.time.LwJobs.poke(context, "alarm")
         val pending = goAsync()
         ProactiveSchedule.fireAsync(context) { pending.finish() }
     }
