@@ -1,8 +1,6 @@
 package io.github.yuloong07star.luwi.tool
 
 import io.github.yuloong07star.luwi.time.LwJobs
-import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -83,8 +81,6 @@ internal object ProactiveSchedule {
     const val FALLBACK_TEXT = "最新探索摘要, 记着的事 (lw_wish), 今天的日历, 通知摘要 —— 看完再决定要不要开口"
 
     /** 与自动指令 (41) / 探索 (42) 两个闹钟分开, 三个 requestCode 互不覆盖 */
-    private const val REQUEST = 43
-
     /**
      * 投出去之后按多久会话锁 (2026-11-07)
      *
@@ -289,41 +285,25 @@ internal object ProactiveSchedule {
     /**
      * 按当前配置排下一次 (关着就撤销)
      *
-     * 精确档拿不到时退 `setAndAllowWhileIdle` —— 与另外两个闹钟同一个退路
+     * 这一层不碰闹钟: 精确/降级的退路统一在 LwJobs 那一层
      */
     fun arm(context: Context) {
-        val manager = context.getSystemService(AlarmManager::class.java) ?: return
-        val pending = intent(context)
+        // T5 第六刀: 不再自己排闹钟, 只把"下次几点"记进账本
         val current = plan(context)
         if (!current.enabled) {
-            manager.cancel(pending)
             runCatching { LwJobs.drop(context, "proactive", "proactive") }
             return
         }
         val next = nextAt(current.times, System.currentTimeMillis())
         if (next == null) {
-            // 排不出来就不排, 但账本上要收干净 (旧闹钟那一条保持原样, 拆闹钟时再一起处理)
+            // 排不出来就不排, 账本上也要收干净
             runCatching { LwJobs.drop(context, "proactive", "proactive") }
             return
         }
-        val exact = runCatching { manager.canScheduleExactAlarms() }.getOrDefault(false)
-        runCatching {
-            if (exact) {
-                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
-            } else {
-                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
-            }
-        }.onFailure { Log.w(TAG, "the proactive alarm could not be armed", it) }
-        // 记账: 主动对话是"一场", 走常规档; 现在只写不读
+        // 主动对话是"一场", 走常规档
         runCatching { LwJobs.upsert(context, "proactive", "proactive", next, "task") }
+            .onFailure { Log.w(TAG, "the proactive plan could not be recorded", it) }
     }
-
-    private fun intent(context: Context): PendingIntent = PendingIntent.getBroadcast(
-        context,
-        REQUEST,
-        Intent(context, ProactiveAlarmReceiver::class.java),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
 
     /** 接收器那条: 放到自己的工作线程上做, 不占主线程 (理由与探索那条一样) */
     fun fireAsync(context: Context, done: () -> Unit) {
@@ -436,17 +416,3 @@ internal object ProactiveSchedule {
     }
 }
 
-/**
- * 主动对话排期的闹钟广播 (与自动指令 41 / 探索 42 分开, 三个 requestCode 互不覆盖)
- *
- * `exported=false`: 只可能被本应用自己的 `PendingIntent` 叫到; 系统在进程不在时也会把进程拉起来送
- * 这一条, 所以"到点了"这件事不依赖界面开着
- */
-class ProactiveAlarmReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent?) {
-        // 广播到点这一口: 顺手按账本对一次 (五口之一)
-        io.github.yuloong07star.luwi.time.LwJobs.poke(context, "alarm")
-        val pending = goAsync()
-        ProactiveSchedule.fireAsync(context) { pending.finish() }
-    }
-}

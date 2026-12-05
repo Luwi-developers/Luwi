@@ -5,9 +5,10 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * 闹钟到点的唯一入口: 只做一件事 —— 对账, 然后交给各自的执行者
+ * 闹钟到点的唯一入口: 先叫各自的执行者干活, 再按账本把下一响排上
  *
- * 这一刀先只把账对一遍并把读数写进日志; 具体"谁来干活"在下一刀接
+ * 执行者自己会把新的"下次几点"写回账本, 所以顺序必须是"先干活、后对账":
+ * 反过来的话, 账上那条已经过点, 对账会按过期处理把它撤掉
  */
 internal class LwJobsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -17,16 +18,35 @@ internal class LwJobsReceiver : BroadcastReceiver() {
         val goAsync = goAsync()
         Thread({
             try {
-                val line = LwJobs.reconcile(context)
+                runCatching { dispatch(context, source, id) }
+                    .onFailure { android.util.Log.w(TAG, "fired action failed: $source/$id", it) }
+                // 到点这一口: 先让执行者干活 (上面), 再按账本对一次账
+                LwJobs.poke(context, "alarm")
                 android.util.Log.i(
                     TAG,
-                    "fired source=" + source + " id=" + id + " channel=" + LwJobs.channelName(channel) +
-                        " next=" + (line ?: "none"),
+                    "fired source=" + source + " id=" + id + " channel=" + LwJobs.channelName(channel),
                 )
             } finally {
                 goAsync.finish()
             }
         }, "lw-jobs").start()
+    }
+
+    /** 到点谁来干活: 账本里只有三种来源 */
+    private fun dispatch(context: Context, source: String, id: String) {
+        val app = context.applicationContext
+        when (source) {
+            // 自动化: 时间条与一次性共用一条闹钟, 两边各判各的 (按 kind 过滤)
+            "automation" -> {
+                io.github.yuloong07star.luwi.automation.AutomationEngine.ensure(app)
+                io.github.yuloong07star.luwi.automation.AutomationEngine.onTime(app)
+                io.github.yuloong07star.luwi.automation.AutomationEngine.onOnce(app)
+                io.github.yuloong07star.luwi.automation.AutomationEngine.invalidate()
+            }
+            "proactive" -> io.github.yuloong07star.luwi.tool.ProactiveSchedule.fireAsync(app) {}
+            "router" -> io.github.yuloong07star.luwi.tool.RouterTick.fireAsync(app) {}
+            else -> android.util.Log.w(TAG, "unknown job source=$source id=$id")
+        }
     }
 
     companion object {
