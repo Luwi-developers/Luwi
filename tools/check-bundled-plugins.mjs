@@ -54,8 +54,8 @@ function check(name, got, want) {
 const image = /const imagePlugin = \{ name: '([^']+)', version: '([^']+)' \}/.exec(packer)
 const mneme = /const mnemePlugin = \{ name: '([^']+)', version: '([^']+)' \}/.exec(packer)
 
-check('生图插件仍按自己那份声明取进树', [image?.[1], image?.[2]], ['@dickpy/dsh-imagegen', '1.17.0'])
-check('记忆插件按自己那份声明取进树', [mneme?.[1], mneme?.[2]], ['@modusensus/dsh-mneme', '0.15.0'])
+check('生图插件仍按自己那份声明取进树', [image?.[1], image?.[2]], ['@dickpy/dsh-imagegen', '1.19.0'])
+check('记忆插件按自己那份声明取进树', [mneme?.[1], mneme?.[2]], ['@modusensus/dsh-mneme', '0.18.0'])
 
 // 2026-10-30 主人: "删除 ourfreemodel 这个随包插件" —— 三处接缝 (取包 / 挂行 / 贴 config) 一起撤,
 // 钉一条"它不在"的判据, 免得将来谁又把它按老文档加回去. 撤下的那一行还得从老设备上摘掉: OWNED 只管
@@ -112,7 +112,8 @@ check(
   '先看本体: profile 里指向树外的那一份算"已经装了", 随包这行不覆盖也不装',
   [
     rows.includes('val userCopy = if (mountedByRow) null else userInstallOf(context, row.packageName, root)'),
-    rows.includes('val taken = mountedByRow || userCopy != null'),
+    // 2.8.2 加了一道 stale 判: 声明与树里那份对不上时不算「已经装了」, 否则会一直不更新
+    rows.includes('val taken = (mountedByRow || userCopy != null) && stale == null'),
     rows.includes('fun isUserCopy(candidate: String, hostRoot: String): Boolean'),
     // 判的是解析之后的真实路径: 软链绕回树里那份时不能算成"主人的"
     rows.includes('candidate.canonicalPath'),
