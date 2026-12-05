@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
 import android.os.SystemClock
@@ -114,6 +115,12 @@ object PrivilegedBridge {
 
     private var server: ServerSocket? = null
     private var worker: Thread? = null
+
+    /** 上一次认字的身份与结果: 同一块屏、同一块区域、同一套参数, 就把上次那几行给回去 */
+    private data class OcrMemo(val key: String, val result: LwOcr.Result, val at: Long)
+
+    private val ocrMemoLock = Any()
+    private var ocrMemo: OcrMemo? = null
 
     /** 直连路由: `lw_launch` / `lw_intent` 该走应用进程还是特权 am, 由它一处回答 */
     private val actions = DeviceActionBroker()
@@ -984,7 +991,17 @@ object PrivilegedBridge {
             val file = upload?.first
             val screen = if (source == "upload") null else namedScreen(request)
             val captured = System.nanoTime()
-            val bitmap = if (screen != null) VirtualScreen.capture(screen) else null
+            val shot = if (screen != null) VirtualScreen.capture(screen) else null
+            // 只读一块 (2.8.2 HELIOS): 按屏自己的像素裁, 认出来的框再平移回整屏, 所以 lw_tap 拿到的
+            // 仍是整屏坐标。区域越界或给错就退回全屏 - 宁可慢一次, 也不替调用方猜
+            val piece = regionOf(request, shot)
+            val bitmap = if (piece != null && shot != null) {
+                Bitmap.createBitmap(shot, piece.left, piece.top, piece.width(), piece.height())
+            } else {
+                shot
+            }
+            val offsetX = piece?.left ?: 0
+            val offsetY = piece?.top ?: 0
             val captureMs = (System.nanoTime() - captured) / 1_000_000
             val readable = bitmap != null || file != null
             if (!readable) {
@@ -1028,8 +1045,29 @@ object PrivilegedBridge {
                     )
                     // 图走端侧那一条 (云端也是同一份 Options); 文档只能走 `ocrFile`
                     val frame = bitmap
-                    val picked = if (file != null) LwOcr.ocrFile(file, options) else LwOcr.ocr(frame!!, options)
-                    val outcome = picked.outcome
+                    // 同一块屏再读一遍时把上次那几行给回去 (2.8.2 HELIOS 第二刀): 拍屏那 500 ms 省不掉,
+                    // 能省的是找字加识别这一半。指纹算的是**整张图**而不是采样, 采样一旦漏掉变化就会
+                    // 把旧文字当成新屏幕交出去 - 那比慢一次糟得多
+                    val ocrKey = frame?.let { picture ->
+                        val digest = LwOcr.digestOf(picture)
+                        if (digest.isEmpty()) {
+                            null
+                        } else {
+                            val route = options.route
+                            "$source|${screen?.displayId ?: 0}|$digest|${options.maxLines}|${options.minScore}|$route"
+                        }
+                    }
+                    val memo = synchronized(ocrMemoLock) { ocrMemo?.takeIf { it.key == ocrKey } }
+                    val picked = when {
+                        memo != null -> memo.result
+                        file != null -> LwOcr.ocrFile(file, options)
+                        else -> LwOcr.ocr(frame!!, options)
+                    }
+                    if (memo == null && ocrKey != null) {
+                        synchronized(ocrMemoLock) { ocrMemo = OcrMemo(ocrKey, picked, SystemClock.elapsedRealtime()) }
+                    }
+                    // 命中时这两个数是上一次的, 报 0 才不误导: cached 那格已经说明这趟没真认
+                    val outcome = if (memo != null) picked.outcome.copy(detMs = 0, recMs = 0, recTotalMs = 0) else picked.outcome
                     // 调试图只在明确要的时候写: 350ms 一次的读屏轮询里每次都画一张全屏 PNG 太贵。
                     // 云端那一档没有 det 框, 画出来只有几块整页框, 所以不画
                     val debug = request["debug"]?.jsonPrimitive?.booleanOrNull == true
@@ -1047,10 +1085,16 @@ object PrivilegedBridge {
                             put("screen", VirtualScreen.displayPower(screen.displayId))
                         }
                         put("source", source)
+                        put("cached", memo != null)
+                        // 只读一块时把"读的是哪一块"写出来: 框已经是整屏坐标, 这两格只是让人对账
+                        if (piece != null) {
+                            put("regionX", offsetX)
+                            put("regionY", offsetY)
+                        }
                         // 文档没有"这张图的像素": 宽度那几格按它自己的坐标空间报 (0–1000); 上传的图按它
                         // 自己的像素 (只解边界, 不解像素, 与球那一格同一个办法)
-                        put("width", frame?.width ?: file?.let { LwIn.imageSize(it)?.first } ?: OcrBackend.PAGE_UNITS)
-                        put("height", frame?.height ?: file?.let { LwIn.imageSize(it)?.second } ?: OcrBackend.PAGE_UNITS)
+                        put("width", shot?.width ?: frame?.width ?: file?.let { LwIn.imageSize(it)?.first } ?: OcrBackend.PAGE_UNITS)
+                        put("height", shot?.height ?: frame?.height ?: file?.let { LwIn.imageSize(it)?.second } ?: OcrBackend.PAGE_UNITS)
                         put("backend", outcome.backend)
                         // 顶层这几格说清这一次是谁算的、从哪条路、有没有兜底: 真机判据按这一行读
                         put("engine", picked.engine)
@@ -1082,14 +1126,14 @@ object PrivilegedBridge {
                                     // 两位数就够读了: 小数点后六位既不帮判断, 也让答案更难扫
                                     put("score", (line.score * 100f).roundToInt() / 100f)
                                     put("box", buildJsonArray {
-                                        add(line.left)
-                                        add(line.top)
-                                        add(line.right)
-                                        add(line.bottom)
+                                        add(line.left + offsetX)
+                                        add(line.top + offsetY)
+                                        add(line.right + offsetX)
+                                        add(line.bottom + offsetY)
                                     })
                                     put("center", buildJsonArray {
-                                        add(line.centerX)
-                                        add(line.centerY)
+                                        add(line.centerX + offsetX)
+                                        add(line.centerY + offsetY)
                                     })
                                 })
                             }
@@ -1097,6 +1141,8 @@ object PrivilegedBridge {
                     }
                 } finally {
                     bitmap?.recycle()
+                    // 裁过的那一份是另一块内存, 原图不还就是一次泄漏
+                    if (shot != null && shot !== bitmap) shot.recycle()
                 }
             }
         }
@@ -1431,6 +1477,27 @@ object PrivilegedBridge {
      * resolved out of the display manager rather than looked for in a list of ours, because it is
      * not ours
      */
+    /**
+     * `region` 说只读一块: 按屏自己的像素给出 `{x, y, width, height}`, 越界就收到屏内。
+     * 给不全、宽或高小于 8、或者根本不带这一格, 都回 null 走全屏 —— 裁一半再认错位,
+     * 比慢一点难查得多。
+     */
+    private fun regionOf(request: JsonObject, source: Bitmap?): Rect? {
+        if (source == null) return null
+        val box = request["region"] as? JsonObject ?: return null
+        val x = box["x"]?.jsonPrimitive?.intOrNull ?: return null
+        val y = box["y"]?.jsonPrimitive?.intOrNull ?: return null
+        val w = box["width"]?.jsonPrimitive?.intOrNull ?: return null
+        val h = box["height"]?.jsonPrimitive?.intOrNull ?: return null
+        if (w < 8 || h < 8) return null
+        val left = x.coerceIn(0, source.width - 1)
+        val top = y.coerceIn(0, source.height - 1)
+        val right = (x + w).coerceIn(left + 1, source.width)
+        val bottom = (y + h).coerceIn(top + 1, source.height)
+        if (right - left < 8 || bottom - top < 8) return null
+        return Rect(left, top, right, bottom)
+    }
+
     private fun namedScreen(request: JsonObject): ScreenState {
         val displayId = request["displayId"]?.jsonPrimitive?.intOrNull
             ?: throw IllegalArgumentException("this call has to name the displayId it means")
