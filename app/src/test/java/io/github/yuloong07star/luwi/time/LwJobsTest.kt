@@ -102,4 +102,64 @@ class LwJobsTest {
         assertTrue(LwJobs.logLine(job("automation", "起床", "2026-12-06 08:00", "remind")).startsWith("channel=hard"))
         assertTrue(LwJobs.logLine(job("router", "tick", "2026-12-06 08:00", "router")).startsWith("channel=regular"))
     }
+
+    // ---- 写账那一侧 (纯函数, 不碰 Context) ----
+
+    @Test
+    fun mergeReplacesSameSourceAndIdOnly() {
+        val old = LwJobs.Job("automation", "time", 1_000L, "remind")
+        val other = LwJobs.Job("router", "tick", 2_000L, "router")
+        val merged = LwJobs.merge(listOf(old, other), LwJobs.Job("automation", "time", 3_000L, "task"))
+        assertEquals(2, merged.size)
+        assertEquals(3_000L, merged.first { it.source == "automation" }.nextAt)
+        assertEquals(2_000L, merged.first { it.source == "router" }.nextAt)
+    }
+
+    @Test
+    fun mergeKeepsEveryOtherSource() {
+        val jobs = listOf(
+            LwJobs.Job("automation", "a", 1_000L, "remind"),
+            LwJobs.Job("router", "tick", 2_000L, "router"),
+            LwJobs.Job("proactive", "proactive", 3_000L, "task"),
+        )
+        val merged = LwJobs.merge(jobs, LwJobs.Job("router", "tick", 9_000L, "router"))
+        assertEquals(3, merged.size)
+        assertEquals(1_000L, merged.first { it.source == "automation" }.nextAt)
+        assertEquals(3_000L, merged.first { it.source == "proactive" }.nextAt)
+        assertEquals(9_000L, merged.first { it.source == "router" }.nextAt)
+    }
+
+    @Test
+    fun withoutDropsOnlyItsOwnRow() {
+        val jobs = listOf(
+            LwJobs.Job("automation", "time", 1_000L, "remind"),
+            LwJobs.Job("router", "tick", 2_000L, "router"),
+        )
+        val left = LwJobs.without(jobs, "automation", "time")
+        assertEquals(1, left.size)
+        assertEquals("router", left.single().source)
+        // 摘一个不在账上的, 原样返回
+        assertEquals(1, LwJobs.without(left, "proactive", "proactive").size)
+    }
+
+    @Test
+    fun encodeThenParseRoundTrips() {
+        val jobs = listOf(
+            LwJobs.Job("automation", "time", 1_760_000_000_000L, "remind"),
+            LwJobs.Job("router", "tick", 1_760_000_060_000L, "router"),
+            LwJobs.Job("proactive", "proactive", 1_760_000_120_000L, "task"),
+        )
+        val back = LwJobs.parse(LwJobs.encode(jobs))
+        assertEquals(jobs.size, back.size)
+        assertEquals(jobs.map { it.id }.sorted(), back.map { it.id }.sorted())
+        assertEquals(
+            jobs.first { it.source == "automation" }.thenKind,
+            back.first { it.source == "automation" }.thenKind,
+        )
+    }
+
+    @Test
+    fun sourcesAreThreeAndNamed() {
+        assertEquals(listOf("automation", "router", "proactive"), LwJobs.SOURCES)
+    }
 }

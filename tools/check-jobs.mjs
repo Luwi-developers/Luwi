@@ -104,6 +104,58 @@ check('八、单测八组在', () => {
   }
 })
 
-console.log(fails.length === 0 ? 'check-jobs: 八节都过' : `check-jobs: ${fails.length} 节没过`)
+// 九、账本有三个写者, 而且写坏了不许带坏排期
+check('九、三处旧排期都在记账', () => {
+  // 账本自己: 写 / 改一条 / 撤一条 / 纯函数
+  must(/fun write\(context: Context, jobs: List<Job>\): Boolean/.test(jobs), '没有 write')
+  must(/fun upsert\(context: Context, source: String, id: String, nextAt: Long, thenKind: String\): Boolean/.test(jobs), '没有 upsert')
+  must(/fun drop\(context: Context, source: String, id: String\): Boolean/.test(jobs), '没有 drop')
+  must(/fun merge\(jobs: List<Job>, job: Job\): List<Job>/.test(jobs), '没有 merge 纯函数')
+  must(/fun without\(jobs: List<Job>, source: String, id: String\): List<Job>/.test(jobs), '没有 without 纯函数')
+  must(/\$FILE\.tmp/.test(jobs), '写账不是"先临时文件再改名"')
+  must(/val SOURCES = listOf\("automation", "router", "proactive"\)/.test(jobs), '来源表不是那三个')
+
+  // 三个写者: 各自只碰自己那一行, 而且都在 runCatching 里
+  const automation = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationMonitors.kt')
+  const proactive = read('app/src/main/java/io/github/yuloong07star/luwi/tool/ProactiveSchedule.kt')
+  const router = read('app/src/main/java/io/github/yuloong07star/luwi/tool/RouterTick.kt')
+
+  must(/runCatching \{ LwJobs\.upsert\(context, "automation", "time", at, thenKind \?: "task"\) \}/.test(automation),
+    '自动化没有记账 (或没带 then.kind)')
+  must(/runCatching \{ LwJobs\.drop\(context, "automation", "time"\) \}/.test(automation),
+    '自动化的闹钟撤了, 账本上没跟着撤')
+
+  must(/runCatching \{ LwJobs\.upsert\(context, "proactive", "proactive", next, "task"\) \}/.test(proactive),
+    '主动对话没有记账')
+  must(/runCatching \{ LwJobs\.drop\(context, "proactive", "proactive"\) \}/.test(proactive),
+    '主动对话关掉了, 账本上没跟着撤')
+
+  must(/runCatching \{ LwJobs\.upsert\(context, "router", "tick", next, "router"\) \}/.test(router),
+    '判断层没有记账')
+  must(/runCatching \{ LwJobs\.drop\(context, "router", "tick"\) \}/.test(router),
+    '判断层关掉了, 账本上没跟着撤')
+
+  // 号码与 then.kind 必须是同一轮算出来的: 不许扫两遍规则
+  const engine = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
+  must(/private fun armNearestAlarm\(context: Context, now: Long = System\.currentTimeMillis\(\)\) \{/.test(engine),
+    '没有 armNearestAlarm')
+  must(/val entry = nextAlarmEntry\(now\)/.test(engine), 'armNearestAlarm 里不是只扫一次')
+  must(!/armTimeAlarm\(context, nextAlarm\(\)\)/.test(engine), '还有地方拿不到 then.kind 就排闹钟')
+})
+
+// 十、单测钉住写账那五个纯函数用例
+check('十、写账的单测在', () => {
+  for (const name of [
+    'mergeReplacesSameSourceAndIdOnly',
+    'mergeKeepsEveryOtherSource',
+    'withoutDropsOnlyItsOwnRow',
+    'encodeThenParseRoundTrips',
+    'sourcesAreThreeAndNamed',
+  ]) {
+    must(test.includes(`fun ${name}(`), `缺 ${name}`)
+  }
+})
+
+console.log(fails.length === 0 ? 'check-jobs: 十节都过' : `check-jobs: ${fails.length} 节没过`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)

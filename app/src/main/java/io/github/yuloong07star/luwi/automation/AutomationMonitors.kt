@@ -1,5 +1,6 @@
 package io.github.yuloong07star.luwi.automation
 
+import io.github.yuloong07star.luwi.time.LwJobs
 import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -286,12 +287,14 @@ internal object AutomationMonitors {
      * 精确优先 (`setExactAndAllowWhileIdle`); 主人没给"闹钟和提醒"那条特殊访问时退
      * `setAndAllowWhileIdle` —— 它也会响, 只是可能晚几分钟, 而这件事要说得出来 ([describe])
      */
-    fun armTimeAlarm(context: Context, at: Long?) {
+    fun armTimeAlarm(context: Context, at: Long?, thenKind: String? = null) {
         val manager = context.getSystemService(AlarmManager::class.java) ?: return
         val pending = alarmIntent(context)
         if (at == null) {
             if (alarmAt != 0L) manager.cancel(pending)
             alarmAt = 0L
+            // 账本上也不许留一个不会被撤的幽灵
+            runCatching { LwJobs.drop(context, "automation", "time") }
             return
         }
         if (at == alarmAt) return
@@ -305,6 +308,9 @@ internal object AutomationMonitors {
         }.onFailure { Log.w(TAG, "could not arm the alarm", it) }
         alarmAt = at
         alarmExact = exact
+        // 排完顺手记账: 现在只写不读, 读的人还是旧闹钟; 这笔账是拆闹钟的前提
+        // 不知道是提醒还是任务时按 task 记 —— 宁可少一条硬档, 也不要把任务写成硬档
+        runCatching { LwJobs.upsert(context, "automation", "time", at, thenKind ?: "task") }
     }
 
     private fun alarmIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(

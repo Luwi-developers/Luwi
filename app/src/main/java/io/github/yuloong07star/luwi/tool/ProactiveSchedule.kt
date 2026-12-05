@@ -1,5 +1,6 @@
 package io.github.yuloong07star.luwi.tool
 
+import io.github.yuloong07star.luwi.time.LwJobs
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -296,9 +297,15 @@ internal object ProactiveSchedule {
         val current = plan(context)
         if (!current.enabled) {
             manager.cancel(pending)
+            runCatching { LwJobs.drop(context, "proactive", "proactive") }
             return
         }
-        val next = nextAt(current.times, System.currentTimeMillis()) ?: return
+        val next = nextAt(current.times, System.currentTimeMillis())
+        if (next == null) {
+            // 排不出来就不排, 但账本上要收干净 (旧闹钟那一条保持原样, 拆闹钟时再一起处理)
+            runCatching { LwJobs.drop(context, "proactive", "proactive") }
+            return
+        }
         val exact = runCatching { manager.canScheduleExactAlarms() }.getOrDefault(false)
         runCatching {
             if (exact) {
@@ -307,6 +314,8 @@ internal object ProactiveSchedule {
                 manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
             }
         }.onFailure { Log.w(TAG, "the proactive alarm could not be armed", it) }
+        // 记账: 主动对话是"一场", 走常规档; 现在只写不读
+        runCatching { LwJobs.upsert(context, "proactive", "proactive", next, "task") }
     }
 
     private fun intent(context: Context): PendingIntent = PendingIntent.getBroadcast(

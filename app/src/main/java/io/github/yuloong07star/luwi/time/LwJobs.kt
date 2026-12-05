@@ -9,6 +9,7 @@ import io.github.yuloong07star.luwi.host.DshHost
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -17,7 +18,8 @@ import org.json.JSONObject
  * 之前是自动指令 (41) / 探索 (42) / 主动对话 (43) / 判断层 (44) 四个号码各自排表, 谁也不知道
  * 别人什么时候响. 现在只有一本 `jobs.json`, 取最近的那个, 按 `then.kind` 决定 45 还是 41
  *
- * 约定: 这一层只读账, 写账的人还是各自的配置 (automation / router); 它只负责"下一响是谁"
+ * 约定: 账本有三个写者 (自动指令 / 主动对话排期 / 判断层心跳), 它们各自在排自己的闹钟时顺手
+ * 写下 `nextAt`; 读的人只有这一层. 拆掉旧闹钟之后, 写者也会一起并进来
  */
 internal object LwJobs {
     /** 账本文件名: `$DSH_HOME/lw/jobs.json` */
@@ -83,6 +85,69 @@ internal object LwJobs {
         val file = fileOf(context)
         if (!file.exists()) emptyList() else parse(file.readText())
     }.getOrElse { emptyList() }
+
+    /** 账本认的三个来源: 自动指令 / 判断层心跳 / 主动对话排期 (后两个拆掉旧闹钟之后并成 router) */
+    val SOURCES = listOf("automation", "router", "proactive")
+
+    /**
+     * 写整份账本: 先落临时文件再改名 —— 半份账本比没有账本更难查
+     *
+     * 写失败只回 false, 不抛错: 到点响不响现在还得看旧闹钟, 账本坏了不该把排期一起带坏
+     */
+    fun write(context: Context, jobs: List<Job>): Boolean = runCatching {
+        val file = fileOf(context)
+        val dir = file.parentFile ?: return@runCatching false
+        if (!dir.isDirectory && !dir.mkdirs()) return@runCatching false
+        val text = encode(jobs)
+        val temp = File(dir, "$FILE.tmp")
+        temp.writeText(text, Charsets.UTF_8)
+        if (temp.renameTo(file)) {
+            true
+        } else {
+            file.writeText(text, Charsets.UTF_8)
+            temp.delete()
+            true
+        }
+    }.getOrDefault(false)
+
+    /**
+     * 只改自己那一条: 别的来源原样留着
+     *
+     * 三个写者各排各的闹钟, 谁都不许把别人的那一行写丢 (这正是"一本账"要解决的问题)
+     */
+    fun upsert(context: Context, source: String, id: String, nextAt: Long, thenKind: String): Boolean {
+        if (source !in SOURCES || id.isBlank() || nextAt <= 0L) return false
+        return write(context, merge(read(context), Job(source, id, nextAt, thenKind)))
+    }
+
+    /** 撤掉自己那一条: 排期关掉之后, 账本上不许留一个不会响的幽灵 */
+    fun drop(context: Context, source: String, id: String): Boolean {
+        val jobs = read(context)
+        val rest = without(jobs, source, id)
+        return if (rest.size == jobs.size) true else write(context, rest)
+    }
+
+    /** 同一来源同一条目替换掉, 别人的那一行原样留着 (纯函数, 好测) */
+    fun merge(jobs: List<Job>, job: Job): List<Job> =
+        jobs.filterNot { it.source == job.source && it.id == job.id } + job
+
+    /** 只摘掉指定的那一条 (纯函数) */
+    fun without(jobs: List<Job>, source: String, id: String): List<Job> =
+        jobs.filterNot { it.source == source && it.id == id }
+
+    fun encode(jobs: List<Job>): String {
+        val list = JSONArray()
+        jobs.sortedWith(compareBy({ it.nextAt }, { it.source }, { it.id })).forEach { job ->
+            list.put(
+                JSONObject()
+                    .put("source", job.source)
+                    .put("id", job.id)
+                    .put("nextAt", job.nextAt)
+                    .put("then", job.thenKind),
+            )
+        }
+        return JSONObject().put("jobs", list).toString(2)
+    }
 
     /** 准点闹钟的权限: 关掉之后 setAlarmClock 会退化, 这里只回答"能不能" */
     fun canArmExactly(context: Context): Boolean = runCatching {
