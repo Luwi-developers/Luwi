@@ -32,6 +32,7 @@ import { defineTool as registerTool } from '@deepseek-ai/dsh-tools'
 // 纯函数都放那一个文件里: 宿主这一侧只负责"喂读数 / 拼进提示词", 判据可以直接 import 它真跑
 import * as emotion from './emotion/state.mjs'
 import { appendJsonl, readJsonl, writeJsonl } from './emotion/ledger.mjs'
+import { appendRecent, bumpTurns, normalizeRun, planNextRun } from './run-state.mjs'
 
 /** Set by the app when it starts the host; both absent everywhere else */
 const ENDPOINT_VARIABLE = 'LW_CHANNEL_ENDPOINT'
@@ -15417,6 +15418,38 @@ async function writeRouterJson(path, payload) {
   }
 }
 
+/* ── 一天一场的账 (2.8.2 T2) ─────────────────────────────────────────────────
+ *
+ * `$DSH_HOME/lw/run.json` 是这一天这一场的唯一一本账: 哪一天、哪一场、哪一档、几轮、最近结论
+ * `proactive.json` / `explore.json` 那两份照旧写 (面板与门户读它们), 这一本只加不改
+ *
+ * 判定全在 `run-state.mjs` 里 (纯函数, 判据 `tools/check-run.mjs` 真跑它), 这里只管读写
+ */
+
+/** 那一天那一场: `$DSH_HOME/lw/run.json` */
+const RUN_STATE_FILE = 'run.json'
+
+/** 这一本账在哪: 没设 DSH_HOME 就是 null */
+function runStatePath() {
+  const home = process.env.DSH_HOME
+  return home ? join(home, 'lw', RUN_STATE_FILE) : null
+}
+
+/** 读这一本账, 读不动当没有 (坏了与没有在这件事上是同一个意思) */
+async function runStateLoad() {
+  const path = runStatePath()
+  if (path === null) return null
+  const raw = await readRouterJson(path)
+  return raw === null ? null : normalizeRun(raw, {})
+}
+
+/** 把这一本账落下去 (原子写, 与 router.json 同一条路); 没有 DSH_HOME 就什么也不做 */
+async function runStateSave(run) {
+  const path = runStatePath()
+  if (path === null || !run) return
+  await writeRouterJson(path, run)
+}
+
 /* ── 主动开口的节拍 (2026-11-28, R10) ───────────────────────────────────────
  *
  * 以前"到点"靠 `AlarmManager` (Kotlin 的 `RouterTick`), 而这台 vivo 会把后台闹钟冻住 —— 真机上
@@ -18041,6 +18074,9 @@ async function startProactive(ctx, options = {}) {
   }
   // 这一场属于哪一天 + 同一句"她先说出口"的写法 (新建那条与复用那条共用, 2026-11-28 R10)
   const today = routerDayKey(startedAt)
+  // 一天一场的账 (2.8.2 T2): 这一句之前可能还没有这一本, 读不到就当是今天第一次
+  const runBook = await runStateLoad()
+  const runPlan = planNextRun(runBook, { day: today, session: proactiveRun.session, act: 'say' })
   const openLine = String(options?.openLine ?? '').trim()
   const openTopic = String(options?.openTopic ?? '').trim()
   const writeOpenLine = async (session) => {
@@ -18082,6 +18118,7 @@ async function startProactive(ctx, options = {}) {
       proactiveRun.startedAt = startedAt
       rememberRecent(sessionId)
       await proactiveStateWrite()
+      await runStateSave(appendRecent(bumpTurns(runPlan.run), openLine))
       console.log(
         `luwi-channel: proactive conversation ${sessionId} continued (via ${via}, tier ${acting}, day ${today})`,
       )
@@ -18125,6 +18162,8 @@ async function startProactive(ctx, options = {}) {
   proactiveRun.acting = acting
   proactiveRun.day = today
   proactiveStarts += 1
+  // 这一场第一次开: 账本换成今天这一场 (mode 由 `last.act` 映射, 开场定死)
+  await runStateSave(appendRecent({ ...runPlan.run, day: today, session: sessionId }, openLine))
   // 快照的读数 (判据与真机验收都看这一行): 几条、多少字进了哪一场
   if (snapshot !== '') {
     console.log(`luwi-channel: proactive snapshot ${Math.max(0, snapshot.split('\n').length - 2)} row(s),`

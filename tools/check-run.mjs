@@ -25,9 +25,18 @@ import {
   bumpTurns,
   normalizeRun,
 } from '../host-plugin/run-state.mjs'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const failures = []
 const notes = []
+
+function readText(rel) {
+  const path = join(root, rel)
+  return existsSync(path) ? readFileSync(path, 'utf8') : ''
+}
 
 function expect(ok, message) {
   if (!ok) failures.push(message)
@@ -105,10 +114,30 @@ const workRun = normalizeRun({ day: '2026-12-06', session: 'session-e', mode: MO
 const stillWork = planNextRun(workRun, { day: '2026-12-06', session: 'session-e', act: 'explore' })
 same(stillWork.why, 'same-day', '⑥ work 场遇到探索只是接着干')
 
+/* ⑦ 接线: index.mjs 真的读写这一本, 而且两处都在 (复用那一支与新开那一支) */
+
+const host = readText('host-plugin/index.mjs')
+expect(host.includes("from './run-state.mjs'"), '⑦ index.mjs 没有从 run-state.mjs 引进来')
+expect(host.includes("const RUN_STATE_FILE = 'run.json'"), '⑦ 账本文件名没钉成 run.json')
+expect(host.includes('await runStateLoad()'), '⑦ index.mjs 没有读这一本账')
+expect(
+  host.includes("planNextRun(runBook, { day: today, session: proactiveRun.session, act: 'say' })"),
+  '⑦ 判定没有接上 planNextRun',
+)
+expect(
+  host.includes('runStateSave(appendRecent(bumpTurns(runPlan.run), openLine))'),
+  '⑦ 复用那一支没有把这一轮记下来',
+)
+expect(
+  host.includes('runStateSave(appendRecent({ ...runPlan.run, day: today, session: sessionId }, openLine))'),
+  '⑦ 新开那一支没有把这一场记下来',
+)
+expect(!host.includes('requireRunPath('), '⑦ 缺 DSH_HOME 时不该抛错 (应当什么也不做)')
+
 /* 收尾 */
 
 if (failures.length === 0) {
-  notes.push('六节都过: 跨天新开 / 同日不切 / 交接四样 / act 三例 / recent 三条 / 顺延')
+  notes.push('七节都过: 跨天新开 / 同日不切 / 交接四样 / act 三例 / recent 三条 / 顺延 / 接线')
   console.log(notes.map((line) => `- ${line}`).join('\n'))
   process.exit(0)
 }
