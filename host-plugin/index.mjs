@@ -302,6 +302,7 @@ export function apply(ctx) {
   }
   // 重启之后把上一场主动对话的记号接回来: 那道闸在旧会话里继续生效 (读不到就当没有)
   void proactiveStateRestore()
+  void runStateRestore()
 
   // 语音输入是 dsh 里可选的一套 (voice-input bundle 带的那个客户端录音按钮): 服务在才注册
   // 本机的转写 provider, 不在就什么都不做 —— 一个可选能力不该让 lw_* 那堆工具跟着挂
@@ -15429,6 +15430,7 @@ async function writeRouterJson(path, payload) {
 /** 那一天那一场: `$DSH_HOME/lw/run.json` */
 const RUN_STATE_FILE = 'run.json'
 
+
 /** 这一本账在哪: 没设 DSH_HOME 就是 null */
 function runStatePath() {
   const home = process.env.DSH_HOME
@@ -15447,7 +15449,18 @@ async function runStateLoad() {
 async function runStateSave(run) {
   const path = runStatePath()
   if (path === null || !run) return
+  currentRunMode = typeof run.mode === 'string' && run.mode !== '' ? run.mode : null
   await writeRouterJson(path, run)
+}
+
+/** 重启之后把今天这一场的档接回来 (读不到就当不知道, 闸退回老口径) */
+async function runStateRestore() {
+  try {
+    const run = await runStateLoad()
+    currentRunMode = typeof run?.mode === 'string' && run.mode !== '' ? run.mode : null
+  } catch {
+    currentRunMode = null
+  }
 }
 
 /** `sim.json.session.legacy` 为 true 时退回各自开一场的老路 (T2 的回退口径) */
@@ -17469,6 +17482,10 @@ function proactiveAudit(acting, name, args) {
   })
 }
 
+/** 今天这一场是聊天还是干活 (T2, 值与 run-state 的 MODE_TALK / MODE_WORK 同一个字面量):
+ *  只在 [runStateSave] 与 [runStateRestore] 里更新, null = 还不知道 (闸退回老口径) */
+let currentRunMode = null
+
 /**
  * 这一次调用是不是在主动场里 (纯函数)
  *
@@ -17498,6 +17515,12 @@ function proactiveGate(exec) {
   const command = PROACTIVE_COMMAND_DENIED.has(name)
   if (!screen && !act && !command) return undefined
   if (!proactiveSessionOf(exec)) return undefined
+  // T2: 今天这一场是聊天场时, 连 full 档也不碰屏 —— 要看屏就改走一场探索
+  if (screen && currentRunMode === 'talk') {
+    return `refused: ${name} needs a screen, and today's run is a talk one - the screen stays with`
+      + ' the owner here. If you really need to look, start an exploration (lw_explore op=start)'
+      + ' and look from there.'
+  }
   const acting = proactiveActing()
   if (screen) {
     if (acting !== PROACTIVE_ACTING_FULL) return proactiveActingRefusal(name, acting, 'screen')

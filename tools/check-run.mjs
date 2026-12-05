@@ -168,10 +168,33 @@ expect(
   '⑧ 跨天点探索时应当新开',
 )
 
+/* ⑨ 聊天场不碰屏: 今天这一场是 talk 时, 屏类工具由硬闸回「改走轻探」 */
+
+expect(host.includes('let currentRunMode = null'), '⑨ 没有记住今天这一场是哪一档')
+expect(
+  host.includes("currentRunMode = typeof run.mode === 'string' && run.mode !== '' ? run.mode : null"),
+  '⑨ 落账时没有把档记下来',
+)
+expect(host.includes('async function runStateRestore()'), '⑨ 重启之后没有把档接回来')
+expect(host.includes('void runStateRestore()'), '⑨ 注册时没有调用恢复')
+expect(
+  host.includes("if (screen && currentRunMode === 'talk') {"),
+  '⑨ 聊天场的屏闸没接上',
+)
+expect(
+  host.includes('start an exploration (lw_explore op=start)'),
+  '⑨ 拒绝时没有指路「改走轻探」',
+)
+expect(
+  host.indexOf("if (screen && currentRunMode === 'talk') {")
+    < host.indexOf('const acting = proactiveActing()', host.indexOf('function proactiveGate(exec)')),
+  '⑨ 聊天场的屏闸应当在档位判定之前',
+)
+
 /* 收尾 */
 
 if (failures.length === 0) {
-  notes.push('八节都过: 跨天新开 / 同日不切 / 交接四样 / act 三例 / recent 三条 / 顺延 / 接线 / 探索并账')
+  notes.push('九节都过: 跨天新开 / 同日不切 / 交接四样 / act 三例 / recent 三条 / 顺延 / 接线 / 探索并账 / 聊天场不碰屏')
   console.log(notes.map((line) => `- ${line}`).join('\n'))
   process.exit(0)
 }
