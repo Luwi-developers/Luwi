@@ -335,7 +335,7 @@ internal object AutomationEngine {
         places = runCatching { AutomationStore.places(context) }.getOrDefault(emptyMap())
         refreshPowerSave(context)
         AutomationMonitors.apply(context, requiredMonitors(settings), paused)
-        AutomationMonitors.armTimeAlarm(context, nextAlarm())
+        armNearestAlarm(context)
     }
 
     /**
@@ -366,7 +366,16 @@ internal object AutomationEngine {
      * `once` 用一个"往前让 10 分钟"的起点: 刚错过、还在迟到窗口里的那一条也要能补排一次
      * (宿主重启之后闹钟本来就丢过一次, 不让它补排就等于把这一条吞了)
      */
-    private fun nextAlarm(now: Long = System.currentTimeMillis()): Long? =
+    private fun nextAlarm(now: Long = System.currentTimeMillis()): Long? = nextAlarmEntry(now)?.first
+
+    /** 排下一次: 只扫一遍规则, 号码与 `then.kind` 必须是同一轮算出来的 */
+    private fun armNearestAlarm(context: Context, now: Long = System.currentTimeMillis()) {
+        val entry = nextAlarmEntry(now)
+        AutomationMonitors.armTimeAlarm(context, entry?.first, entry?.second)
+    }
+
+    /** 最近那一响的号码与"到点干什么": 记账要 `then.kind`, 单有号码不够 */
+    private fun nextAlarmEntry(now: Long = System.currentTimeMillis()): Pair<Long, String>? =
         rules.asSequence()
             .filter {
                 val wanted = it.whenKind == "time" || it.whenKind == "once" ||
@@ -377,9 +386,9 @@ internal object AutomationEngine {
             }
             .mapNotNull { rule ->
                 val from = if (rule.whenKind == "once") now - LATE_WINDOW_MINUTES * 60_000L - 1 else now
-                rule.nextFireAt(from)
+                rule.nextFireAt(from)?.let { at -> at to rule.thenKind }
             }
-            .minOrNull()
+            .minByOrNull { it.first }
 
     private fun heartbeat(context: Context) {
         refresh(context, force = false)
@@ -387,7 +396,7 @@ internal object AutomationEngine {
         val wasPaused = paused
         refreshPowerSave(context)
         if (wasPaused != paused) {
-            AutomationMonitors.armTimeAlarm(context, nextAlarm())
+            armNearestAlarm(context)
         }
         // 监测器每一拍再拨一次: 无障碍那条是异步绑上的, 起来那一拍常常还没绑好, 只拨一次的话
         // 窗口事件与「动手」会一直挂不上 (2026-10-17 模拟器上量到的); apply 是幂等的, 已挂上的不重挂
@@ -1024,7 +1033,7 @@ internal object AutomationEngine {
         runCatching { AutomationStore.setEnabled(context, rule.name, false) }
             .onFailure { warn("retireOnce", it) }
         rules = rules.map { if (it.name == rule.name) it.copy(enabled = false) else it }
-        AutomationMonitors.armTimeAlarm(context, nextAlarm())
+        armNearestAlarm(context)
     }
 
     /**
@@ -1055,7 +1064,7 @@ internal object AutomationEngine {
         rules = rules.map { rule ->
             if (missed.any { it.name == rule.name }) rule.copy(enabled = false) else rule
         }
-        AutomationMonitors.armTimeAlarm(context, nextAlarm(now))
+        armNearestAlarm(context, now)
     }
 
     /**

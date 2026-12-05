@@ -1,5 +1,6 @@
 package io.github.yuloong07star.luwi.tool
 
+import io.github.yuloong07star.luwi.time.LwJobs
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -266,6 +267,7 @@ internal object RouterTick {
         val pending = intent(context)
         if (!enabled(context)) {
             manager.cancel(pending)
+            runCatching { LwJobs.drop(context, "router", "tick") }
             return
         }
         val plan = runCatching { SimSetting.plan(context).wake }.getOrNull()
@@ -287,6 +289,8 @@ internal object RouterTick {
                 manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
             }
         }.onFailure { Log.w(TAG, "the router alarm could not be armed", it) }
+        // 记账: 判断层走 router 那一条 (常规档); 现在只写不读
+        runCatching { LwJobs.upsert(context, "router", "tick", next, "router") }
     }
 
     private fun intent(context: Context): PendingIntent = PendingIntent.getBroadcast(
