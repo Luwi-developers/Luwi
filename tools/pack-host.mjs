@@ -1173,7 +1173,7 @@ console.log(`pack-host: installed dsh-custom-mode from ${customMode}`)
  */
 const presetSeed = join(out, 'lw-presets')
 mkdirSync(presetSeed, { recursive: true })
-const presets = ['luwi', 'explore', 'proactive']
+const presets = ['luwi', 'agent']
 if (withTavern) presets.push('tavern')
 for (const name of presets) {
   const source = name === 'tavern'
