@@ -8,7 +8,8 @@
  *    塞一个 `SuperTextField`, 那个窗又会回到贴底 + 被键盘压住
  * 2. **壳里那两下**: 居中靠 `largeScreen = true`, 盖得住别的弹窗靠 `renderInRootScaffold = false`,
  *    让出键盘靠窗口改成 edge-to-edge + `imePadding()` —— 少一样就退回上一版那个毛病
- * 3. **只读弹窗没被顺手改掉**: 关于 / 更新 / 检测 / 反馈这几张不带输入框, 仍是 `OverlayDialog`
+ * 3. **只读弹窗没被顺手改掉**: 版本与更新 / 更新源 / 反馈这几张不带输入框, 仍是 `OverlayDialog`
+ *    (2026-12-06 F16: 原「关于」与「检测更新」并成了 [VersionDialog], 钉的名字随之换掉)
  *
  * 用法: node tools/check-input-dialogs.mjs
  * 退出码: 0 = 都成立; 1 = 有 FAIL
@@ -131,8 +132,8 @@ for (const file of kotlinFiles()) {
 
 const about = read('app/src/main/java/io/github/yuloong07star/luwi/ui/AboutDialogs.kt')
 for (const [label, text, name] of [
-  ['AboutDialog', about, 'AboutDialog'],
-  ['UpdateDialog', about, 'UpdateDialog'],
+  // F16: ABOUT + UPDATE 两页并成这一页, 只读壳那一条判据跟着换成它的名字
+  ['VersionDialog', about, 'VersionDialog'],
 ]) {
   const block = functionBlocks(text).find((one) => one.name === name)
   if (block === undefined) failures.push(`找不到 ${label}`)
