@@ -57,6 +57,23 @@ check('四份工具文件都在, 每份都有工具', GROUPS.map((g) => perGroup
 check('四份加起来就是母版那 79 个', Object.values(perGroup).reduce((a, b) => a + b, 0), 79)
 check(`母版不超预算 (≤${BUDGET.total})`, names.length <= BUDGET.total, true)
 check('index.mjs 里不再有工具定义 (拆干净了, 没留半套)', /^ {2}(?:defineTool\(\{|simpleTool\()/gmu.test(host), false)
+// 工具块里直接调用 defineTool / simpleTool: 这两个是 kit 穿进来的, 不是 import 进来的。
+// 拆表时四份文件如果忘了把它们放进 kit 的解构里, 模块求值当场 ReferenceError, 设备上表现是
+// 「一个 lw_ 工具都没有」—— node --check 只看语法, 抓不到, 所以在这里钉住
+for (const name of GROUPS) {
+  const body = await readFile(`host-plugin/lw/${name}.mjs`, 'utf8')
+  check(
+    `${name}.mjs 从 kit 里取 defineTool 与 simpleTool`,
+    [/const \{[\s\S]*?\n\s+defineTool,/u.test(body), /const \{[\s\S]*?\n\s+simpleTool,/u.test(body)],
+    [true, true],
+  )
+}
+check(
+  'TOOL_KIT 把 defineTool 与 simpleTool 也递下去',
+  [/^ {2}defineTool,$/mu.test(host), /^ {2}simpleTool,$/mu.test(host)],
+  [true, true],
+)
+
 check('index.mjs 只做装配 (四份文件都 import 了)', GROUPS.filter((g) => host.includes(`'./lw/${g}.mjs'`)).length, 4)
 
 // ── 二、talk 场那 23 个 ────────────────────────────────────────────────

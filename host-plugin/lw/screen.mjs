@@ -494,6 +494,22 @@ export function tools(kit) {
           + ' text with page-relative boxes (0-1000 on each page)',
       },
       displayId: DISPLAY_ID,
+      region: {
+        type: 'object',
+        description: 'Read only this rectangle of the screen instead of all of it, in the '
+          + 'screen\'s own pixels: {x, y, width, height}. Worth it on a screen you read again and '
+          + 'again - a list, a chat, a message pane - because the cost of reading grows with the '
+          + 'pixels. The rectangles that come back are **still in whole-screen pixels** (they are '
+          + 'shifted back), so lw_tap takes them unchanged. A rectangle that does not fit is clipped '
+          + 'or ignored and the whole screen is read instead',
+        additionalProperties: false,
+        properties: {
+          x: { type: 'integer', required: true },
+          y: { type: 'integer', required: true },
+          width: { type: 'integer', required: true },
+          height: { type: 'integer', required: true },
+        },
+      },
       debug: {
         type: 'boolean',
         description: 'Also write a debug overlay of what was kept and what was dropped (green box'

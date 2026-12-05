@@ -45,3 +45,7 @@ logcat.log
 /presets/docx-preview/.deps/
 # 判据 / 审计 / 宿主跑出来的临时根 (2026-12-06: 第一次误提交过 6 个 jsonl; 含 tools/audit 产物)
 .lwtmp/
+
+# 本机临时产物 (判据跑出来的 log / 一次性脚本), 不进库
+/_tmp/
+/_tmp-*.log

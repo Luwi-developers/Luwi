@@ -9,6 +9,7 @@
  */
 
 import { readFile } from 'node:fs/promises'
+import { hostSource } from './lib/tool-blocks.mjs'
 
 const root = new URL('../', import.meta.url)
 const host = await readFile(new URL('host-plugin/index.mjs', root), 'utf8')
@@ -78,8 +79,11 @@ const coreAt = host.indexOf('function judgeCore(input)')
 const coreEnd = host.indexOf('function judgeRouter(input)')
 const core = host.slice(coreAt, coreEnd)
 check('judgeCore 第一句就交给第一层', core.includes('judgeFirstLayer(input)'), true)
+// 2026-12-06 T7: 工具定义搬进 lw/*.mjs, 那句 "quiet hours)" 现在住在工具描述里,
+// 所以总数要看合并后的源码; judgeCore 的切片仍只看 index.mjs (判据代码没搬)
+const hostAll = await hostSource()
 check('第一层的闸不再留在 judgeCore 里 (安静时段的解释只出现一次)',
-  [core.includes('quiet hours'), host.split('quiet hours').length - 1], [false, 2])
+  [core.includes('quiet hours'), hostAll.split('quiet hours').length - 1], [false, 2])
 
 /* ── 二、第一层无 IO、无随机、无模型 ───────────────────────────────────── */
 

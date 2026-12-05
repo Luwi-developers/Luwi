@@ -9,7 +9,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const tool = readFileSync(join(root, 'host-plugin/index.mjs'), 'utf8')
+const tool = ['index.mjs', 'lw/core.mjs', 'lw/screen.mjs', 'lw/media.mjs', 'lw/feed.mjs']
+  .map((one) => readFileSync(join(root, 'host-plugin', one), 'utf8'))
+  .join('\n')
 const bridge = readFileSync(join(root, 'app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt'), 'utf8')
 
 let pass = 0
@@ -23,7 +25,8 @@ function ok(name, condition) {
 }
 
 const ocrStart = tool.indexOf("name: 'lw_ocr'")
-const ocrEnd = tool.indexOf("name: 'lw_read'", ocrStart) > 0 ? tool.indexOf("name: 'lw_read'", ocrStart) : tool.length
+const after = tool.indexOf("name: 'lw_ui'", ocrStart)
+const ocrEnd = after > ocrStart ? after : tool.length
 const ocr = tool.slice(ocrStart, ocrEnd)
 
 ok('工具声明了 region', /region:\s*\{/.test(ocr))
