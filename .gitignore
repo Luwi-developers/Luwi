@@ -43,6 +43,5 @@ logcat.log
 
 # docx-preview 打包器第一次跑时 npm install 的依赖 (tools/build-docx-preview.mjs), 产物是 lib/client.js
 /presets/docx-preview/.deps/
-
-# 宿主跑判据时落的临时根 (2026-12-06: 第一次误提交过 6 个 jsonl)
+# 宿主跑判据时落的临时根 (2026-12-06: 第一次误提交过 6 个 jsonl); 一次性审计产物 (tools/audit) 也落这里
 .lwtmp/

@@ -161,7 +161,7 @@ check('30 分钟闸是一笔单独的账 (proactive-gate.json)', [
   /const val GAP_MINUTES = 30/u.test(gateKotlin),
   /const val GAP_MS = GAP_MINUTES \* 60_000L/u.test(gateKotlin),
   /const val FILE = "proactive-gate\.json"/u.test(gateKotlin),
-  /fun open\(lastAt: Long, now: Long\): Boolean/u.test(gateKotlin),
+  /fun open\(lastAt: Long, now: Long, gapMs: Long = GAP_MS\): Boolean/u.test(gateKotlin),
 ], [true, true, true, true])
 
 check('闸跨两个来源: 自动指令与主动排期走同一个投递口', [
@@ -201,7 +201,7 @@ check('静默窗口走统一接口 (QuietHours, 缺省 23:00-07:00, 同一个解
 ], [true, true, true, true])
 
 check('30 分钟闸挡住时也记 skipped 与那一句读数', [
-  /ProactiveGate\.blockedReason\(lastSpoken, now\)/u.test(schedule),
+  /ProactiveGate\.blockedReason\(lastSpoken, now, gateGap\)/u.test(schedule),
   /is ProactiveGate\.Outcome\.Blocked ->/u.test(schedule),
   /上一条主动投递才/.test(gateKotlin),
 ], [true, true, true])
@@ -388,12 +388,12 @@ check('三张表都在 (A 屏 / B 写动 / C 命令)', [
   // 21 + lw_script (2.8.1 #54: 它跑的步骤就是那一排屏上动手的工具) = 22
   api.PROACTIVE_SCREEN_DENIED.size,
   // 23 + lw_persona (2026-11-10) + lw_forge (2.8.1 工坊) + lw_memory (2026-11-20 方案 §6.2)
-  // - lw_notify (2026-11-28 下线: 通知只有一个来源) = 25
+  // - lw_notify (2026-11-28 下线: 通知只有一个来源) + lw_bili (2026-12-06 #224 只读五 op) = 26
   api.PROACTIVE_ACT_TABLE.size,
   api.PROACTIVE_COMMAND_DENIED.has('lw_linux'),
   api.PROACTIVE_COMMAND_DENIED.has('bash'),
   api.PROACTIVE_COMMAND_DENIED.has('pwsh'),
-], [22, 25, true, true, true])
+], [22, 26, true, true, true])
 check('lw_memory 只放读那一面 (缺省那一档只能想, 不能记)', [
   api.PROACTIVE_ACT_TABLE.has('lw_memory'),
   [...(api.PROACTIVE_ACT_TABLE.get('lw_memory') ?? [])].sort(),

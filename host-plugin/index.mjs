@@ -13409,25 +13409,63 @@ function routerWorthwhile(score, cost) {
  * 2.8.1 #29: 打完分还要扣一笔"打扰成本" (见 [routerCostOf]) —— 排序按净收益排, 压不住的那一拍
  * 一句都不说, 带上 `heldBack` 让 [routerTick] 记账
  */
-function judgeRouter(input) {
+/* ── 三层过滤 (2.8.2 T1) ──────────────────────────────────────────────────
+ * 第一层: 廉价规则 —— 一次 IO、一次模型调用都不许有 (静默 / 沉睡前 / 冷却+退让 / 通话)
+ * 第二层: 三笔账 —— value (这一句多值钱) / cost (这一拍开口多贵) / silence (静默了多久)
+ * 第三层: 闸门 —— motive 与 threshold 比, 只在灰色带掷一次随机; 系统 1 那一路用自己的概率
+ *
+ * 为什么分层: 便宜的先跑, 贵的只在灰区算, 随机只放在真正要拍板的那一步 —— 于是"她什么时候开口"
+ * 在真机上可解释 (每一拍都有 `score` / `gate` 两个读数), 也不会为了一个 0/1 的判断去读一堆账
+ */
+
+/** 闸门的四个常数 (纯数字, 判据逐条钉住) */
+const ROUTER_GATE = Object.freeze({
+  /** motive 到这条线就该开口 (再乘 mood 的系数) */
+  threshold: 1.9,
+  /** 灰色带的宽度: 阈值 ±15% 之外是干脆的 clear / drop */
+  band: 0.15,
+  /** 灰色带里的放行概率 (系统 1 那一路由 `chatChance` 覆盖) */
+  system1Prob: 0.5,
+  /** 静默计到多少小时封顶 (再久也不涨) */
+  silenceCapHours: 12,
+})
+
+/**
+ * 不可逆的那几类**永远不进随机闸**
+ *
+ * 说错一句话还能补, 动错一次就补不回来 —— 所以它们只在明确的 clear 里放行, 灰色带里不掷骰子。
+ * 现在判断层只产 `rest` / `wish` / `check` / `chat` 四档 (都是"说一句"), 这个名单是给下一档
+ * "动手" 留的口子: 名字先钉住, 判据盯住 [gateOf] 真的读了它
+ */
+const IRREVERSIBLE_KINDS = Object.freeze(['send', 'spend', 'call', 'delete'])
+
+/**
+ * 第一层: 廉价规则 (纯函数, 无 IO、无随机、无模型)
+ *
+ * 只回答"这一拍有没有硬理由闭嘴"; 有就返回那一句人话 (`why`), 没有返回 `null` 让第二层接手。
+ * 四道闸的先后与 2.8.1 逐字一致 —— 早退的次序变了, 面板上那句解释就变了
+ *
+ * @returns {{say: false, why: string} | null}
+ */
+function judgeFirstLayer(input) {
   const now = Number(input?.now ?? Date.now())
   const rules = { ...ROUTER_DEFAULTS, ...(input?.rules ?? {}) }
   const quiet = input?.quiet ?? {}
   if (quiet.enabled === true && routerInsideQuiet(routerMinutesOfDay(now), quiet.from, quiet.to)) {
     return { say: false, why: `quiet hours (${quiet.from}-${quiet.to})` }
   }
-  // 沉睡前观察 (2026-11-07 晚): 主人还在说话就先别插嘴 —— 与二代仿真的"5 分钟没人说话才沉"
-  // 同一个数, 「更多设置」里能改, 0 关掉这一道
+  // 沉睡前观察 (2026-11-07 晚): 主人还在说话就先别插嘴
   const lastUserAt = Number(input?.lastUserAt ?? 0) || 0
   const preSleepMs = Number(rules.preSleepWaitMs ?? 0) || 0
   if (preSleepMs > 0 && lastUserAt > 0 && now - lastUserAt < preSleepMs) {
     return { say: false, why: 'he is still talking' }
   }
+  // **退让** (2026-11-07): 连着两次说完都没人理, 就退到 `ignoredCooldownMs` 之后
   const lastSpokenAt = Number(input?.lastSpokenAt ?? 0)
-  // **退让** (2026-11-07): 连着两次说完都没人理, 就把下一次开口推到 [ROUTER_DEFAULTS.ignoredCooldownMs]
-  // 之后 —— 人会自动收敛, 机器不会, 而"一直说"正是这类东西被关掉的头号原因
   const ignored = Math.max(0, Number(input?.ignored ?? 0) || 0)
   const backoff = ignored >= 2 ? Number(rules.ignoredCooldownMs) : 0
+  // 冷却只认 `rules.cooldownMs` 这一个来源 (T3 起由设置页写 `sim.json.router.cooldownMs`,
+  // 应用侧 `ProactiveGate.gapMs` 读的是同一个键) —— 判断层不再有自己的 30 分钟
   const cooldown = Math.max(Number(rules.cooldownMs), backoff)
   if (lastSpokenAt > 0 && now - lastSpokenAt < cooldown) {
     const minutes = Math.round((now - lastSpokenAt) / 60000)
@@ -13443,6 +13481,139 @@ function judgeRouter(input) {
   const callStarted = recent.some((one) => one?.kind === 'call' && one?.state === 'start')
   const callEnded = recent.some((one) => one?.kind === 'call' && one?.state === 'end')
   if (callStarted && !callEnded) return { say: false, why: 'a call is running' }
+  return null
+}
+
+const ROUTER_KIND_VALUE = Object.freeze({ rest: 5, wish: 4, check: 3, chat: 2 })
+
+/**
+ * 第二层: 三笔账 (纯函数)
+ *
+ * `net` 是**乘法**不是加法: `value × silenceFactor × costFactor`。加法会把"该说的话"和"吵人的
+ * 代价"当成同一种东西相抵; 乘法说的是另一件事 —— 成本再低也压不动一句没价值的话, 价值再高也
+ * 得先熬过一段静默才有分量
+ *
+ * @returns {{value: number, cost: number, silence: number, silenceFactor: number,
+ *            costFactor: number, net: number}}
+ */
+function scoreOf(input) {
+  const value = Math.max(0, Number(input?.value ?? 0) || 0)
+  const cost = Math.max(0, Number(input?.cost ?? 0) || 0)
+  const hours = Math.max(0, Number(input?.silenceHours ?? 0) || 0)
+  const cap = ROUTER_GATE.silenceCapHours
+  const silence = Math.min(cap, hours)
+  const silenceFactor = 0.5 + (silence / cap) * 0.5
+  const costFactor = 1 - (cost / (ROUTER_COST_MAX * 2))
+  const net = value * silenceFactor * costFactor
+  return { value, cost, silence: round4(silence), silenceFactor: round4(silenceFactor),
+    costFactor: round4(costFactor), net: round4(net) }
+}
+
+function round4(value) {
+  return Math.round(Number(value) * 1e4) / 1e4
+}
+
+/** 三层里的"分档": 阈值上下 15% 是灰的, 其余两头都是明确的 */
+function cohortOf(net, threshold = ROUTER_GATE.threshold) {
+  const one = Number(net)
+  const line = Number(threshold)
+  if (!Number.isFinite(one) || !Number.isFinite(line)) return 'grey'
+  if (one >= line * (1 + ROUTER_GATE.band)) return 'clear'
+  if (one < line * (1 - ROUTER_GATE.band)) return 'drop'
+  return 'grey'
+}
+
+/**
+ * 第三层: 闸门 (纯函数)
+ *
+ * 随机**只**在灰色带里发生一次: clear 直接放行、drop 直接压下、不可逆的等一个明确的 clear。
+ * `mood` 只挪阈值, 不动概率 —— 心情好不等于把闸门调松
+ *
+ * @returns {{band: string, motive: number, threshold: number, system1Prob: number,
+ *            roll: number|null, pass: boolean, why: string}}
+ */
+function gateOf(input) {
+  const mood = Math.max(-1, Math.min(1, Number(input?.mood ?? 0) || 0))
+  const threshold = round4(ROUTER_GATE.threshold * (1 - mood * 0.1))
+  const system1 = input?.system1 === true
+  const band = system1 ? 'grey' : cohortOf(input?.net, threshold)
+  const system1Prob = Math.min(1, Math.max(0, Number(input?.system1Prob ?? ROUTER_GATE.system1Prob) || 0))
+  let roll = null
+  let pass = false
+  let why = ''
+  if (band === 'clear') {
+    pass = true
+    why = 'clear'
+  } else if (band === 'drop') {
+    pass = false
+    why = 'below the line'
+  } else if (IRREVERSIBLE_KINDS.includes(String(input?.kind ?? ''))) {
+    pass = false
+    why = 'irreversible, waits for a clear score'
+  } else {
+    roll = round4(typeof input?.random === 'function' ? Number(input.random()) : Math.random())
+    pass = roll < system1Prob
+    why = pass ? 'rolled in' : 'rolled out'
+  }
+  return { band, motive: round4(Number(input?.net ?? 0)), threshold, system1Prob, roll, pass, why }
+}
+
+/**
+ * 新的判断契约 (2.8.2 T1): 在旧结论上补 `act` / `score` / `gate`
+ *
+ * 不直接改 [judgeCore] 的返回, 因为 `check-router.mjs` 的 143 条把旧形状逐字钉住了 —— 老口径
+ * 一个字都不许动, 新口径只在 `contract: 'v2'` 时多三格。`act` 由这一拍的结论映射:
+ * `say` (只说一句) / `both` (说一句 + 这一场还有检测项要探) / `none`
+ */
+function routerContractV2(input, decision) {
+  const now = Number(input?.now ?? Date.now())
+  const rules = { ...ROUTER_DEFAULTS, ...(input?.rules ?? {}) }
+  const lastSpokenAt = Number(input?.lastSpokenAt ?? 0) || 0
+  const silenceHours = lastSpokenAt > 0
+    ? (now - lastSpokenAt) / (60 * 60 * 1000)
+    : ROUTER_GATE.silenceCapHours
+  const kind = String(decision?.kind ?? '')
+  const value = decision?.say === true
+    ? Number(ROUTER_KIND_VALUE[kind] ?? 0)
+    : Number(decision?.heldBack?.score ?? 0)
+  const cost = decision?.heldBack && Number.isFinite(Number(decision.heldBack.cost))
+    ? Number(decision.heldBack.cost)
+    : Number(routerCostOf({ ...input, now, lastSpokenAt }, rules).cost ?? 0)
+  const score = scoreOf({ value, cost, silenceHours })
+  const systemic = kind === 'chat'
+  // 系统 1 那一路 (随口一句) 的概率**在第二层已经掷过**了: 候选存在就说明它中了, 这里只照抄结论
+  const gate = systemic
+    ? {
+      band: 'grey',
+      motive: score.net,
+      threshold: round4(ROUTER_GATE.threshold * (1 - Math.max(-1, Math.min(1, Number(input?.mood ?? 0) || 0)) * 0.1)),
+      system1Prob: routerChatChance(rules, input?.chatMisses),
+      roll: null,
+      pass: decision?.say === true,
+      why: 'system 1 already rolled',
+    }
+    : gateOf({
+      kind,
+      net: score.net,
+      mood: input?.mood,
+      random: input?.random,
+    })
+  const say = decision?.say === true && gate.pass
+  const hits = Array.isArray(decision?.hits) ? decision.hits : []
+  const act = say ? (hits.length > 0 ? 'both' : 'say') : 'none'
+  const out = { ...decision, say, act, score, gate }
+  if (!say && decision?.say === true) out.why = gate.why
+  return out
+}
+
+function judgeCore(input) {
+  const now = Number(input?.now ?? Date.now())
+  const rules = { ...ROUTER_DEFAULTS, ...(input?.rules ?? {}) }
+  // **第一层** (2.8.2 T1): 四道硬闸先在便宜的那一层跑完, 一条 IO 都不做
+  const stopped = judgeFirstLayer(input)
+  if (stopped) return stopped
+  const lastSpokenAt = Number(input?.lastSpokenAt ?? 0)
+  const ignored = Math.max(0, Number(input?.ignored ?? 0) || 0)
 
   // 这一刻开口有多贵 (2.8.1 #29): 三档相加夹到 [ROUTER_COST_MAX], `why` 只说触发的那几条
   const interrupt = routerCostOf({ ...input, now, lastSpokenAt }, rules)
@@ -13563,6 +13734,24 @@ function judgeRouter(input) {
     // 只有"从检测项切进去"的那一档才带这一格: 说游戏 / 说未了的事时, 检测项不该挤进同一场
     ...(best.kind === 'check' && hits.length > 0 ? { hits } : {}),
   }
+}
+
+/** 旧口径的入口 (`check-router.mjs` 的 143 条钉的就是它): v1 投影, 一个字段都不加 */
+function judgeRouter(input) {
+  return judgeRouterV2(input, { extended: false })
+}
+
+/**
+ * 判断层的真入口 (2.8.2 T1): 三层跑完, `contract: 'v2'` 时给出 `act` / `score` / `gate`
+ *
+ * `rules.legacy === true` 是回退开关 (发版后删): 那时连 v2 的会计都不算, 与 2.8.1 逐字一致
+ */
+function judgeRouterV2(input, options = {}) {
+  const decision = judgeCore(input)
+  const extended = options.extended !== false && input?.contract === 'v2'
+    && input?.rules?.legacy !== true
+  if (!extended) return decision
+  return routerContractV2(input, decision)
 }
 
 /**
@@ -16268,7 +16457,8 @@ async function renderSlang() {
 async function routerTick(ctx) {
   const inputs = await readRouterInputs()
   if (inputs === null) return { skipped: true, why: 'this profile has no DSH_HOME' }
-  const decision = judgeRouter(inputs)
+  // 2.8.2 T1: 真机上走新契约 —— `last` 里多出 `act` / `score` / `gate`, 面板与判据读同一份
+  const decision = judgeRouterV2({ ...inputs, contract: 'v2' })
   if (decision.say !== true) {
     const state = (await readRouterJson(routerStatePath())) ?? {}
     const held = decision.heldBack && typeof decision.heldBack === 'object' ? decision.heldBack : null
