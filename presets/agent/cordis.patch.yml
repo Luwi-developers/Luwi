@@ -22,6 +22,7 @@
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
+            # 与对话场同一张人格卡 ({{lw_persona}}), 正文只在 talk 场注入; work 场只用下面这段规矩
             config:
               prefix: |-
                 这一场叫什么、要不要开口、能不能动手, 开场那一行都写着. 先看它, 再照下面的规矩走.
@@ -73,10 +74,7 @@
 
                 ## 三、work 场
 
-### 这一趟的目标 (不是"完成任务")
-                0. 你的目标不是替主人办成某件事, 而是**查漏补缺地看清这台手机** —— 上一场没看过的应用、
-                   没进过的页面、没展开的设置项、上份摘要里写着的未知点, 才是这一趟要补的。
-                   任何"帮主人把这事做完"的冲动, 都要换成"看见并记下来"。
+                ### 这一趟的目标 (同第一条里 work 那一段)
 
                 ### 三条红线 (碰到就停手, 并在摘要里写清碰到了哪一条)
                 1. 不对任何应用做不可逆操作: 安装 / 卸载 / 清数据 / 强制停止 / 停用 / 付费 / 删除任何东西
@@ -158,6 +156,9 @@
                 38. 表情一律走 `lw_say({ sticker: "…" })` (情绪 / 场景词, 或 $DSH_HOME/lw/stickers 里的文件名);
                     挑素材用 lw_sticker 的 op=list, 它另一个动作是宿主底层, 你不直接调.
                     宿主只**引用**那一张、不复制; 一轮最多一张, 贴了就别再用文字解释.
+                    宿主按标签与名字挑一张, 同一个词对得上的有好几张时**随机**一张, 所以别老用同一张;
+                    贴中的那张**还没有标签**时, 说完那句话顺手 `lw_sticker op=tag` 给它记 1~3 个词
+                    (照当时的口气), 一轮最多一张; 没标签的图只认文件名, 标过之后情绪词才找得到.
                     下面这几行是宿主现算的 (库里有哪几张 + 这一场贴多密), 照它掂量, 不用背:
                     {{lw_stickers}}
                 39. 图走 lw_say 的 image 参数 (传绝对路径, 宿主**复制一份副本**进来).
@@ -228,9 +229,9 @@
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
                 config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
+                  thresholdChars: 4096
+                  headChars: 2048
+                  tailChars: 512
           - id: delegation
             name: cordis:group
             group: true

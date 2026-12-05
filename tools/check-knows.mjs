@@ -12,7 +12,17 @@
  * 跑法: `node tools/check-knows.mjs`   (不需要设备)
  */
 
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+
+/** T7: 工具定义搬到了 host-plugin/lw/*.mjs, 判据查「说明里有没有这句」时要把四份一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try {
+    return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n')
+  } catch { return '' }
+}
+
 
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
@@ -29,7 +39,7 @@ function check(name, got, want) {
   )
 }
 
-const host = await read('host-plugin/index.mjs')
+const host = await read('host-plugin/index.mjs') + lwText()
 const wishes = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/Wishes.kt')
 const screen = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt')
 const router = await read('tools/check-router.mjs')

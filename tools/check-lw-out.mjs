@@ -25,7 +25,8 @@ import { existsSync } from 'node:fs'
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
 
-const host = await read('host-plugin/index.mjs')
+import { hostSource, toolTextOf } from './lib/tool-blocks.mjs'
+const host = await hostSource()
 const outFile = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/OutFile.kt')
 const outWatch = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/OutWatch.kt')
 const bridge = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PortalBridge.kt')
@@ -565,11 +566,9 @@ for (const key of [
 // `kind:"text"` 与 `kind:"image"`), 表情那一行带一个 `[…]` 占位正文。两条路都断掉之后, 一行就是
 // 一个气泡; 老行由门户拆开 (真值在 `check-luwi-portal` 第十八节真跑)
 
-const sayAt = host.indexOf("name: 'lw_say'")
-const personaAt = host.indexOf("name: 'lw_persona'", sayAt)
-const sayBlock = sayAt >= 0 && personaAt > sayAt ? host.slice(sayAt, personaAt) : ''
+const sayBlock = await toolTextOf('lw_say')
 check('lw_say 那一段抠得到 (一条气泡只装一样东西的判据都在里头)', sayBlock !== '',
-  `sayAt=${sayAt} personaAt=${personaAt}`)
+  'host-plugin/lw/{core,screen,media,feed}.mjs 里没有 lw_say')
 check('话那一行不再并媒体 (没有 withImage / withFile 那种 prepare)',
   !sayBlock.includes('const withImage') && !sayBlock.includes('const withFile'), sayBlock.slice(0, 160))
 check('话那一行只有 kind 与 text (第二个参数就是那两个字段, 没有 prepare)',

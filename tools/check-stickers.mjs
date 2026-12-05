@@ -23,14 +23,15 @@ import { readFile } from 'node:fs/promises'
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
 
-const host = await read('host-plugin/index.mjs')
+const host = await hostSource()
 const simSetting = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/SimSetting.kt')
 const ball = await read('app/src/main/java/io/github/yuloong07star/luwi/overlay/BallStickers.kt')
 const portal = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PortalBridge.kt')
 const page = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SimSettingsScreen.kt')
+import { hostSource, toolTextOf } from './lib/tool-blocks.mjs'
 const persona = await read('presets/luwi/cordis.patch.yml')
-const proactive = await read('presets/proactive/cordis.patch.yml')
-const said = host.slice(host.indexOf("name: 'lw_say'"), host.indexOf("name: 'lw_persona'"))
+const proactive = await read('presets/agent/cordis.patch.yml')
+const said = await toolTextOf('lw_say')
 const stringsZh = await read('app/src/main/res/values-zh/strings.xml')
 const stringsEn = await read('app/src/main/res/values/strings.xml')
 
@@ -67,7 +68,7 @@ const api = new Function(
 )()
 
 /** `lw_sticker` 那一条工具定义 (描述 + 参数表 + execute): 那几道闸都在这里面 */
-const tool = host.slice(host.indexOf("name: 'lw_sticker'"), host.indexOf("name: 'lw_say'"))
+const tool = await toolTextOf('lw_sticker')
 if (tool === '') {
   console.error('FAIL the lw_sticker tool is not in host-plugin/index.mjs any more')
   process.exit(1)

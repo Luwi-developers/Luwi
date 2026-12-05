@@ -17,6 +17,15 @@
  */
 
 import { readFileSync } from 'node:fs'
+
+/** T7: 工具定义搬到了 host-plugin/lw/*.mjs, 判据查「说明里有没有这句」时要把四份一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try {
+    return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n')
+  } catch { return '' }
+}
+
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -43,7 +52,7 @@ function needMatch(rel, haystack, pattern, why) {
   if (!found) errors.push(`ERROR ${rel}: 对不上 ${String(pattern)} —— ${why}`)
 }
 
-const plugin = read('host-plugin/index.mjs')
+const plugin = read('host-plugin/index.mjs') + lwText()
 const phone = read('app/src/main/assets/modes/phone.md')
 
 // 1. 参数

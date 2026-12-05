@@ -15,6 +15,15 @@
  */
 
 import { readFileSync } from 'node:fs'
+
+/** T7: 工具定义搬到了 host-plugin/lw/*.mjs, 判据查「说明里有没有这句」时要把四份一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try {
+    return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n')
+  } catch { return '' }
+}
+
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -46,7 +55,7 @@ need('app/src/main/assets/modes/phone.md', phone, '哪一步失败就停在哪�
 need('app/src/main/assets/modes/phone.md', phone, '两次往返',
   '第八条要写明 lw_script 要两次往返 (create 再 run), 否则模型又会拿它顶随手的一串动作')
 
-const plugin = read('host-plugin/index.mjs')
+const plugin = read('host-plugin/index.mjs') + lwText()
 need('host-plugin/index.mjs', plugin, 'function batchHint()',
   '提示要有一个统一的记账函数, 四处回执才能共用同一套计数')
 need('host-plugin/index.mjs', plugin, 'function clearBatchStreak()',
