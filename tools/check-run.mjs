@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+// T2 场层: 一天一场的判据
+//
+// 查六件事 (照 1-分任务计划 T2 的判据):
+//   ① 跨天必新开
+//   ② 同一天 200 轮仍同一 session (turns 不参与切场)
+//   ③ 交接包四样齐全才算齐
+//   ④ act → mode 三例 (say / explore / both)
+//   ⑤ recent 最多三条
+//   ⑥ 同一天 talk 场遇到要动手的活时 why 写「细看顺延」
+//
+// 用法: node D:\apk\Luwi\tools\check-run.mjs
+
+import {
+  MODE_TALK,
+  MODE_WORK,
+  RECENT_MAX,
+  HANDOFF_KEYS,
+  modeOf,
+  blankRun,
+  planNextRun,
+  handoffMissing,
+  handoffText,
+  appendRecent,
+  bumpTurns,
+  normalizeRun,
+} from '../host-plugin/run-state.mjs'
+
+const failures = []
+const notes = []
+
+function expect(ok, message) {
+  if (!ok) failures.push(message)
+}
+
+function same(actual, expected, message) {
+  expect(actual === expected, `${message} (期望 ${JSON.stringify(expected)}, 实得 ${JSON.stringify(actual)})`)
+}
+
+/* ① 跨天必新开 */
+
+const yesterday = normalizeRun(
+  { day: '2026-12-05', session: 'session-a', mode: MODE_WORK, turns: 7, recent: ['看完设置页'] },
+  { day: '2026-12-05' },
+)
+const crossed = planNextRun(yesterday, { day: '2026-12-06', session: 'session-a', act: 'say' })
+expect(crossed.start === true, '① 跨天应该新开一场')
+same(crossed.why, 'cross-day', '① 跨天的 why')
+same(crossed.run.day, '2026-12-06', '① 新一场记在新的一天')
+same(crossed.run.turns, 0, '① 新一场轮数归零')
+same(crossed.run.mode, MODE_TALK, '① 新一场按这一次的 act 定档')
+
+/* ② 同一天 200 轮仍同一 session */
+
+let held = blankRun({ day: '2026-12-06', session: 'session-b', mode: MODE_TALK })
+for (let i = 0; i < 200; i += 1) {
+  const step = planNextRun(held, { day: '2026-12-06', session: 'session-b', act: 'say' })
+  expect(step.start === false, '② 同一天不该开新场')
+  same(step.why, 'same-day', '② 同一天的 why')
+  held = bumpTurns(step.run)
+}
+same(held.turns, 200, '② 两百轮都记在同一场')
+same(held.session, 'session-b', '② session 没换')
+expect(held.day === '2026-12-06', '② 日期没漂')
+
+/* ③ 交接包四样齐全 */
+
+same(handoffMissing(null).length, HANDOFF_KEYS.length, '③ 没有交接包时四样都缺')
+const half = handoffMissing({ episodes: ['A'], nextTask: '', openWishes: [], checks: [] })
+expect(half.includes('nextTask'), '③ 空的 nextTask 算缺')
+expect(half.includes('openWishes'), '③ 空的 openWishes 算缺')
+expect(half.includes('checks'), '③ 空的 checks 算缺')
+expect(!half.includes('episodes'), '③ 有结论就不算缺')
+const whole = handoffMissing({ episodes: ['A'], nextTask: '把设置页关掉', openWishes: ['想看她自己列清单'], checks: ['单手模式'] })
+same(whole.length, 0, '③ 四样都齐时不该报缺')
+const text = handoffText({ episodes: ['A', 'B'], nextTask: '把设置页关掉', openWishes: [], checks: [] })
+expect(text.includes('最近看出来的 2 条'), '③ 交接正文要点出条数')
+expect(text.includes('把设置页关掉'), '③ 交接正文要带下一件事')
+expect(text.includes('还没了的事: 没有'), '③ 空的那一样写「没有」')
+
+/* ④ act → mode 三例 */
+
+same(modeOf('say'), MODE_TALK, '④ say 是 talk')
+same(modeOf('explore'), MODE_WORK, '④ explore 是 work')
+same(modeOf('both'), MODE_WORK, '④ both 是 work')
+
+/* ⑤ recent 最多三条 */
+
+let kept = blankRun({ day: '2026-12-06', session: 'session-c' })
+for (const line of ['一', '二', '三', '四', '五']) kept = appendRecent(kept, line)
+same(kept.recent.length, RECENT_MAX, '⑤ recent 只留三条')
+same(kept.recent[0], '三', '⑤ 挤掉最老的那条')
+same(kept.recent[2], '五', '⑤ 最新的在最后')
+const blankKept = appendRecent(kept, '   ')
+same(blankKept.recent.length, RECENT_MAX, '⑤ 空白不占位')
+
+/* ⑥ 同日 talk 场遇到要动手的活: 顺延, 不换场 */
+
+const talkRun = normalizeRun({ day: '2026-12-06', session: 'session-d', mode: MODE_TALK, turns: 3 })
+const deferred = planNextRun(talkRun, { day: '2026-12-06', session: 'session-d', act: 'explore' })
+expect(deferred.start === false, '⑥ 同一天不因要动手就开新场')
+same(deferred.why, '细看顺延', '⑥ 顺延的说明')
+same(deferred.mode, MODE_TALK, '⑥ 场子还是 talk')
+const workRun = normalizeRun({ day: '2026-12-06', session: 'session-e', mode: MODE_WORK, turns: 1 })
+const stillWork = planNextRun(workRun, { day: '2026-12-06', session: 'session-e', act: 'explore' })
+same(stillWork.why, 'same-day', '⑥ work 场遇到探索只是接着干')
+
+/* 收尾 */
+
+if (failures.length === 0) {
+  notes.push('六节都过: 跨天新开 / 同日不切 / 交接四样 / act 三例 / recent 三条 / 顺延')
+  console.log(notes.map((line) => `- ${line}`).join('\n'))
+  process.exit(0)
+}
+console.log(failures.map((line) => `- ${line}`).join('\n'))
+process.exit(1)
