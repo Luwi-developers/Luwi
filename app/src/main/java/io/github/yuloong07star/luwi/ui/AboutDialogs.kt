@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,9 +57,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
  * ⋮ 菜单里那几件事的界面: 反馈 / 检测更新 / 关于 (2026-10-08 第 4 条; 捐赠页 2026-10-19 下线,
  * 反馈页 2026-10-19 补上)
  *
- * 四个对话框排成一个"页" ([AboutPage]), 而**同一时刻只开一个** —— 由调用方 (设置页) 拿着那一个
- * [AboutPage] 变量决定画哪一个。这样从"关于"里点进"更新源"再关掉时不会叠两层窗, 也免得两个
+ * 三个对话框排成一个"页" ([AboutPage]), 而**同一时刻只开一个** —— 由调用方 (设置页) 拿着那一个
+ * [AboutPage] 变量决定画哪一个。这样从"版本与更新"里点进"更新源"再关掉时不会叠两层窗, 也免得两个
  * `OverlayDialog` 同时挂在树上 (它们的窗口层级不是我们能摆的)
+ *
+ * 2026-12-06 (F16): 原「检测更新」([UpdateDialog]) 与「关于」([AboutDialog]) 并成一页 ([VersionDialog])
+ * —— 两条 menu 说的是同一件事, 并成一张卡: 版本号 + 三态徽标 + 查一次 + 更新源
  *
  * 三条口径与开发计划 2.4 一致: **只检测不代装** (去下载交给系统浏览器), **更新源可改** (缺省是
  * GitHub 的 Release API, 另有一条镜像), 以及 **sync 那一页这一版只有壳** (后端没接上时如实说未连接)
@@ -69,69 +73,38 @@ internal enum class AboutPage {
     /** 反馈: 写一段话 (500 字) 挑一种方式, 见 `ui/FeedbackDialog.kt` */
     FEEDBACK,
 
-    /** 关于: 版本号 + 那三条入口 */
-    ABOUT,
-
-    /** 检测更新: 查一次, 把结果念出来 */
-    UPDATE,
+    /**
+     * 版本与更新: 版本号 + 三态徽标 + 查一次 + 换更新源
+     *
+     * 2026-12-06 (F16): 从前 ⋮ 里「检测更新」与「关于」是两条, 说的却是同一件事 —— 人得先猜哪一条
+     * 才是"我的版本"。现在并成一页: 徽标说有没有新的, 同一张卡里给版本号与更新源
+     */
+    VERSION,
 
     /** 更新源: 改那个地址 */
     SOURCE,
 }
 
 /**
- * 「关于」: 版本号与三条入口
+ * 「版本与更新」: 一张卡说清"手上是哪一版、外面有没有更新的"
  *
- * 版本号那两项直接问系统 (`PackageManager`) 而不是 `BuildConfig` —— 后者要开 `buildConfig` 那个
- * 生成开关, 而这个应用本来一个地方都没用到它
+ * 打开就查一次 (与从前的「检测更新」同一趟, 网络在 IO 上, 不拦界面)。结果只落到两处: 右边那枚
+ * **三态徽标** (灰 = 还没结论 / 主色 = 查到了 / 错误色 = 没查到), 以及下面那一行原话。
+ *
+ * 与自动那条共用 [ReleaseFacts], 但**不共用状态**: 自动那条是 [AutoUpdatePrompt] 自己的账
+ * (施工单 F2), 这里读的仍是一份单例 [UpdateCheck] —— 两者各查各的, 打开谁都不会看到别人的旧结果
  */
 @Composable
-internal fun AboutDialog(
+internal fun VersionDialog(
     onDismissRequest: () -> Unit,
     onOpen: (AboutPage) -> Unit,
 ) {
     val context = LocalContext.current
-    val version = remember { UpdateCheck.localVersionOf(context) }
-    val code = remember { UpdateCheck.localCodeOf(context) }
-    OverlayDialog(
-        show = true,
-        title = stringResource(R.string.settings_about_title),
-        defaultWindowInsetsPadding = false,
-        onDismissRequest = onDismissRequest,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(text = stringResource(R.string.settings_about_version, version, code))
-            ArrowPreference(
-                title = stringResource(R.string.settings_about_update),
-                summary = stringResource(R.string.settings_about_update_summary),
-                onClick = { onOpen(AboutPage.UPDATE) },
-            )
-            ArrowPreference(
-                title = stringResource(R.string.settings_about_source),
-                summary = AboutSettings.source(context),
-                onClick = { onOpen(AboutPage.SOURCE) },
-            )
-        }
-        DialogButtons(
-            other = null,
-            main = stringResource(R.string.settings_close) to onDismissRequest,
-        )
-    }
-}
-
-/**
- * 「检测更新」: 打开就查一次, 结果那一行直接念
- *
- * 网络那一步放在 IO 上 (这里从来不阻塞界面线程), 而**结果那一行会跟着状态重画** —— 查的时候是
- * "正在查 …", 查完了换成"有新版本"或者"没查到: 为什么"。失败时那一行说的是**每一路各自的原因**,
- * 而不是"连不上"三个字 (见 [UpdateCheck.check])
- */
-@Composable
-internal fun UpdateDialog(onDismissRequest: () -> Unit) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val phase = UpdateCheck.phase
     val release = UpdateCheck.release
+    val version = remember { UpdateCheck.localVersionOf(context) }
+    val code = remember { UpdateCheck.localCodeOf(context) }
     val source = remember { AboutSettings.source(context) }
     var problem by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
@@ -139,12 +112,16 @@ internal fun UpdateDialog(onDismissRequest: () -> Unit) {
     }
     OverlayDialog(
         show = true,
-        title = stringResource(R.string.settings_update_title),
-        summary = stringResource(R.string.settings_update_summary),
+        title = stringResource(R.string.settings_version_title),
         defaultWindowInsetsPadding = false,
         onDismissRequest = onDismissRequest,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text = stringResource(R.string.settings_about_version, version, code))
+                Spacer(Modifier.width(10.dp))
+                VersionBadge(phase = phase, remote = release?.version.orEmpty())
+            }
             Text(
                 text = when (phase) {
                     UpdateCheck.Phase.IDLE,
@@ -153,13 +130,13 @@ internal fun UpdateDialog(onDismissRequest: () -> Unit) {
 
                     UpdateCheck.Phase.LATEST -> stringResource(
                         R.string.settings_update_latest,
-                        UpdateCheck.localVersion,
+                        version,
                     )
 
                     UpdateCheck.Phase.NEWER -> stringResource(
                         R.string.settings_update_newer,
                         release?.version.orEmpty(),
-                        UpdateCheck.localVersion,
+                        version,
                     )
 
                     UpdateCheck.Phase.FAILED -> stringResource(
@@ -167,6 +144,8 @@ internal fun UpdateDialog(onDismissRequest: () -> Unit) {
                         UpdateCheck.detail,
                     )
                 },
+                style = MiuixTheme.textStyles.footnote1,
+                modifier = Modifier.padding(top = 8.dp),
             )
             problem?.let { reason ->
                 Text(
@@ -179,13 +158,15 @@ internal fun UpdateDialog(onDismissRequest: () -> Unit) {
             if (phase == UpdateCheck.Phase.NEWER && release != null) {
                 ReleaseFacts(release)
             }
+            ArrowPreference(
+                title = stringResource(R.string.settings_about_source),
+                summary = source,
+                onClick = { onOpen(AboutPage.SOURCE) },
+            )
         }
-        // 第二动作只有查完之后才有: 有新版本是"去下载", 查完没新的 (或者没查到) 是"重试"
-        // 这一句要在 `when` 外面先取好: 那个 `to` 右边的 lambda 不是组合上下文, 里面取不到字符串
         val noAddress = stringResource(R.string.settings_update_failed, "那条 Release 没给地址")
         val action: Pair<String, () -> Unit>? = when (phase) {
             UpdateCheck.Phase.NEWER -> stringResource(R.string.settings_update_open) to {
-                // 有 APK 那一条就直连它, 否则去 Release 页面 —— 两者都没有时只报一句, 不做别的
                 val target = release?.apkUrl?.takeIf { it.isNotEmpty() }
                     ?: release?.pageUrl?.takeIf { it.isNotEmpty() }
                 problem = if (target == null) noAddress else openPage(context, target)
@@ -194,12 +175,11 @@ internal fun UpdateDialog(onDismissRequest: () -> Unit) {
             UpdateCheck.Phase.FAILED, UpdateCheck.Phase.LATEST -> stringResource(
                 R.string.settings_update_retry,
             ) to {
-                // "重试"就是再查一次: 状态换成正在查之后上面那一行会自己跟着变
                 problem = null
                 scope.launch(Dispatchers.IO) { UpdateCheck.check(context, source) }
             }
 
-            // 正在查的那一档没有第二个动作, 只留"关闭"
+            // 还没查完: 那一行正是"正在查", 再给一个"检查"没有意义, 只留关闭
             else -> null
         }
         DialogButtons(
@@ -208,6 +188,51 @@ internal fun UpdateDialog(onDismissRequest: () -> Unit) {
         )
     }
 }
+
+/**
+ * 三态徽标: 只有三种底色 —— 灰 (还没结论 / 正在查)、主色 (查到了, 包括"有新的")、错误色 (没查到)
+ *
+ * 字的颜色跟着底色走: 灰底深字、彩底同色字。这是"一眼看出要不要动手"的那一颗, 所以它在版本号右边,
+ * 而不是埋在里面那一行里
+ */
+@Composable
+private fun VersionBadge(phase: UpdateCheck.Phase, remote: String) {
+    val text = when (phase) {
+        UpdateCheck.Phase.IDLE -> stringResource(R.string.settings_version_badge_idle)
+        UpdateCheck.Phase.CHECKING -> stringResource(R.string.settings_version_badge_checking)
+        UpdateCheck.Phase.LATEST -> stringResource(R.string.settings_version_badge_latest)
+        UpdateCheck.Phase.NEWER -> stringResource(
+            R.string.settings_version_badge_newer,
+            remote.ifEmpty { "?" },
+        )
+        UpdateCheck.Phase.FAILED -> stringResource(R.string.settings_version_badge_failed)
+    }
+    val fill = when (phase) {
+        UpdateCheck.Phase.NEWER,
+        UpdateCheck.Phase.LATEST,
+        -> colorScheme.primary.copy(alpha = 0.16f)
+
+        UpdateCheck.Phase.FAILED -> colorScheme.error.copy(alpha = 0.16f)
+        else -> colorScheme.onSurfaceVariantSummary.copy(alpha = 0.14f)
+    }
+    val ink = when (phase) {
+        UpdateCheck.Phase.NEWER,
+        UpdateCheck.Phase.LATEST,
+        -> colorScheme.primary
+
+        UpdateCheck.Phase.FAILED -> colorScheme.error
+        else -> colorScheme.onSurfaceVariantSummary
+    }
+    Text(
+        text = text,
+        style = MiuixTheme.textStyles.footnote1,
+        color = ink,
+        modifier = Modifier
+            .background(fill, RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
 
 /**
  * 冷启动查到的新版本 (2.7.9 第 3 条)

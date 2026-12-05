@@ -615,14 +615,6 @@ fun SettingsScreen() {
                                         },
                                     ),
                                     DropdownItem(
-                                        text = stringResource(R.string.settings_menu_update),
-                                        summary = stringResource(R.string.settings_about_update_summary),
-                                        onClick = {
-                                            UpdateCheck.reset()
-                                            about = AboutPage.UPDATE
-                                        },
-                                    ),
-                                    DropdownItem(
                                         text = stringResource(R.string.settings_menu_account),
                                         summary = stringResource(R.string.settings_menu_account_summary),
                                         // 2026-10-25: 文案改成「账号」—— 打开的是官网登录页,
@@ -634,13 +626,18 @@ fun SettingsScreen() {
                                         },
                                     ),
                                     DropdownItem(
-                                        text = stringResource(R.string.settings_menu_about),
+                                        // 2026-12-06 (F16): 原来「检测更新」与「关于」是两条, 说的却是同一件事
+                                        // —— 现在并成一条, 点开就是那一张版本卡 (徽标说有没有新的)
+                                        text = stringResource(R.string.settings_version_menu),
                                         summary = stringResource(
-                                            R.string.settings_about_version,
+                                            R.string.settings_version_menu_summary,
                                             UpdateCheck.localVersionOf(context),
                                             UpdateCheck.localCodeOf(context),
                                         ),
-                                        onClick = { about = AboutPage.ABOUT },
+                                        onClick = {
+                                            UpdateCheck.reset()
+                                            about = AboutPage.VERSION
+                                        },
                                     ),
                                     DropdownItem(
                                         text = stringResource(R.string.settings_restart_host),
@@ -1016,12 +1013,11 @@ fun SettingsScreen() {
         when (about) {
             AboutPage.FEEDBACK -> FeedbackDialog(onDismissRequest = { about = null })
 
-            AboutPage.ABOUT -> AboutDialog(
+            AboutPage.VERSION -> VersionDialog(
                 onDismissRequest = { about = null },
                 onOpen = { about = it },
             )
 
-            AboutPage.UPDATE -> UpdateDialog(onDismissRequest = { about = null })
             AboutPage.SOURCE -> SourceDialog(onDismissRequest = { about = null })
 
             null -> Unit

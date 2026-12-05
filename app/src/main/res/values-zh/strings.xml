@@ -48,10 +48,8 @@
     <string name="settings_menu_feedback_summary">报一个问题, 或者私密说一句</string>
     <string name="settings_menu_funnel">启动记录</string>
     <string name="settings_menu_funnel_summary">五项各自第一次通过的时间, 复制到剪贴板</string>
-    <string name="settings_menu_update">检测更新</string>
     <string name="settings_menu_account">账号</string>
     <string name="settings_menu_account_summary">在浏览器里看账号与服务时长, 签到或购买酒馆时长</string>
-    <string name="settings_menu_about">关于</string>
     <string name="settings_close">关闭</string>
 
     <string name="settings_group_common">常用</string>
@@ -63,12 +61,17 @@
     <string name="settings_section_power_summary">省电的时候关掉什么, 以及怎么让 host 留在后台</string>
     <string name="settings_power_state_idle">没在省电: 唤醒词照旧守着</string>
 
-    <string name="settings_about_title">关于 Luwi</string>
     <string name="settings_about_version">版本 %1$s (%2$d)</string>
-    <string name="settings_about_update">检测更新</string>
-    <string name="settings_about_update_summary">比对 GitHub 上最新那条 Release</string>
     <string name="settings_about_source">更新源</string>
     <string name="settings_about_source_default">用缺省那一条</string>
+    <string name="settings_version_title">版本</string>
+    <string name="settings_version_menu">版本与更新</string>
+    <string name="settings_version_menu_summary">版本 %1$s (%2$d), 点一下查一次</string>
+    <string name="settings_version_badge_idle">未检查</string>
+    <string name="settings_version_badge_checking">检查中</string>
+    <string name="settings_version_badge_latest">已是最新</string>
+    <string name="settings_version_badge_newer">有新版本 %1$s</string>
+    <string name="settings_version_badge_failed">检查失败</string>
 
     <string name="settings_feedback_title">Luwi反馈</string>
     <string name="settings_feedback_kind_issue">公开 issue</string>
