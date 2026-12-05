@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.util.Log
+import io.github.yuloong07star.luwi.bili.LwBili
 import io.github.yuloong07star.luwi.host.AppSkills
 import io.github.yuloong07star.luwi.lock.LwLock
 import io.github.yuloong07star.luwi.tool.LwCamera
@@ -727,6 +728,13 @@ object PrivilegedBridge {
 
                 else -> throw IllegalArgumentException("quickapp has to be probe or open, not \"$op\"")
             }
+        }
+
+        // b 站只读数据面 (T6): 五个 op 全在 app 侧取, 不经过特权进程
+        //
+        // 不建屏, 不启动 app, 不点赞投币: 只把公开接口的答案压成几行给模型
+        "bili" -> appContext { context ->
+            LwBili.run(context, request)
         }
 
         // Start an app onto one screen
