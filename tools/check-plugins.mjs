@@ -185,7 +185,7 @@ const hostEnums = [.../enum: \['list', 'read', 'install', 'enable', 'disable', '
 check('lw_plugin 的 op 名单两侧一致', hostEnums, operations)
 check('snapshot 只在桥上', [lwPlugin.includes('const val OP_SNAPSHOT = "snapshot"'), operations.includes('snapshot')], [true, false])
 
-check('工具数的下限抬到 66', Number(/(?:const FLOOR = )(\d+)/.exec(hostCheck)[1]), 66)
+check('工具数的下限抬到 67', Number(/(?:const FLOOR = )(\d+)/.exec(hostCheck)[1]), 67)
 check('宿主里注册了 lw_plugin', host.includes("'lw_plugin',"), true)
 check('宿主里注册了 lw_explore (2.7.8 批次 7 那一档)', host.includes("'lw_explore',"), true)
 check('设置页有插件那一段', settings.includes('key = "plugin"'), true)
@@ -252,6 +252,51 @@ check(
 const keysOf = (xml) => [...xml.matchAll(/<string name="(settings_plugin_[a-z_]+)"/g)].map((one) => one[1]).sort()
 check('两份 strings 的 settings_plugin_* 键一致', keysOf(stringsZh), keysOf(stringsEn))
 check('插件那一段的字符串有 20 条以上', keysOf(stringsZh).length >= 20, true)
+
+/* ── 三之二、插件段的状态分层 (2026-12-06 F17) ────────────────────────────── */
+
+// 一列插件原来只有 summary 里那几个字说明状态, 扫一眼分不出"谁在岗、谁没接通"。改成:
+// 行尾一枚徽标 (形状符号 + 短词, 不靠颜色区分 —— 主人绿色弱) + 段顶一行汇总 + 空态拆两句。
+// 四处漂开都不会当场报错: 枚举与判定岔开、徽标只染色不给字、汇总漏一类、空态又合回一句
+check('插件那四态在一处声明', [
+  settings.includes('private enum class PluginState { BROKEN, UNLINKED, ENABLED, STOPPED }'),
+  settings.includes('private fun pluginStateOf(entry: PluginManager.Entry): PluginState = when {'),
+], [true, true])
+check('四种状态各走各的分支 (读不出来 / 没接通 / 在岗 / 停着)', [
+  settings.includes('entry.problem != null -> PluginState.BROKEN'),
+  settings.includes('entry.enabled && entry.hostProblem == null -> PluginState.ENABLED'),
+  settings.includes('entry.enabled -> PluginState.UNLINKED'),
+  /else -> PluginState\.STOPPED/u.test(settings),
+], [true, true, true, true])
+check('徽标挂在行尾, 用的是这一行的状态', [
+  settings.includes('endActions = { PluginBadge(states[index]) }'),
+  settings.includes('val states = entries.map { pluginStateOf(it) }'),
+], [true, true])
+check('徽标靠形状 + 短词, 不只是颜色', [
+  ['"⚠ " +', '"◑ " +', '"● " +', '"○ " +'].every((one) => settings.includes(one)),
+  settings.includes('R.string.settings_plugin_badge_unlinked'),
+], [true, true])
+check('段顶那行汇总四类都数了', [
+  settings.includes('PluginTally(states)'),
+  settings.includes('states.count { it == PluginState.ENABLED }'),
+  settings.includes('states.count { it == PluginState.UNLINKED }'),
+  settings.includes('states.count { it == PluginState.STOPPED }'),
+  settings.includes('states.count { it == PluginState.BROKEN }'),
+], [true, true, true, true, true])
+check('空态拆成两句 (先说没有, 再说从哪来)', [
+  settings.includes('PlaceholderItems(stringResource(R.string.settings_plugin_empty))'),
+  settings.includes('PlaceholderItems(stringResource(R.string.settings_plugin_empty_hint, PluginStore.root(context).absolutePath))'),
+], [true, true])
+check('状态不再挤在 summary 那一行里', [
+  settings.includes('R.string.settings_plugin_summary_line, publisher, entry.granted.size, declared'),
+  !/settings_plugin_summary_line, state,/u.test(settings),
+], [true, true])
+check('两份 strings 都给了汇总与没接通短词', [
+  stringsZh.includes('name="settings_plugin_tally"'),
+  stringsEn.includes('name="settings_plugin_tally"'),
+  stringsZh.includes('name="settings_plugin_badge_unlinked"'),
+  stringsEn.includes('name="settings_plugin_badge_unlinked"'),
+], [true, true, true, true])
 
 /* ── 三之三、一个地址装完即用 (2026-10-11) ──────────────────────────────── */
 
@@ -690,7 +735,7 @@ check(
     host.includes('await rename(temporary, path)'),
     // 两个来源都写: 应用写 user (从框里发出去那一句), 宿主写 assistant (一轮回答)
     chatFile.includes('const val WHO_USER = "user"'),
-    host.includes("void writeDesktopChat('assistant', line)"),
+    host.includes("void writeDesktopChat('assistant', fields.text)"),
   ],
   [true, true, true, true, true, true, true, true, true, true],
 )
@@ -940,7 +985,13 @@ check(
 
 const pluginIndex = await read('app/src/main/java/io/github/yuloong07star/luwi/plugin/PluginIndex.kt')
 const settingsSource = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt')
-const repoIndex = await readFile(new URL('../../luwi-plugins/index.json', import.meta.url), 'utf8').catch(() => '')
+// 兄弟仓 (luwi-plugins) 不在本机时这份索引读不到: 那不是仓库的错, 跳过并说一声
+const repoIndexMissing = await readFile(new URL('../../luwi-plugins/index.json', import.meta.url), 'utf8')
+  .then((text) => text === '')
+  .catch(() => true)
+const repoIndex = repoIndexMissing
+  ? ''
+  : await readFile(new URL('../../luwi-plugins/index.json', import.meta.url), 'utf8')
 
 check(
   '索引只认 lw-plugin-index/1, 缓存落 $DSH_HOME/plugins/.index.json',
@@ -989,9 +1040,9 @@ check(
   [true, true],
 )
 check(
-  '生态仓那份索引的每一条都带描述与标签 (侧车合并进去了)',
-  repoIndex !== '' && (JSON.parse(repoIndex).plugins ?? []).every((one) =>
-    typeof one.description === 'string' && one.description.length > 0 && Array.isArray(one.tags)),
+  '生态仓那份索引的每一条都带描述与标签 (兄弟仓不在本机时跳过)',
+  (repoIndexMissing || (JSON.parse(repoIndex).plugins ?? []).every((one) =>
+    typeof one.description === 'string' && one.description.length > 0 && Array.isArray(one.tags))),
   true,
 )
 check(

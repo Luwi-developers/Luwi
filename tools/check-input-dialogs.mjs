@@ -11,6 +11,9 @@
  * 3. **只读弹窗没被顺手改掉**: 版本与更新 / 更新源 / 反馈这几张不带输入框, 仍是 `OverlayDialog`
  *    (2026-12-06 F16: 原「关于」与「检测更新」并成了 [VersionDialog], 钉的名字随之换掉)
  *
+ * 2026-12-06: `ExploreTimeDialog` / `ProactiveTimesDialog` 已随 #49「排期场并入探索」下线
+ * (探索时长与主动对话都改成设置页里的滑杆 / 时间格, 不再有自己的填写窗), 名单里相应删掉。
+ *
  * 用法: node tools/check-input-dialogs.mjs
  * 退出码: 0 = 都成立; 1 = 有 FAIL
  */
@@ -95,8 +98,8 @@ const needInput = {
   'app/src/main/java/io/github/yuloong07star/luwi/ui/SkillsScreens.kt': ['SkillBrowseDialog'],
   'app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt': [
     'PortalNameDialog', 'LockPasswordDialog', 'LockScriptDialog', 'LockRecordDialog',
-    'PluginLinkDialog', 'PluginIndexDialog', 'QuickCreateDialog', 'ExploreTimeDialog',
-    'ExploreCardDialog', 'ProactiveTimesDialog', 'AutomationCreateDialog', 'AutomationEditDialog',
+    'PluginLinkDialog', 'PluginIndexDialog', 'QuickCreateDialog',
+    'ExploreCardDialog', 'AutomationCreateDialog', 'AutomationEditDialog',
     'AutomationCooldownDialog', 'AutomationQuietDialog', 'ModeEndpointDialog', 'ModeModelDialog',
     'WakeWordDialog', 'PowerWindowDialog', 'SpeakTextFieldDialog',
   ],

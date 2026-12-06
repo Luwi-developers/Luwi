@@ -3,7 +3,7 @@
  *
  * 这一批的四件东西**分开就会静默出问题**, 而它们都在仓库里, 不需要设备:
  *
- *   1. **预设那一段** (`presets/explore/cordis.patch.yml`): 行 id / id / order 与 plugins 那 19 行 ——
+ *   1. **预设那一段** (`presets/agent/cordis.patch.yml`): 行 id / id / order 与 plugins 那 19 行 ——
  *      plugins 少一行就是"探索里有一类工具用不了", 而 persona 换掉就是"三条红线不在那一档里"
  *   2. **persona 与摘要口径**: 三条红线、软红线、五节摘要、记忆那几条 (2026-10-18 起候选卡下线,
  *      值得留下的由它自己用记忆插件写) —— 它们是**这一档唯一的闸**
@@ -44,7 +44,7 @@ function check(name, got, want) {
 }
 
 const host = await read('host-plugin/index.mjs')
-const preset = await read('presets/explore/cordis.patch.yml')
+const preset = await read('presets/agent/cordis.patch.yml')
 
 /**
  * 探索那一档的 plugins 行**该是哪 19 条** (persona 之后那些)
@@ -156,9 +156,9 @@ function pluginRows(block) {
 
 const exploreBlock = insertBlock(preset)
 check('预设文件有那段 insert', exploreBlock.startsWith('- insert:'), true)
-check('行 id 是 preset-explore', exploreBlock.includes('- id: preset-explore'), true)
-check('config.id 是 explore', /\n {8}id: explore\n/u.test(exploreBlock), true)
-check('显示名就是探索模式', exploreBlock.includes('name: 探索模式'), true)
+check('行 id 是 preset-agent (2.8.2 T4 并页)', exploreBlock.includes('- id: preset-agent'), true)
+check('config.id 是 agent', /\n {8}id: agent\n/u.test(exploreBlock), true)
+check('显示名就是场 (talk/work 两种 mode 同源)', exploreBlock.includes('name: 场'), true)
 check('order 是 7', /\n {8}order: 7\n/u.test(exploreBlock), true)
 check('persona 那一行在 (prefix 与 suffix 都在)', [
   exploreBlock.includes('- id: persona'),
@@ -232,10 +232,14 @@ check('摘要 8000 字 / 留 30 份', [
   api.EXPLORE_SUMMARIES_KEPT,
 ], [8000, 30])
 check('到点那一拍是 5 秒', api.EXPLORE_TICK_MS, 5000)
-check('工作区名是 Luwi (D10 改口径), 预设 id 是 explore', [
+check('两处预设字面量同值 (T4 并页后 talk/work 同一个 id)', [
+  /const AGENT_PRESET = 'agent'/u.test(host),
+  /const EXPLORE_PRESET = 'agent'/u.test(host),
+], [true, true])
+check('工作区名是 Luwi (D10 改口径), 预设 id 是 agent', [
   api.EXPLORE_WORKSPACE_NAME,
   api.EXPLORE_PRESET,
-], ['Luwi', 'explore'])
+], ['Luwi', 'agent'])
 
 const now = 1_760_000_000_000
 const run = (over, steps, stepLimit, deadline) => ({ session: 's1', over, steps, stepLimit, deadline })
@@ -405,11 +409,11 @@ const custom = await read('app/src/main/java/io/github/yuloong07star/luwi/host/C
 const inbox = await read('app/src/main/java/io/github/yuloong07star/luwi/voice/VoiceInbox.kt')
 // 2026-11-10: pack-host 那份表多了 `luwi` (默认档也要随树走), 所以不再逐字比一句话 ——
 // 认的是"探索与主动对话都在这一份表里" (手机/视频那两条 2026-10-18 下线)
-check('pack-host 摆的表里有探索与主动对话', [
-  /const presets = \[[^\]]*'explore'/u.test(pack),
-  /const presets = \[[^\]]*'proactive'/u.test(pack),
-], [true, true])
-check('Kotlin 那张 PRESET_ROWS 里有探索那一对', /ROW_EXPLORE to "explore",/u.test(custom), true)
+check('pack-host 摆的表里只剩并页后那一份场预设 (2.8.2 T4)', [
+  /const presets = \[[^\]]*'agent'/u.test(pack),
+  /const presets = \[[^\]]*'explore'/u.test(pack) || /const presets = \[[^\]]*'proactive'/u.test(pack),
+], [true, false])
+check('Kotlin 那张 PRESET_ROWS 里有场那一对', /ROW_AGENT to "agent",/u.test(custom), true)
 const exploreBranch = host.slice(
   host.indexOf("if (line.source === 'explore')"),
   host.indexOf('const automated = line.source'),

@@ -6,7 +6,7 @@
 //   ② persona 里那几条"二代仿真"的规矩真在 (少一条就等于没写)
 //   ③ persona 里**没有** QQ 那套残留 (qq_send_message / readThroughSeq / mark_read …) ——
 //      这些词一旦漏进来, 模型会去调根本不存在的工具, 一轮就废
-//   ④ 工具表与 explore 逐行一致 (它是"能干活"的那一档的参照), 默认档 = luwi 写在 Kotlin 里、
+//   ④ 工具表与 agent 逐行一致 (它是"能干活"的那一档的参照; 2.8.2 T4 并页前叫 explore), 默认档 = luwi 写在 Kotlin 里、
 //      pack-host 的拷表里也有一份
 //
 // 用法: node D:\apk\Luwi\tools\check-presets.mjs
@@ -34,7 +34,7 @@ function expect(ok, message) {
 
 const preset = read('presets/luwi/cordis.patch.yml')
 const pkg = read('presets/luwi/package.json')
-const explore = read('presets/explore/cordis.patch.yml')
+const explore = read('presets/agent/cordis.patch.yml')
 const kotlin = read('app/src/main/java/io/github/yuloong07star/luwi/host/CustomPresets.kt')
 const pack = read('tools/pack-host.mjs')
 
@@ -133,7 +133,7 @@ const cut = (text) => {
 }
 const luwiTools = cut(preset)
 expect(luwiTools !== '', 'persona 之后找不到工具表 (`- id: agent-instructions`)')
-expect(luwiTools === cut(explore), '工具表与 explore 不一致 —— 默认档要能干活, 表必须同一份')
+expect(luwiTools === cut(explore), '工具表与 agent 不一致 —— 默认档要能干活, 表必须同一份')
 
 // 默认档: Kotlin 常量 + pack-host 的拷表
 expect(/const val DEFAULT_PRESET = "luwi"/.test(kotlin), 'CustomPresets.DEFAULT_PRESET 应该是 luwi')
@@ -150,9 +150,7 @@ const askUserBlock = (text) => {
   const next = rest.search(/\n\s*- id: /)
   return next < 0 ? rest : rest.slice(0, next)
 }
-const tiers = [['presets/luwi/cordis.patch.yml', preset], ['presets/explore/cordis.patch.yml', explore]]
-const proactive = read('presets/proactive/cordis.patch.yml')
-if (proactive !== '') tiers.push(['presets/proactive/cordis.patch.yml', proactive])
+const tiers = [['presets/luwi/cordis.patch.yml', preset], ['presets/agent/cordis.patch.yml', explore]]
 for (const [name, body] of tiers) {
   const block = askUserBlock(body)
   if (block === null) {
@@ -164,7 +162,7 @@ for (const [name, body] of tiers) {
 
 notes.push(`persona 正文 ${((preset.slice(preset.indexOf('prefix: |-'), preset.indexOf('suffix: |-'))).split('\n').length - 1)} 行`)
 notes.push('人格卡在运行时读 (`{{lw_persona}}` + `$DSH_HOME/lw/persona/xiaojingyu.md`)')
-notes.push(`工具表 ${luwiTools.split('\n').length} 行 (与 explore 逐行相同)`)
+notes.push(`工具表 ${luwiTools.split('\n').length} 行 (与 agent 逐行相同)`)
 
 if (failures.length > 0) {
   console.error(`check-presets: FAIL (${failures.length})`)

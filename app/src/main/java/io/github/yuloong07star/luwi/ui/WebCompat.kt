@@ -66,6 +66,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
  *
  * 更新那条路对普通人本来就不友好 (国内没有 Play, vivo 分身空间还是独立用户), 所以**它是第二条路,
  * 不是唯一的**: polyfill 能垫的一律垫掉, 只有真垫不上的才叫人去更新
+ *
+ * 「遮蔽着我黑色眼睛，赐予我肮脏的罪名」 by:犬儒《志铭》
  */
 internal object WebCompat {
 

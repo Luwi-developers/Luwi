@@ -1192,7 +1192,7 @@ function packedPersonaText() {
 }
 
 /** 会说话的那两档 (2026-11-20): 同一个人格, 两种场合 —— 探索 / 酒馆照旧一个字都不给 */
-const PERSONA_PRESETS = new Set(['luwi', 'proactive'])
+const PERSONA_PRESETS = new Set(['luwi', 'agent', 'proactive'])
 
 /** 内核那一节的开头 (方案 §4.2 的「二之二」): 主动场只给它, 全文留给对话场 */
 const PERSONA_CORE_HEAD = '## 二之二'
@@ -1218,7 +1218,7 @@ function personaCoreOf(card) {
  * 让她复述卡里的句子. 对话场照旧全文 —— 那是"她是谁"唯一的地方
  */
 function personaForPreset(preset, full, core) {
-  return preset === 'proactive' ? core : full
+  return preset === 'proactive' || preset === 'agent' ? core : full
 }
 
 /** `lw/memory/affect.json` 里那一段〔此刻〕的缓存 (path + mtime + size -> 文本) */
@@ -1269,6 +1269,13 @@ function personaFor(context) {
     const preset = session?.meta?.agentPreset ?? session?.agentPreset
     if (typeof preset === 'string' && preset !== '' && !PERSONA_PRESETS.has(preset)) return ''
     const full = readPersonaCard() || packedPersonaText() || PERSONA_FALLBACK
+    // 合页之后 (2.8.2 T4) 两种场合都不另给全文: talk 要内核那一段 + 此刻, work 只用预设自带的规矩
+    if (preset === 'agent') {
+      if (currentRunMode === 'work') return ''
+      const core = personaForPreset(preset, full, personaCoreOf(full))
+      const state = readAffectBlock()
+      return state === '' ? core : `${core}\n\n${state}`
+    }
     if (preset === 'proactive') return personaForPreset(preset, full, personaCoreOf(full))
     const state = readAffectBlock()
     return state === '' ? full : `${full}\n\n${state}`
@@ -1293,7 +1300,8 @@ function stickersFor(context) {
   try {
     const session = context?.agent?.session
     const preset = session?.meta?.agentPreset ?? session?.agentPreset
-    if (typeof preset === 'string' && preset !== '' && preset !== 'luwi' && preset !== 'proactive') return ''
+    if (typeof preset === 'string' && preset !== '' && preset !== 'luwi' && preset !== 'proactive'
+      && !(preset === AGENT_PRESET && currentRunMode !== 'work')) return ''
     const home = process.env.DSH_HOME
     if (!home) return ''
     const folder = join(home, 'lw', 'stickers')
@@ -17563,8 +17571,11 @@ function startAffectSnapshot(ctx) {
  * 判据在 `tools/check-proactive.mjs`: 它用 `new Function` 把下面那几段纯函数抽出来真跑
  */
 
-/** 那一档的预设 id: 与 `presets/proactive/cordis.patch.yml` 里的 `config.id` 是同一个字面量 */
-const PROACTIVE_PRESET = 'proactive'
+/** 那一档的预设 id: 与 `presets/agent/cordis.patch.yml` 里的 `config.id` 是同一个字面量 */
+const AGENT_PRESET = 'agent'
+
+/** 并页之前那两份 (2.8.1 及更早): 老会话与老机器的 profile 里还留着它们, 认出来照旧算这一场 */
+const LEGACY_AGENT_PRESETS = new Set(['proactive', 'explore'])
 
 /** 主动对话落在哪个工作区 (与探索同一个 `Luwi`, 但读数分开记) */
 const PROACTIVE_WORKSPACE_NAME = 'Luwi'
@@ -17821,7 +17832,7 @@ let currentRunMode = null
 function proactiveSessionOf(exec) {
   const session = exec?.agent?.session
   const preset = session?.meta?.agentPreset ?? session?.agentPreset
-  if (preset === PROACTIVE_PRESET) return true
+  if (preset === AGENT_PRESET || LEGACY_AGENT_PRESETS.has(preset)) return true
   const id = exec?.agent?.id
   return id !== undefined && id !== null && String(id) === proactiveRun.session
 }
@@ -18364,8 +18375,8 @@ async function chooseProactivePreset(ctx) {
     return { id: undefined, why: 'this profile has no preset registry, so the create picks for itself' }
   }
   try {
-    const resolved = await presets.resolve(PROACTIVE_PRESET)
-    return { id: resolved.id, why: `the proactive preset (${resolved.id})` }
+    const resolved = await presets.resolve(AGENT_PRESET)
+    return { id: resolved.id, why: `the agent preset (${resolved.id}), talk mode` }
   } catch (error) {
     return { id: 'standard', why: `${describePresetFailure(error)}; fell back to standard` }
   }
@@ -18614,8 +18625,8 @@ async function startProactive(ctx, options = {}) {
 /** 探索那一场的工作区名 (主人 2026-10-18 拍板: D10 改成 `Luwi`, 目录 `$DSH_HOME/Luwi`) */
 const EXPLORE_WORKSPACE_NAME = 'Luwi'
 
-/** 那一档的预设 id: 与 `presets/explore/cordis.patch.yml` 里的 `config.id` 是同一个字面量 */
-const EXPLORE_PRESET = 'explore'
+/** 那一档的预设 id: 与 `presets/agent/cordis.patch.yml` 里的 `config.id` 同一个字面量 (T4 并页, 与 AGENT_PRESET 同值) */
+const EXPLORE_PRESET = 'agent'
 
 /** 缺省时长与步数 (度选是主人 2026-10-18 的口径: §1 第 1 条把步数做成硬预算) */
 const EXPLORE_MINUTES_DEFAULT = 30
@@ -20219,7 +20230,7 @@ async function chooseExplorePreset(ctx) {
   }
   try {
     const resolved = await presets.resolve(EXPLORE_PRESET)
-    return { id: resolved.id, why: `the explore preset (${resolved.id})` }
+    return { id: resolved.id, why: `the agent preset (${resolved.id}), work mode` }
   } catch (error) {
     return { id: 'standard', why: `${describePresetFailure(error)}; fell back to standard` }
   }
