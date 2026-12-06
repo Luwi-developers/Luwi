@@ -1148,7 +1148,10 @@
 
     <string name="settings_section_plugin">Plugins</string>
     <string name="settings_section_plugin_summary">Packages other people wrote, adding abilities to this phone</string>
-    <string name="settings_plugin_empty">No plugin is installed. Plugins live in %1$s - tap \"Load a plugin package\" below to put one there</string>
+    <string name="settings_plugin_empty">No plugin is installed yet</string>
+    <string name="settings_plugin_empty_hint">Plugins live in %1$s - tap \"Load a plugin package\" below to put one there</string>
+    <string name="settings_plugin_tally">%1$d working · %2$d unreached · %3$d stopped · %4$d broken</string>
+    <string name="settings_plugin_badge_unlinked">unreached</string>
     <string name="settings_plugin_install">Load a plugin package</string>
     <string name="settings_plugin_install_summary">A .lwp file or an unpacked folder</string>
     <string name="settings_plugin_link">Install from a link</string>
@@ -1191,7 +1194,7 @@
     <string name="settings_plugin_trust_signed">signed</string>
     <string name="settings_plugin_trust_new">new publisher</string>
     <string name="settings_plugin_trust_unsigned">unsigned</string>
-    <string name="settings_plugin_summary_line">%1$s · %2$s · %3$d of %4$d capabilities allowed</string>
+    <string name="settings_plugin_summary_line">%1$s · %2$d of %3$d capabilities allowed</string>
     <string name="settings_plugin_not_wired">this build does not implement it yet</string>
     <string name="settings_plugin_enable">Enable it</string>
     <string name="settings_plugin_disable">Stop it</string>

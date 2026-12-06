@@ -253,6 +253,51 @@ const keysOf = (xml) => [...xml.matchAll(/<string name="(settings_plugin_[a-z_]+
 check('两份 strings 的 settings_plugin_* 键一致', keysOf(stringsZh), keysOf(stringsEn))
 check('插件那一段的字符串有 20 条以上', keysOf(stringsZh).length >= 20, true)
 
+/* ── 三之二、插件段的状态分层 (2026-12-06 F17) ────────────────────────────── */
+
+// 一列插件原来只有 summary 里那几个字说明状态, 扫一眼分不出"谁在岗、谁没接通"。改成:
+// 行尾一枚徽标 (形状符号 + 短词, 不靠颜色区分 —— 主人绿色弱) + 段顶一行汇总 + 空态拆两句。
+// 四处漂开都不会当场报错: 枚举与判定岔开、徽标只染色不给字、汇总漏一类、空态又合回一句
+check('插件那四态在一处声明', [
+  settings.includes('private enum class PluginState { BROKEN, UNLINKED, ENABLED, STOPPED }'),
+  settings.includes('private fun pluginStateOf(entry: PluginManager.Entry): PluginState = when {'),
+], [true, true])
+check('四种状态各走各的分支 (读不出来 / 没接通 / 在岗 / 停着)', [
+  settings.includes('entry.problem != null -> PluginState.BROKEN'),
+  settings.includes('entry.enabled && entry.hostProblem == null -> PluginState.ENABLED'),
+  settings.includes('entry.enabled -> PluginState.UNLINKED'),
+  /else -> PluginState\.STOPPED/u.test(settings),
+], [true, true, true, true])
+check('徽标挂在行尾, 用的是这一行的状态', [
+  settings.includes('endActions = { PluginBadge(states[index]) }'),
+  settings.includes('val states = entries.map { pluginStateOf(it) }'),
+], [true, true])
+check('徽标靠形状 + 短词, 不只是颜色', [
+  ['"⚠ " +', '"◑ " +', '"● " +', '"○ " +'].every((one) => settings.includes(one)),
+  settings.includes('R.string.settings_plugin_badge_unlinked'),
+], [true, true])
+check('段顶那行汇总四类都数了', [
+  settings.includes('PluginTally(states)'),
+  settings.includes('states.count { it == PluginState.ENABLED }'),
+  settings.includes('states.count { it == PluginState.UNLINKED }'),
+  settings.includes('states.count { it == PluginState.STOPPED }'),
+  settings.includes('states.count { it == PluginState.BROKEN }'),
+], [true, true, true, true, true])
+check('空态拆成两句 (先说没有, 再说从哪来)', [
+  settings.includes('PlaceholderItems(stringResource(R.string.settings_plugin_empty))'),
+  settings.includes('PlaceholderItems(stringResource(R.string.settings_plugin_empty_hint, PluginStore.root(context).absolutePath))'),
+], [true, true])
+check('状态不再挤在 summary 那一行里', [
+  settings.includes('R.string.settings_plugin_summary_line, publisher, entry.granted.size, declared'),
+  !/settings_plugin_summary_line, state,/u.test(settings),
+], [true, true])
+check('两份 strings 都给了汇总与没接通短词', [
+  stringsZh.includes('name="settings_plugin_tally"'),
+  stringsEn.includes('name="settings_plugin_tally"'),
+  stringsZh.includes('name="settings_plugin_badge_unlinked"'),
+  stringsEn.includes('name="settings_plugin_badge_unlinked"'),
+], [true, true, true, true])
+
 /* ── 三之三、一个地址装完即用 (2026-10-11) ──────────────────────────────── */
 
 // 清单里 `entry.apk` 那一条: 装完 `.lwp` 顺手把伴侣 APK 也装上, 于是"输入地址"与"能用"之间不再
