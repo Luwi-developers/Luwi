@@ -77,10 +77,14 @@ class CustomPresetsTest {
         assertEquals(listOf(true, false), entries.map { it.bundle })
     }
 
-    /** 下线的两条: 判据是那张名单本身, 别把 id 拼错 (拼错了就删不掉老机器里的那两段) */
+    /** 下线的几条: 判据是那张名单本身, 别把 id 拼错 (拼错了就删不掉老机器里的那几段声明);
+     *  2.8.2 T4 并页之后又多了探索与主动对话那两条, 酒馆那条仍按开关决定, 所以只看前四条 */
     @Test
-    fun `下线那两条就是手机模式与视频模式`() {
-        assertEquals(listOf("preset-mobile-use", "preset-video"), CustomPresets.LEGACY_ROWS)
+    fun `下线那几条就是手机模式 视频模式 探索 主动对话`() {
+        assertEquals(
+            listOf("preset-mobile-use", "preset-video", "preset-explore", "preset-proactive"),
+            CustomPresets.LEGACY_ROWS.take(4),
+        )
     }
 
     /** 删一条顶层条目: 那一整段 (含它缩进的插件行) 都没了, 别的条目与文件头注释原样留着 */
