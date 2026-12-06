@@ -67,6 +67,8 @@ async function readHostMerged() {
 const host = await readHostMerged()
 const hostCheck = await read('tools/check-host-plugin.mjs')
 const settings = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt')
+const pluginHost = await read('app/src/main/java/io/github/yuloong07star/luwi/plugin/PluginHost.kt')
+const pluginManagerSrc = await read('app/src/main/java/io/github/yuloong07star/luwi/plugin/PluginManager.kt')
 const appGradle = await read('app/build.gradle.kts')
 const sampleGradle = await read('samples/companion/build.gradle.kts')
 const sampleManifest = await read('samples/companion/src/main/AndroidManifest.xml')
@@ -350,6 +352,18 @@ check('徽标朗读只给短词, 不给形状符号', [
   settingsLive.includes('clearAndSetSemantics { contentDescription = spoken }'),
   settingsLive.includes('text.drop(2)'),
 ], [true, true])
+check('宿主掉线时记一句并叫醒列表', [
+  stripKotlinComments(pluginHost).includes('note(id, "宿主那条连接断了'),
+  stripKotlinComments(pluginHost).includes('PluginUi.bump()'),
+], [true, true])
+check('重接一轮之后也让列表重读', [
+  stripKotlinComments(pluginManagerSrc).includes('PluginUi.bump()'),
+  /restore\(context: Context\)/u.test(stripKotlinComments(pluginManagerSrc)),
+], [true, true])
+check('从别处回来时重读插件条目', [
+  stripKotlinComments(settings).includes('if (event == Lifecycle.Event.ON_RESUME) revision += 1'),
+], [true])
+
 check('徽标单行, 200% 字号也不折', [
   settingsLive.includes('maxLines = 1,'),
   settingsLive.includes('softWrap = false,'),
