@@ -261,44 +261,105 @@ const keysOf = (xml) => [...xml.matchAll(/<string name="(settings_plugin_[a-z_]+
 check('两份 strings 的 settings_plugin_* 键一致', keysOf(stringsZh), keysOf(stringsEn))
 check('插件那一段的字符串有 20 条以上', keysOf(stringsZh).length >= 20, true)
 
+/**
+ * 去掉 Kotlin 的行注释与块注释 (字符串里的不动)。
+ *
+ * 为什么需要: 这些断言原来直接 `includes` 原文, 注释掉一行代码 (前面加个 `//`) 仍然能过 ——
+ * 复审时被当场点破 (2026-12-07)。判据看的是"还在不在", 注释掉就是不在。
+ */
+function stripKotlinComments(text) {
+  let out = ''
+  let i = 0
+  let inString = false
+  while (i < text.length) {
+    const ch = text[i]
+    if (inString) {
+      out += ch
+      if (ch === '\\') {
+        out += text[i + 1] ?? ''
+        i += 2
+        continue
+      }
+      if (ch === '"') inString = false
+      i += 1
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      out += ch
+      i += 1
+      continue
+    }
+    if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i += 1
+      continue
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      i += 2
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i += 1
+      i += 2
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  return out
+}
+
+const settingsLive = stripKotlinComments(settings)
+
 /* ── 三之二、插件段的状态分层 (2026-12-06 F17) ────────────────────────────── */
 
 // 一列插件原来只有 summary 里那几个字说明状态, 扫一眼分不出"谁在岗、谁没接通"。改成:
 // 行尾一枚徽标 (形状符号 + 短词, 不靠颜色区分 —— 主人绿色弱) + 段顶一行汇总 + 空态拆两句。
 // 四处漂开都不会当场报错: 枚举与判定岔开、徽标只染色不给字、汇总漏一类、空态又合回一句
 check('插件那四态在一处声明', [
-  settings.includes('private enum class PluginState { BROKEN, UNLINKED, ENABLED, STOPPED }'),
-  settings.includes('private fun pluginStateOf(entry: PluginManager.Entry): PluginState = when {'),
+  settingsLive.includes('private enum class PluginState { BROKEN, UNLINKED, ENABLED, STOPPED }'),
+  settingsLive.includes('private fun pluginStateOf(entry: PluginManager.Entry): PluginState = when {'),
 ], [true, true])
 check('四种状态各走各的分支 (读不出来 / 没接通 / 在岗 / 停着)', [
-  settings.includes('entry.problem != null -> PluginState.BROKEN'),
-  settings.includes('entry.enabled && entry.hostProblem == null -> PluginState.ENABLED'),
-  settings.includes('entry.enabled -> PluginState.UNLINKED'),
-  /else -> PluginState\.STOPPED/u.test(settings),
+  settingsLive.includes('entry.problem != null -> PluginState.BROKEN'),
+  settingsLive.includes('entry.enabled && entry.hostProblem == null -> PluginState.ENABLED'),
+  settingsLive.includes('entry.enabled -> PluginState.UNLINKED'),
+  /else -> PluginState\.STOPPED/u.test(settingsLive),
 ], [true, true, true, true])
 check('徽标挂在行尾, 用的是这一行的状态', [
-  settings.includes('endActions = { PluginBadge(states[index]) }'),
-  settings.includes('val states = entries.map { pluginStateOf(it) }'),
+  settingsLive.includes('endActions = { PluginBadge(states[index]) }'),
+  settingsLive.includes('val states = entries.map { pluginStateOf(it) }'),
 ], [true, true])
 check('徽标靠形状 + 短词, 不只是颜色', [
-  ['"⚠ " +', '"◑ " +', '"● " +', '"○ " +'].every((one) => settings.includes(one)),
-  settings.includes('R.string.settings_plugin_badge_unlinked'),
+  ['"⚠ " +', '"◑ " +', '"● " +', '"○ " +'].every((one) => settingsLive.includes(one)),
+  settingsLive.includes('R.string.settings_plugin_badge_unlinked'),
 ], [true, true])
 check('段顶那行汇总四类都数了', [
-  settings.includes('PluginTally(states)'),
-  settings.includes('states.count { it == PluginState.ENABLED }'),
-  settings.includes('states.count { it == PluginState.UNLINKED }'),
-  settings.includes('states.count { it == PluginState.STOPPED }'),
-  settings.includes('states.count { it == PluginState.BROKEN }'),
+  settingsLive.includes('PluginTally(states)'),
+  settingsLive.includes('states.count { it == PluginState.ENABLED }'),
+  settingsLive.includes('states.count { it == PluginState.UNLINKED }'),
+  settingsLive.includes('states.count { it == PluginState.STOPPED }'),
+  settingsLive.includes('states.count { it == PluginState.BROKEN }'),
 ], [true, true, true, true, true])
 check('空态拆成两句 (先说没有, 再说从哪来)', [
-  settings.includes('PlaceholderItems(stringResource(R.string.settings_plugin_empty))'),
-  settings.includes('PlaceholderItems(stringResource(R.string.settings_plugin_empty_hint, PluginStore.root(context).absolutePath))'),
+  settingsLive.includes('PlaceholderItems(stringResource(R.string.settings_plugin_empty))'),
+  settingsLive.includes('PlaceholderItems(stringResource(R.string.settings_plugin_empty_hint, PluginStore.root(context).absolutePath))'),
 ], [true, true])
 check('状态不再挤在 summary 那一行里', [
-  settings.includes('R.string.settings_plugin_summary_line, publisher, entry.granted.size, declared'),
-  !/settings_plugin_summary_line, state,/u.test(settings),
+  settingsLive.includes('R.string.settings_plugin_summary_line, publisher, entry.granted.size, declared'),
+  !/settings_plugin_summary_line, state,/u.test(settingsLive),
 ], [true, true])
+check('徽标朗读只给短词, 不给形状符号', [
+  settingsLive.includes('clearAndSetSemantics { contentDescription = spoken }'),
+  settingsLive.includes('text.drop(2)'),
+], [true, true])
+check('徽标单行, 200% 字号也不折', [
+  settingsLive.includes('maxLines = 1,'),
+  settingsLive.includes('softWrap = false,'),
+], [true, true])
+check('插件条目在 IO 线程读, 不卡首帧', [
+  settingsLive.includes('withContext(Dispatchers.IO) { PluginManager.entries(context) }'),
+  /LaunchedEffect\(revision, PluginUi\.revision\) \{/u.test(settingsLive),
+  settingsLive.includes('val entries = pluginEntries'),
+], [true, true, true])
+
 check('两份 strings 都给了汇总与没接通短词', [
   stringsZh.includes('name="settings_plugin_tally"'),
   stringsEn.includes('name="settings_plugin_tally"'),
