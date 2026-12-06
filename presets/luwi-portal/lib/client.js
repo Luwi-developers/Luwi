@@ -1109,6 +1109,8 @@ window.__ModuleLoader__.load({
       'overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
       '#lwp-history .lwp-history-row .lwp-history-when{font-size:11px;color:#6b7280}',
       '#lwp-history .lwp-history-empty{font-size:12px;text-align:center;padding:20px 0;color:#6b7280}',
+      '#lwp-history .lwp-history-more{margin:8px 0;padding:10px;border-radius:12px;border:1px solid #e5e7eb;background:#f9fafb;font-size:12px;color:#6b7280}',
+      '#lwp-history .lwp-history-hint{padding:12px 0 16px;text-align:center;font-size:11px;color:#9ca3af}',
       '#lwp-history .lwp-history-new{appearance:none;border:0;border-radius:16px;padding:11px 14px;',
       'font:inherit;font-size:14px;font-weight:600;color:#fff;flex:none;',
       'background:var(--dsw-alias-button-info-fill,#3b82f6)}',
@@ -1723,6 +1725,12 @@ window.__ModuleLoader__.load({
       var historyOpen = false
       var historyUnsub = null
       var historyQuery = ''
+      /** 一次看几场 (T8b: 最近 5 场, 上翻哨兵每次再要 5 场) */
+      var HISTORY_PAGE = 5
+      /** 这一窗最多列几场 (T8c: 到 20 场就叫去后台找) */
+      var HISTORY_CAP = 20
+      /** 现在画到第几场 (上翻一次 +5, 开窗时归位) */
+      var historyShown = 5
       /* ── 终端 (2026-11-21, 落实表 #48) ────────────────────────────────────────────
        *
        * 口径: 终端 = **手机管电脑**. 这一层只做界面那半边 —— 整页变黑、那扇「扫码配对 / 返回」、
@@ -4005,13 +4013,30 @@ window.__ModuleLoader__.load({
             : '没有匹配的对话'))
           return
         }
-        for (var i = 0; i < rows.length; i += 1) els.historyList.appendChild(historyRow(rows[i]))
+        // T8b: 最近 5 场, 上翻哨兵每次再要 5 场; 搜索时不摆哨兵 —— 找东西就该一次给到底 (封顶 20)
+        var searching = historyQuery.trim() !== ''
+        var shown = searching ? Math.min(rows.length, HISTORY_CAP) : Math.min(rows.length, Math.min(HISTORY_CAP, historyShown))
+        for (var i = 0; i < shown; i += 1) els.historyList.appendChild(historyRow(rows[i]))
+        if (!searching && rows.length > shown) {
+          var more = h('button', 'lwp-history-more', '上翻看更早的 ' + HISTORY_PAGE + ' 场 (还有 ' + (rows.length - shown) + ' 场)')
+          more.type = 'button'
+          more.onclick = function () {
+            historyShown += HISTORY_PAGE
+            renderHistory()
+          }
+          els.historyList.appendChild(more)
+        }
+        // T8c: 到 20 场就停, 剩下的去后台找 —— 门户这一层只认自己看得到的那几场
+        if (rows.length > HISTORY_CAP) {
+          els.historyList.appendChild(h('div', 'lwp-history-hint', '更多历史需在后台查找'))
+        }
       }
 
       function openHistory() {
         if (!els.history) return
         historyOpen = true
         historyQuery = ''
+        historyShown = HISTORY_PAGE
         if (els.historyQuery) els.historyQuery.value = ''
         // 终端里那一窗是"电脑上的对话", 底部那颗按钮建出来的是与电脑连的一场 (2026-11-21)
         if (els.historyTitle) els.historyTitle.textContent = terminalMode ? '电脑上的对话' : '历史对话'
@@ -10076,6 +10101,15 @@ window.__ModuleLoader__.load({
         })
         historyCard.appendChild(els.historyQuery)
         els.historyList = h('div', 'lwp-history-list')
+        // T8b 的哨兵另一半: 滚到离底 120 px 内也自己翻一页, 触屏上不用专门去点那颗按钮
+        els.historyList.addEventListener('scroll', function () {
+          if (!historyOpen || historyQuery.trim() !== '') return
+          var box = els.historyList
+          if (box.scrollTop + box.clientHeight + 120 < box.scrollHeight) return
+          if (!box.querySelector('.lwp-history-more')) return
+          historyShown += HISTORY_PAGE
+          renderHistory()
+        })
         historyCard.appendChild(els.historyList)
         els.historyNew = h('button', 'lwp-history-new', '开始新的对话')
         els.historyNew.type = 'button'
