@@ -94,7 +94,8 @@ check('宿主读的那两段都逐键校验 (video 那一对 + endpoint 那一�
 
 check('宿主写的目录与应用解析的键一一对应', [
   // 宿主 writeModelCatalog 写的
-  /payload\.items = \(catalog\?\.groups \?\? \[\]\)\.flatMap/u.test(host),
+  /payload\.items = groups\.flatMap/u.test(host) &&
+    /groups = catalog\?\.groups \?\? \[\]/u.test(host),
   /provider: String\(group\.id \?\? ''\)/u.test(host),
   /model: String\(model\.id \?\? ''\)/u.test(host),
   /label: `\$\{group\.name \?\? group\.id\} · \$\{model\.name \?\? model\.id\}`/u.test(host),
@@ -139,10 +140,10 @@ check('十四个字符串键两份 strings.xml 都有且顺序一致', [stringOr
 check('设置页引用的正是这十四个键', MODE_KEYS.map((key) => screen.includes(`R.string.${key}`)), Array(MODE_KEYS.length).fill(true))
 
 check('模型那一行住在「视频模式」那一段里 (2026-10-16 归并)', [
-  // 段名是视频模式, 而且它的 Card 里先 ModeItems 后 LookItems
+  // 段名是视频模式, 而且它的卡片里先 ModeItems 后 LookItems (2.8.0 之后统一用 SettingsPanel 包)
   /"settings_section_look">视频模式</u.test(zh),
   /"settings_section_look">Video mode</u.test(en),
-  /Card \{\n\s+Column \{\n\s+ModeItems\(\)\n\s+LookItems\(\)/u.test(screen),
+  /(?:Card|SettingsPanel) \{\n\s+Column \{\n\s+ModeItems\(\)\n\s+LookItems\(\)/u.test(screen),
   // 单独那段已经撤掉
   !screen.includes('R.string.settings_section_mode'),
 ], [true, true, true, true])

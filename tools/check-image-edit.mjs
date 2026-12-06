@@ -194,7 +194,8 @@ check(
   '旧安装里那个裸路径每启一次 host 会被对成 file:// 形态 (只改 name 那一行)',
   [
     rows.includes('fun namedRow(patch: String, rowId: String, name: String)'),
-    rows.includes('if (hasInsertRow(patch, rowId)) namedRow(patch, rowId, name) else withRow(patch, rowId, name, config)'),
+    // 2.8.2 之后改名那一行还要顺手补 config, 判据钉现在这一句 (PluginRows.kt:235)
+    rows.includes('if (hasInsertRow(patch, rowId)) ensuredConfig(namedRow(patch, rowId, name), rowId, config)'),
   ],
   [true, true],
 )

@@ -15,6 +15,7 @@ import android.speech.tts.Voice
 import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
@@ -2722,12 +2723,18 @@ private fun PluginItems() {
     }
 
     if (entries.isEmpty()) {
-        PlaceholderItems(stringResource(R.string.settings_plugin_empty, PluginStore.root(context).absolutePath))
+        // 空态拆两句 (2026-12-06): 一句说"没有", 一句说"从哪来" —— 原来一句太长, 半行折断看不出重点
+        PlaceholderItems(stringResource(R.string.settings_plugin_empty))
+        PlaceholderItems(stringResource(R.string.settings_plugin_empty_hint, PluginStore.root(context).absolutePath))
     } else {
-        entries.forEach { entry ->
+        val states = entries.map { pluginStateOf(it) }
+        // 段顶先给一行汇总: 四种状态各有几个 —— 列表长了也能一眼看出"有几个在岗"
+        PluginTally(states)
+        entries.forEachIndexed { index, entry ->
             ArrowPreference(
                 title = listOf(entry.name, entry.version).filter { it.isNotBlank() }.joinToString(" "),
                 summary = pluginSummary(context, entry),
+                endActions = { PluginBadge(states[index]) },
                 onClick = {
                     haptic.contextClick()
                     navigator.push(Screen.PluginDetail(entry.id))
@@ -2904,14 +2911,75 @@ private fun PluginItems() {
     }
 }
 
-/** 一行的读数: 现在什么状态 · 谁发的 · 授权几条 */
-private fun pluginSummary(context: Context, entry: PluginManager.Entry): String {
-    val state = when {
-        entry.problem != null -> context.getString(R.string.settings_plugin_state_broken)
-        entry.enabled && entry.hostProblem == null -> context.getString(R.string.settings_plugin_state_enabled)
-        entry.enabled -> context.getString(R.string.settings_plugin_state_unlinked, entry.hostProblem.orEmpty())
-        else -> context.getString(R.string.settings_plugin_state_stopped)
+/** 插件那一行的四种状态 (2026-12-06 F17): 与 [pluginSummary] 分开, 状态交给行尾那枚徽标 */
+private enum class PluginState { BROKEN, UNLINKED, ENABLED, STOPPED }
+
+private fun pluginStateOf(entry: PluginManager.Entry): PluginState = when {
+    entry.problem != null -> PluginState.BROKEN
+    entry.enabled && entry.hostProblem == null -> PluginState.ENABLED
+    entry.enabled -> PluginState.UNLINKED
+    else -> PluginState.STOPPED
+}
+
+/**
+ * 行尾那枚徽标: **形状符号 + 短词**, 颜色只是辅助 (绿色弱也分得清) ——
+ * ⚠ 需修复 / ◑ 没接通 / ● 在岗 / ○ 停着。为什么不用色块区分: 主人是绿色弱, 绿黄难分
+ */
+@Composable
+private fun PluginBadge(state: PluginState) {
+    val text = when (state) {
+        PluginState.BROKEN -> "⚠ " + stringResource(R.string.settings_plugin_state_broken)
+        PluginState.UNLINKED -> "◑ " + stringResource(R.string.settings_plugin_badge_unlinked)
+        PluginState.ENABLED -> "● " + stringResource(R.string.settings_plugin_state_enabled)
+        PluginState.STOPPED -> "○ " + stringResource(R.string.settings_plugin_state_stopped)
     }
+    val fill = when (state) {
+        PluginState.BROKEN,
+        PluginState.UNLINKED,
+        -> colorScheme.error.copy(alpha = 0.16f)
+
+        PluginState.ENABLED -> colorScheme.primary.copy(alpha = 0.16f)
+        PluginState.STOPPED -> colorScheme.onSurfaceVariantSummary.copy(alpha = 0.14f)
+    }
+    val ink = when (state) {
+        PluginState.BROKEN,
+        PluginState.UNLINKED,
+        -> colorScheme.error
+
+        PluginState.ENABLED -> colorScheme.primary
+        PluginState.STOPPED -> colorScheme.onSurfaceVariantSummary
+    }
+    Text(
+        text = text,
+        style = MiuixTheme.textStyles.footnote1,
+        color = ink,
+        modifier = Modifier
+            .background(fill, RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+/** 段顶那一行: 四种状态各有几个 (只在有插件时出现) */
+@Composable
+private fun PluginTally(states: List<PluginState>) {
+    Text(
+        text = stringResource(
+            R.string.settings_plugin_tally,
+            states.count { it == PluginState.ENABLED },
+            states.count { it == PluginState.UNLINKED },
+            states.count { it == PluginState.STOPPED },
+            states.count { it == PluginState.BROKEN },
+        ),
+        style = MiuixTheme.textStyles.footnote1,
+        color = colorScheme.onSurfaceVariantActions,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = UiSpacing.Large, vertical = UiSpacing.Small),
+    )
+}
+
+/** 一行里除状态之外的读数: 谁发的 · 授权几条 (状态已经在行尾那枚徽标上) */
+private fun pluginSummary(context: Context, entry: PluginManager.Entry): String {
     val trust = when (entry.trust) {
         PluginManager.Trust.OFFICIAL -> context.getString(R.string.settings_plugin_trust_official)
         PluginManager.Trust.SIGNED -> context.getString(R.string.settings_plugin_trust_signed)
@@ -2920,7 +2988,7 @@ private fun pluginSummary(context: Context, entry: PluginManager.Entry): String 
     }
     val publisher = entry.manifest?.publisherName?.takeIf { it.isNotBlank() } ?: trust
     val declared = entry.manifest?.declared?.size ?: 0
-    return context.getString(R.string.settings_plugin_summary_line, state, publisher, entry.granted.size, declared)
+    return context.getString(R.string.settings_plugin_summary_line, publisher, entry.granted.size, declared)
 }
 
 /** 一份正要装的包: 已经下到 (或拷到) 本地, 还没落地 */

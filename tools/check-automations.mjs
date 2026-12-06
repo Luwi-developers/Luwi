@@ -356,7 +356,7 @@ check('自动指令投递走共享闸, 排期那一侧也走同一个口', [
   /ProactiveGate\.deliver\(context, now, VoiceInbox\.SOURCE_AUTOMATION\)/.test(engine),
   /ProactiveGate\.deliver\(context, System\.currentTimeMillis\(\), VoiceInbox\.SOURCE_PROACTIVE\)/.test(proactive),
   /const val GAP_MINUTES = 30/u.test(gate),
-  /fun open\(lastAt: Long, now: Long\): Boolean/u.test(gate),
+  /fun open\(lastAt: Long, now: Long, gapMs: Long = GAP_MS\): Boolean/u.test(gate),
 ], [true, true, true, true])
 
 /** 手动「立刻跑一次」那一段 (函数体到下一个 4 空格的收尾括号) */

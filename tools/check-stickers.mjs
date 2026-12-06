@@ -19,6 +19,8 @@
  */
 
 import { readFile } from 'node:fs/promises'
+// T7 拆表后工具定义搬进 host-plugin/lw/*.mjs: 整份源码走 hostSource, 单工具那两块按名字取
+import { hostSource, toolTextOf } from './lib/tool-blocks.mjs'
 
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
@@ -28,9 +30,9 @@ const simSetting = await read('app/src/main/java/io/github/yuloong07star/luwi/to
 const ball = await read('app/src/main/java/io/github/yuloong07star/luwi/overlay/BallStickers.kt')
 const portal = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PortalBridge.kt')
 const page = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SimSettingsScreen.kt')
-import { hostSource, toolTextOf } from './lib/tool-blocks.mjs'
 const persona = await read('presets/luwi/cordis.patch.yml')
-const proactive = await read('presets/agent/cordis.patch.yml')
+// 2.8.2 T4 并页: 主动对话与探索合成 agent 这一份, 原来那两份目录已删
+const agent = await read('presets/agent/cordis.patch.yml')
 const said = await toolTextOf('lw_say')
 const stringsZh = await read('app/src/main/res/values-zh/strings.xml')
 const stringsEn = await read('app/src/main/res/values/strings.xml')
@@ -228,7 +230,7 @@ check('persona 教的是"攒下来仍然用 lw_say 贴", 而且不必先列目�
   /lw_sticker op=tag/.test(persona),
   /多久贴一张/.test(persona),
   /\{\{lw_stickers\}\}/.test(persona),
-  /\{\{lw_stickers\}\}/.test(proactive),
+  /\{\{lw_stickers\}\}/.test(agent),
 ], [true, true, true, true, true, true, true, true])
 
 check('应用侧那张白名单与本条同一个集合 (png / gif / webp / jpg)', [
@@ -326,9 +328,10 @@ check('贴出去记一次账, 标签账落在同目录的 tags.json (它不占�
 check('提示词变量 lw_stickers 注册在 lw_persona 旁边, 只喂会说话的那两档', [
   /scope\.systemPrompt\.variable\('lw_stickers', stickersFor\)/.test(host),
   /function stickersFor\(context\)/.test(host),
-  /preset !== 'luwi' && preset !== 'proactive'/.test(host),
+  // 2.8.2 T4 之后 talk 场的贴纸前提: 除 luwi / proactive 老档, agent 档在非 work 场也要给
+  /preset !== 'luwi' && preset !== 'proactive'\s*\n\s*&& !\(preset === AGENT_PRESET && currentRunMode !== 'work'\)/.test(host),
   /\{\{lw_stickers\}\}/.test(persona),
-  /\{\{lw_stickers\}\}/.test(proactive),
+  /\{\{lw_stickers\}\}/.test(agent),
 ], [true, true, true, true, true])
 
 check('密度那一格: 0 = 不贴, 缺省每 4 条一张, 范围 0..20, 设置页与 sim.json 都认', [
@@ -377,11 +380,11 @@ check('回执里那句只在"这一张没标签"时出现 (标过的不再唠叨
   /stickerNote/.test(said),
 ], [true, true])
 
-check('persona 教了"顺手标一张" (luwi 与 proactive 都要)', [
+check('persona 教了"顺手标一张" (luwi 与 agent 都要)', [
   /顺手 `lw_sticker op=tag`/.test(persona),
   /还没.?有标签/.test(persona),
-  /lw_sticker op=tag/.test(proactive),
-  /还没.?有标签/.test(proactive),
+  /lw_sticker op=tag/.test(agent),
+  /还没.?有标签/.test(agent),
 ], [true, true, true, true])
 
 check('op=tag 的说明写清"没标签只认文件名" (工具描述里)', [

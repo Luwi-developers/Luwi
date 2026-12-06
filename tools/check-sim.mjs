@@ -15,17 +15,9 @@
  * 跑法: node tools/check-sim.mjs   (不需要设备, 也不需要 host)
  */
 
-import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-
-/** T7: 工具定义搬到了 host-plugin/lw/*.mjs, 判据查「说明里有没有这句」时要把四份一起看 */
-const LW_GROUPS = ['core', 'screen', 'media', 'feed']
-const lwText = () => {
-  try {
-    return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n')
-  } catch { return '' }
-}
-
+// T7 拆表后工具定义搬进 host-plugin/lw/*.mjs, 判据按合并源码读 (与 check-lw-out 同一套)
+import { hostSource } from './lib/tool-blocks.mjs'
 
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
@@ -38,7 +30,7 @@ const overlay = await read('app/src/main/java/io/github/yuloong07star/luwi/overl
 const screen = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt')
 const page = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SimSettingsScreen.kt')
 const nav = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/AppNav.kt')
-const host = await read('host-plugin/index.mjs') + lwText()
+const host = await hostSource()
 const persona = await read('presets/agent/cordis.patch.yml')
 const zh = await read('app/src/main/res/values-zh/strings.xml')
 const en = await read('app/src/main/res/values/strings.xml')
