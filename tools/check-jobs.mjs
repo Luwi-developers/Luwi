@@ -216,11 +216,14 @@ check('十三、PendingIntent 带 source/id', () => {
   must(/private fun pendingOf\(context: Context, channel: Int, job: Job\? = null\)/.test(jobs), 'pendingOf 签名没带 job')
 })
 
-// 十四、只有硬档用 setAlarmClock; 常规档走 setExactAndAllowWhileIdle
+// 十四、只有硬档且准点权限在手才用 setAlarmClock; 常规档走 setExactAndAllowWhileIdle
 check('十四、只有硬档 setAlarmClock', () => {
   must(/channel == LwClock\.RC_HARD -> \{[\s\S]{0,200}?setAlarmClock\(/.test(jobs), '硬档没走 setAlarmClock')
   must(/setExactAndAllowWhileIdle\(/.test(jobs), '常规档没有精确闹钟那一档')
   must(/AlarmClockInfo\(job\.nextAt, null\)/.test(jobs), 'showIntent 不该塞广播 PI')
+  // 降级那一口不许硬撑: 没有准点权限时 arm 里一个 setAlarmClock 都不许走到
+  must(/if \(channelOf\(job\) == LwClock\.RC_HARD && exact\) LwClock\.RC_HARD else LwClock\.RC_REGULAR/.test(jobs),
+    '通道没按准点权限退: 撤了权限还是会按 45 排')
 })
 
 // 十五、过期补一次不自我重排
@@ -235,7 +238,8 @@ check('十五、补一次不自我重排', () => {
 
 // 十六、跳过的账要从账本里清掉
 check('十六、跳过就清账', () => {
-  must(/write\(context, without\(jobs, job\.source, job\.id\)\)/.test(jobs), 'skip 只撤闹钟不清账')
+  must(/val rest = without\(jobs, job\.source, job\.id\)/.test(jobs), 'skip 没算剩下的账')
+  must(/write\(context, rest\)/.test(jobs), 'skip 只撤闹钟不清账')
 })
 
 // 十七、升级时把 41/43/44 三条旧闹钟清掉
@@ -247,6 +251,32 @@ check('十七、升级清旧闹钟', () => {
   must(/LwJobs\.cleanupLegacy\(application\)/.test(engine), '服务起来那口没调 cleanupLegacy')
 })
 
-console.log(fails.length === 0 ? 'check-jobs: 十七节都过' : `check-jobs: ${fails.length} 节没过`)
+// 十八、撤掉准点权限就整条退常规 (读数写「降级」, 到点日志记 channel=常规)
+check('十八、撤权限退常规通道', () => {
+  must(/fun channelFor\(job: Job, exact: Boolean\): Int/.test(jobs), '没有 channelFor')
+  must(/val exact = canArmExactly\(context\)/.test(jobs), 'arm 没查准点权限')
+  must(/val channel = channelFor\(job, exact\)/.test(jobs), 'arm 没按权限挑通道')
+  // 换通道时另一条必须撤: 留着旧的那条 dumpsys 会出两行, 到点还会干第二遍
+  must(/val other = if \(channel == LwClock\.RC_HARD\) LwClock\.RC_REGULAR else LwClock\.RC_HARD/.test(jobs),
+    '没有算出"另一条通道"')
+  must(/manager\.cancel\(pendingOf\(context, other\)\)/.test(jobs), '另一条通道的闹钟没撤')
+  // 不精确那一档要回 false, 读数才写得出「降级」
+  must(/degraded = !exact/.test(jobs), '读数没把降级传下去')
+  must(/fun channelForDegradesOnlyTheHardOne\(/.test(test), '单测没钉通道降级真值表')
+  // 权限查着有、系统还是拒 (个别 ROM): 硬档要再退一次常规, 不许「读数说降级而闹钟不在」
+  must(/catch \(problem: Throwable\)/.test(jobs), 'arm 没兜住系统拒的那一手')
+  must(/setAlarmClock refused, falling back to the regular channel/.test(jobs), '硬档被系统拒时没有退常规')
+})
+
+// 十九、跳过那一条之后, 账上剩下的还要排上
+check('十九、跳过之后剩下的还排上', () => {
+  must(/val after = nextOf\(rest\)/.test(jobs), 'skip 之后没挑下一响')
+  must(/if \(after == null\) cancel\(context\) else arm\(context, after\)/.test(jobs),
+    'skip 只 cancel 不重排: 别的任务跟着哑到下一口心跳')
+  // 顺序: 先写账再排, 免得 arm 出一条账上没有的闹钟
+  must(jobs.indexOf('write(context, rest)') < jobs.indexOf('val after = nextOf(rest)'), 'skip 的先写账后重排顺序反了')
+})
+
+console.log(fails.length === 0 ? 'check-jobs: 十九节都过' : `check-jobs: ${fails.length} 节没过`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)

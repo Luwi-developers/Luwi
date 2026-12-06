@@ -59,6 +59,15 @@ internal object LwJobs {
     /** 到点走哪条通道: remind 硬档 45, task / router 常规 41 */
     fun channelOf(job: Job): Int = LwClock.channelOf(job.thenKind)
 
+    /**
+     * 真排哪条通道: 提醒类本来走硬档 45, 但准点权限被撤之后 setAlarmClock 会抛 SecurityException,
+     * 那时整条退常规 41 (读数写「降级」, 到点那行日志记 channel=常规)
+     *
+     * 退的时候连号码一起退: 留着 45 的 PendingIntent 只会在 dumpsys 里多出一行, 到点还按硬档报
+     */
+    fun channelFor(job: Job, exact: Boolean): Int =
+        if (channelOf(job) == LwClock.RC_HARD && exact) LwClock.RC_HARD else LwClock.RC_REGULAR
+
     /** 通道的名字, 读数与日志都用它 */
     fun channelName(channel: Int): String = if (channel == LwClock.RC_HARD) "硬档" else "常规"
 
@@ -183,22 +192,30 @@ internal object LwJobs {
     /**
      * 排下一响: 全仓唯一一处 setAlarmClock
      *
-     * **只有硬档 (remind) 走 `setAlarmClock`** —— 它会在状态栏挂一个闹钟图标、并比普通精确闹钟更强势,
-     * 常规档 (task / router) 用 `setExactAndAllowWhileIdle`; 没有准点权限就都退
+     * **只有硬档 (remind) 且准点权限在手才走 `setAlarmClock`** —— 它会在状态栏挂一个闹钟图标、并比普通精确闹钟更强势
+     * 权限被撤就整条退常规 (见 [channelFor]), 常规档用 `setExactAndAllowWhileIdle`; 连常规都排不精确就退
      * `setAndAllowWhileIdle`, 并把 `degraded` 回报给调用方写进读数 (2026-12-06 主人定)
+     *
+     * 排之前先撤掉另一条通道: 一本账同时只该有一条 luwi 闹钟, 换通道留下的旧那条既让 dumpsys 出两行,
+     * 也会在它自己那个旧时刻把活干第二遍
+     *
+     * 权限查着有、系统却还是拒 (个别 ROM): 硬档再退一次常规并照样回 false, 免得落到"读数说降级、闹钟却不在"
      */
     fun arm(context: Context, job: Job): Boolean {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val channel = channelOf(job)
+        val exact = canArmExactly(context)
+        val channel = channelFor(job, exact)
+        val other = if (channel == LwClock.RC_HARD) LwClock.RC_REGULAR else LwClock.RC_HARD
+        runCatching { manager.cancel(pendingOf(context, other)) }
         val pending = pendingOf(context, channel, job)
-        return runCatching {
+        return try {
             when {
                 channel == LwClock.RC_HARD -> {
                     // showIntent 传 null: 这个 PendingIntent 是"到点喊哪一个执行者", 不是"点图标开哪一页"
                     manager.setAlarmClock(AlarmManager.AlarmClockInfo(job.nextAt, null), pending)
                     true
                 }
-                canArmExactly(context) -> {
+                exact -> {
                     manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, job.nextAt, pending)
                     true
                 }
@@ -207,7 +224,25 @@ internal object LwJobs {
                     false
                 }
             }
-        }.getOrElse { false }
+        } catch (problem: Throwable) {
+            if (channel != LwClock.RC_HARD) {
+                Log.w(TAG, "could not arm ${job.source}/${job.id}", problem)
+                false
+            } else {
+                // 权限查着有、系统还是拒 (个别 ROM 会这样): 硬档再退一次常规, 别让这一响彻底没有
+                // 退下来这一口仍旧回 false, 读数才写「降级」, 到点日志也才记 channel=常规
+                Log.w(TAG, "setAlarmClock refused, falling back to the regular channel: ${job.source}/${job.id}", problem)
+                val armed = runCatching {
+                    manager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        job.nextAt,
+                        pendingOf(context, LwClock.RC_REGULAR, job),
+                    )
+                }.isSuccess
+                if (!armed) Log.w(TAG, "the regular channel refused too: ${job.source}/${job.id}")
+                false
+            }
+        }
     }
 
     /** 撤掉两条通道的闹钟 (账空了、或者整条作废时用) */
@@ -284,8 +319,11 @@ internal object LwJobs {
         val due = whenDue(job, now)
         if (due == "skip") {
             // 过期太久的整条作废: 账本上也不许留一个不会响的幽灵, 否则每 15 分钟心跳都对它 skip 一次
-            write(context, without(jobs, job.source, job.id))
-            cancel(context)
+            val rest = without(jobs, job.source, job.id)
+            write(context, rest)
+            // 剩下的还要排上: 只 cancel 会让别的任务跟着一起哑掉, 一直到下一口心跳才发现
+            val after = nextOf(rest)
+            if (after == null) cancel(context) else arm(context, after)
             return reading(job, now, zone) + " · 跳过"
         }
         // 这一笔已经补送过一次、写者还没改写账: 只看不动手, 等写者把 nextAt 推到未来
