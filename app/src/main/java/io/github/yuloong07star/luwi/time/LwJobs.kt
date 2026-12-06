@@ -25,6 +25,9 @@ import org.json.JSONObject
 internal object LwJobs {
     private const val TAG = "LwJobs"
 
+    /** 补跑之后账先推到这么远: 执行者会写回真值; 它不写就最多隔这么久再补一次 */
+    private const val CATCH_UP_REST_MS = 20 * 60_000L
+
     /** 账本文件名: `$DSH_HOME/lw/jobs.json` */
     const val FILE = "jobs.json"
 
@@ -170,15 +173,15 @@ internal object LwJobs {
      *
      * 没有准点权限就退 `setAndAllowWhileIdle`, 并把 `degraded` 回报给调用方写进读数
      */
-    fun arm(context: Context, job: Job): Boolean {
+    fun arm(context: Context, job: Job, at: Long = job.nextAt): Boolean {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pending = pendingOf(context, channelOf(job))
+        val pending = pendingOf(context, channelOf(job), job)
         return runCatching {
             if (canArmExactly(context)) {
-                manager.setAlarmClock(AlarmManager.AlarmClockInfo(job.nextAt, pending), pending)
+                manager.setAlarmClock(AlarmManager.AlarmClockInfo(at, pending), pending)
                 true
             } else {
-                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, job.nextAt, pending)
+                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
                 false
             }
         }.getOrElse { false }
@@ -192,11 +195,20 @@ internal object LwJobs {
         }
     }
 
-    /** 与 [arm] 里同一个 PendingIntent (extras 不参与匹配, 所以这里不带也行) */
-    private fun pendingOf(context: Context, channel: Int): PendingIntent = PendingIntent.getBroadcast(
+    /**
+     * 与 [arm] 里同一个 PendingIntent
+     *
+     * extras 不参与匹配 (身份只看 action 与 requestCode), 但接收器要靠它们知道"是谁到点了":
+     * 只带 action 的话 [LwJobsReceiver] 读到的 source 是空串, 到点什么也不干
+     */
+    private fun pendingOf(context: Context, channel: Int, job: Job? = null): PendingIntent = PendingIntent.getBroadcast(
         context,
         channel,
-        Intent(context, LwJobsReceiver::class.java).setAction(LwJobsReceiver.ACTION),
+        Intent(context, LwJobsReceiver::class.java)
+            .setAction(LwJobsReceiver.ACTION)
+            .putExtra(LwJobsReceiver.EXTRA_SOURCE, job?.source.orEmpty())
+            .putExtra(LwJobsReceiver.EXTRA_ID, job?.id.orEmpty())
+            .putExtra(LwJobsReceiver.EXTRA_CHANNEL, channel),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
@@ -215,6 +227,13 @@ internal object LwJobs {
             // 过期太久的整条作废: 撤掉闹钟, 下一笔账由写者补
             cancel(context)
             return reading(job, now, zone) + " · 跳过"
+        }
+        if (due == "catch-up") {
+            // 已过点但还在补跑窗口里: 先把账推到窗口之外, 再按"现在"补这一响
+            // 不推的话 arm 进去的还是过去的时刻, 响完 poke 又排, 20 分钟内会重排成风暴
+            write(context, merge(read(context), job.copy(nextAt = now + CATCH_UP_REST_MS)))
+            val exact = arm(context, job.copy(nextAt = now + CATCH_UP_REST_MS), at = now)
+            return reading(job, now, zone, degraded = !exact) + " · 补跑"
         }
         val exact = arm(context, job)
         return reading(job, now, zone, degraded = !exact)

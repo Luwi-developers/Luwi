@@ -208,6 +208,40 @@ check('十二、旧接收器删净且分派齐全', () => {
   }
 })
 
-console.log(fails.length === 0 ? 'check-jobs: 十二节都过' : `check-jobs: ${fails.length} 节没过`)
+// 十三、到点的广播带着出处; 补跑那一条不许原地重排
+check('十三、到点广播带着出处', () => {
+  // 只带 action 的 PendingIntent: 接收器读到的 source 是空串, 到点谁都不动 (审阅指出过)
+  must(/private fun pendingOf\(context: Context, channel: Int, job: Job\? = null\): PendingIntent/.test(jobs),
+    'pendingOf 没有接 job')
+  for (const key of ['EXTRA_SOURCE', 'EXTRA_ID', 'EXTRA_CHANNEL']) {
+    must(new RegExp(`\\.putExtra\\(LwJobsReceiver\\.${key},`).test(jobs), `PendingIntent 没带 ${key}`)
+  }
+  must(/\.putExtra\(LwJobsReceiver\.EXTRA_SOURCE, job\?\.source\.orEmpty\(\)\)/.test(jobs),
+    'source 不是从 job 来的')
+  must(/\.putExtra\(LwJobsReceiver\.EXTRA_ID, job\?\.id\.orEmpty\(\)\)/.test(jobs),
+    'id 不是从 job 来的')
+  must(/\.putExtra\(LwJobsReceiver\.EXTRA_CHANNEL, channel\)/.test(jobs), '通道号没带进去')
+  must(/pendingOf\(context, channelOf\(job\), job\)/.test(jobs), 'arm 没把 job 交给 pendingOf')
+
+  // 接收器读的键必须与写的一致
+  const receiver = read('app/src/main/java/io/github/yuloong07star/luwi/time/LwJobsReceiver.kt')
+  must(/intent\.getStringExtra\(EXTRA_SOURCE\)/.test(receiver), '接收器没读 EXTRA_SOURCE')
+  must(/intent\.getStringExtra\(EXTRA_ID\)/.test(receiver), '接收器没读 EXTRA_ID')
+  must(/intent\.getIntExtra\(EXTRA_CHANNEL, LwClock\.RC_REGULAR\)/.test(receiver), '接收器没读 EXTRA_CHANNEL')
+
+  // catch-up: 先记账 (把 nextAt 推到窗口之外) 再按"现在"补一响, 不许拿已过点的时刻 arm
+  must(/private const val CATCH_UP_REST_MS = 20 \* 60_000L/.test(jobs), '没有补跑间隔常量')
+  must(/if \(due == "catch-up"\)/.test(jobs), 'reconcile 没有单独的补跑分支')
+  must(/write\(context, merge\(read\(context\), job\.copy\(nextAt = now \+ CATCH_UP_REST_MS\)\)\)/.test(jobs),
+    '补跑前没有先把账推出去')
+  must(/arm\(context, job\.copy\(nextAt = now \+ CATCH_UP_REST_MS\), at = now\)/.test(jobs),
+    '补跑不是按"现在" arm')
+  must(/fun arm\(context: Context, job: Job, at: Long = job\.nextAt\): Boolean/.test(jobs),
+    'arm 没有 at 参数')
+  must(jobs.indexOf('if (due == "catch-up")') < jobs.indexOf('val exact = arm(context, job)'),
+    '补跑分支必须在普通 arm 之前')
+})
+
+console.log(fails.length === 0 ? 'check-jobs: 十三节都过' : `check-jobs: ${fails.length} 节没过`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)
