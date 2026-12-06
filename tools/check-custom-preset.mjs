@@ -118,8 +118,7 @@ function insertBlock(source) {
 }
 
 for (const [file, row] of [
-  ['presets/explore/cordis.patch.yml', 'preset-explore'],
-  ['presets/proactive/cordis.patch.yml', 'preset-proactive'],
+  ['presets/agent/cordis.patch.yml', 'preset-agent'],
 ]) {
   const block = insertBlock(await read(file))
   check(`${file} 有那段 insert`, block !== null, true)
@@ -135,8 +134,8 @@ check(
 check(
   'Kotlin 那一侧认的行 id 与随包那几份一致',
   [
-    kotlin.includes('ROW_EXPLORE = "preset-explore"'),
-    kotlin.includes('ROW_PROACTIVE = "preset-proactive"'),
+    kotlin.includes('ROW_AGENT = "preset-agent"'),
+    kotlin.includes('ROW_PROACTIVE_LEGACY = "preset-proactive"'),
     kotlin.includes('ROW_MOBILE = "preset-mobile-use"') === false,
     kotlin.includes('ROW_VIDEO = "preset-video"') === false,
   ],
@@ -144,15 +143,15 @@ check(
 )
 
 check(
-  'Kotlin 那张 PRESET_ROWS 有探索与主动对话那两对 (补声明与报缺哪一份读同一张表)',
-  /val PRESET_ROWS: List<Pair<String, String>> = listOf\(\s*ROW_EXPLORE to "explore",\s*ROW_PROACTIVE to "proactive",\s*\)/.test(kotlin),
+  'Kotlin 那张 PRESET_ROWS 只剩并页后那一对 (老的两行转进 LEGACY_ROWS)',
+  /val PRESET_ROWS: List<Pair<String, String>> = listOf\(\s*ROW_LUWI to "luwi",\s*ROW_AGENT to "agent",\s*\)/.test(kotlin),
   true,
 )
 
 check(
   '下线那两条也在名单里, 而且 ensurePatch 真的按它删 (只停发的话老机器里还看得见)',
   [
-    /val LEGACY_ROWS: List<String> = listOf\("preset-mobile-use", "preset-video"\)/.test(kotlin),
+    /val LEGACY_ROWS: List<String> = listOf\("preset-mobile-use", "preset-video", ROW_EXPLORE, ROW_PROACTIVE_LEGACY\)/.test(kotlin),
     /for \(row in LEGACY_ROWS\) \{/.test(kotlin),
     /patch = withoutRow\(patch, row\)/.test(kotlin),
   ],
@@ -160,9 +159,9 @@ check(
 )
 
 check(
-  '默认预设是 custom、而且注册表那一段只在没有时才追加',
+  '默认预设是 luwi、而且注册表那一段只在没有时才追加',
   [
-    /const val DEFAULT_PRESET = "custom"/.test(kotlin),
+    /const val DEFAULT_PRESET = "luwi"/.test(kotlin),
     /if \(!hasRow\(patch, ROW_REGISTRY\)\) patch = appendBlock\(patch, REGISTRY_ROW\)/.test(kotlin),
   ],
   [true, true],
@@ -177,8 +176,8 @@ check(
   true,
 )
 check(
-  'pack-host 摆探索与主动对话那两份声明到 lw-presets/ 下',
-  /const presets = \['explore', 'proactive'\]/.test(pack) && /lw-presets/.test(pack),
+  'pack-host 摆并页后那一份场预设到 lw-presets/ 下',
+  /const presets = \['luwi', 'agent'\]/.test(pack) && /lw-presets/.test(pack),
   true,
 )
 check(
@@ -223,7 +222,7 @@ if (!treeBuilt) {
 } else {
   const rows = [
     ...moduleNames(await read('presets/custom-mode/package/preset/agent.cordis.yml')),
-    ...moduleNames(insertBlock(await read('presets/explore/cordis.patch.yml')) ?? ''),
+    ...moduleNames(insertBlock(await read('presets/agent/cordis.patch.yml')) ?? ''),
   ]
   const unique = [...new Set(rows)].sort()
   const missing = []

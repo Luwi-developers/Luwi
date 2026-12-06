@@ -87,8 +87,11 @@ internal object CustomPresets {
     /** Luwi 那一份 (2026-11-08): 新会话的默认档, 二代仿真 + 手机操作 */
     private const val ROW_LUWI = "preset-luwi"
 
-    /** 主动对话那一份 (2.8.0 B4-a): 到点自己开一场, 默认只提醒 */
-    private const val ROW_PROACTIVE = "preset-proactive"
+    /** 场预设 (2.8.2 T4): 主动对话与探索并成一份, 两种 mode 同源 */
+    private const val ROW_AGENT = "preset-agent"
+
+    /** 并页之前那两份 (2.8.1 及更早): 留着只为从老机器的 profile 里删掉它们 */
+    private const val ROW_PROACTIVE_LEGACY = "preset-proactive"
 
     /** 酒馆那一份 (2026-10-27): persona 写酒馆协议, 发言走 `tavern_say` */
     private const val ROW_TAVERN = "preset-tavern"
@@ -103,8 +106,7 @@ internal object CustomPresets {
      */
     val PRESET_ROWS: List<Pair<String, String>> = listOf(
         ROW_LUWI to "luwi",
-        ROW_EXPLORE to "explore",
-        ROW_PROACTIVE to "proactive",
+        ROW_AGENT to "agent",
     ) + if (LuwiTavern.enabled) listOf(ROW_TAVERN to "tavern") else emptyList()
 
     /**
@@ -115,7 +117,7 @@ internal object CustomPresets {
      * 东西的第二份。**这里要把它们从老机器的 profile patch 里真正删掉** (只停止随包发的话, 已经装过的
      * 机器里那两段声明还在, 选择器里就永远看得见), 见 [withoutRow]
      */
-    val LEGACY_ROWS: List<String> = listOf("preset-mobile-use", "preset-video") +
+    val LEGACY_ROWS: List<String> = listOf("preset-mobile-use", "preset-video", ROW_EXPLORE, ROW_PROACTIVE_LEGACY) +
         if (LuwiTavern.enabled) emptyList() else listOf(ROW_TAVERN)
 
     /** `link:` 那一条: 相对 profile 目录 (`profiles/web`) 算, 落到的就是耐久副本 [durablePackage] */

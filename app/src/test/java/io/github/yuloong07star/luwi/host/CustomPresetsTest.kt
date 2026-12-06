@@ -16,14 +16,13 @@ import org.junit.Test
  */
 class CustomPresetsTest {
 
-    /** 那张行 id 表: Luwi / 探索 / 主动对话 / 酒馆 (2026-10-18 手机/视频两条预设下线; 2.8.0 B4-a 加主动对话; 2026-11-08 加默认档 luwi) */
+    /** 那张行 id 表: Luwi / 场 / 酒馆 (2.8.2 T4 把主动对话与探索并成 `agent` 一份; 老机器的两行转进 [CustomPresets.LEGACY_ROWS]) */
     @Test
-    fun `随包发的模式预设是主动对话探索与酒馆`() {
+    fun `随包发的模式预设是场与酒馆`() {
         assertEquals(
             listOf(
                 "preset-luwi" to "luwi",
-                "preset-explore" to "explore",
-                "preset-proactive" to "proactive",
+                "preset-agent" to "agent",
                 "preset-tavern" to "tavern",
             ),
             CustomPresets.PRESET_ROWS,
@@ -78,10 +77,14 @@ class CustomPresetsTest {
         assertEquals(listOf(true, false), entries.map { it.bundle })
     }
 
-    /** 下线的两条: 判据是那张名单本身, 别把 id 拼错 (拼错了就删不掉老机器里的那两段) */
+    /** 下线的几条: 判据是那张名单本身, 别把 id 拼错 (拼错了就删不掉老机器里的那几段声明);
+     *  2.8.2 T4 并页之后又多了探索与主动对话那两条, 酒馆那条仍按开关决定, 所以只看前四条 */
     @Test
-    fun `下线那两条就是手机模式与视频模式`() {
-        assertEquals(listOf("preset-mobile-use", "preset-video"), CustomPresets.LEGACY_ROWS)
+    fun `下线那几条就是手机模式 视频模式 探索 主动对话`() {
+        assertEquals(
+            listOf("preset-mobile-use", "preset-video", "preset-explore", "preset-proactive"),
+            CustomPresets.LEGACY_ROWS.take(4),
+        )
     }
 
     /** 删一条顶层条目: 那一整段 (含它缩进的插件行) 都没了, 别的条目与文件头注释原样留着 */

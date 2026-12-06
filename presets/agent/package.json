@@ -1,0 +1,13 @@
+{
+  "name": "@local/dsh-preset-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Luwi local preset: one persona for both modes of a run. talk = wake at the owner's time, read the latest exploration summary / memory / calendar / notifications, then decide whether to speak (what it may do is the owner's three-tier gate). work = explore the phone read-only inside a budget and hand back a structured summary.",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "MIT"
+}
