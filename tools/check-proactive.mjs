@@ -774,6 +774,18 @@ check('面板只显示真读数: 没有 proactiveNext, 改读 nextAt / todaySpok
   !/settings_proactive_next/u.test(await read('app/src/main/res/values-zh/strings.xml')),
 ], [true, true, true, true, true])
 
+/* ── talk 场的工具面是那 23 个 (2.8.2 T7) ─────────────────────────────── */
+
+const talkBlock = host.slice(host.indexOf('const TALK_TOOL_ALLOWLIST'), host.indexOf('const PROACTIVE_SCREEN_DENIED'))
+const talkNames = [...talkBlock.matchAll(/'lw_[a-z_]+'/gu)].map((one) => one[0])
+check('talk 场那张名单在宿主里, 并且正好 23 个工具', [talkBlock !== '', new Set(talkNames).size], [true, 23])
+check('名单里都是 lw_ 开头的工具名', talkNames.every((one) => /^'lw_[a-z_]+'$/u.test(one)), true)
+check('闸的第一道就是 talk 场白名单 (全放开那一档不拦)', [
+  /currentRunMode === 'talk' && proactiveSessionOf\(exec\)/u.test(host),
+  /!TALK_TOOL_ALLOWLIST\.has\(name\) && proactiveActing\(\) !== PROACTIVE_ACTING_FULL/u.test(host),
+  /is outside the \$\{TALK_TOOL_ALLOWLIST\.size\} tools a talk run opens with/u.test(host),
+], [true, true, true])
+
 /* ── 收尾 ─────────────────────────────────────────────────────────────── */
 
 // 自取自清: 临时 home 在 `.lwtmp` 下, 跑完删掉

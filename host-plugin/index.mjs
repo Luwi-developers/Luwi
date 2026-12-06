@@ -17648,6 +17648,25 @@ const PROACTIVE_AUDIT_FILE = 'proactive-act.jsonl'
  * (截图 / 树 / OCR / 等字) + 在屏上动手 (点 / 滑 / 打 / 键 / 手势 / 滚). **以后新加的屏幕类工具,
  * 谁加谁负责把它补进这张表** —— 漏一个就是一条绕过去的路
  */
+/**
+ * talk 场的工具面 = 这 23 个 (2.8.2 T7)
+ *
+ * 聊天场要的是"说一句话, 顺带看一眼", 不是"把整台手机拆了". 表外的工具在
+ * 提醒 / 允许动手两档里一律拒; 全放开那一档照旧不拦 (主人亲手把闸开到底).
+ * 名单里刻意留了 `lw_look` / `lw_ui` / `lw_ocr` / `lw_screenshot` 这几个"看一眼"的,
+ * 因为不看清就没法接话, 而它们在屏闸那边另有约束 (talk 场不碰屏).
+ */
+const TALK_TOOL_ALLOWLIST = new Set([
+  // 说话与表情
+  'lw_say', 'lw_speak', 'lw_sticker', 'lw_voice', 'lw_speech', 'lw_wakeword',
+  // 看与记
+  'lw_files', 'lw_memory', 'lw_wish', 'lw_calendar', 'lw_notifications', 'lw_location',
+  // 场合与人格
+  'lw_router', 'lw_slang', 'lw_persona', 'lw_capabilities',
+  // 看一眼这台手机 (全放开那一档才真正能动)
+  'lw_look', 'lw_ui', 'lw_ocr', 'lw_screenshot', 'lw_lock', 'lw_launch', 'lw_apps',
+])
+
 const PROACTIVE_SCREEN_DENIED = new Set([
   // 管理屏: 建虚拟屏那一条是 13-4 的正面
   'lw_screen', 'lw_screen_create', 'lw_screen_resize', 'lw_screen_rotate', 'lw_screen_release',
@@ -17847,6 +17866,13 @@ function proactiveSessionOf(exec) {
 function proactiveGate(exec) {
   const name = typeof exec?.name === 'string' ? exec.name : ''
   if (name === '') return undefined
+  // T7: talk 场的工具面是那 23 个; 名单外的工具在提醒/允许动手两档里一律拒 (全放开不拦)
+  if (currentRunMode === 'talk' && proactiveSessionOf(exec)
+    && !TALK_TOOL_ALLOWLIST.has(name) && proactiveActing() !== PROACTIVE_ACTING_FULL) {
+    return `refused: ${name} is outside the ${TALK_TOOL_ALLOWLIST.size} tools a talk run opens with -`
+      + ' today the owner only left the speaking side open here. Say it instead, or ask him to'
+      + ' switch this run to the full tier.'
+  }
   const screen = PROACTIVE_SCREEN_DENIED.has(name)
   const act = PROACTIVE_ACT_TABLE.has(name)
   const command = PROACTIVE_COMMAND_DENIED.has(name)
