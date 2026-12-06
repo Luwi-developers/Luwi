@@ -30,6 +30,18 @@ import org.json.JSONObject
  *
  * 健康度三档: `ok` (锚点 6 h 内且 rtt <= 200 ms) / `stale` (7 天内) / `untrusted` (没有锚点, 重启后
  * 没取到, 或超过 7 天) —— untrusted 时 [now] 退回系统钟, 读数带 `[系统钟]`, 不假装可信
+ *
+ * **排程基准是系统钟, 不是 [now]** (2026-12-06 #26, #25 真机读数后补): 规则时刻 ("08:00 提醒") 是墙上
+ * 时刻, 主人看的是系统钟那个表盘; 而 #25 拿可信时间当 `from` 算 nextAt, 再拿 [elapsedFor] 换成 elapsed
+ * 目标 —— 真机上系统钟比 NTP 慢约 985 ms, 于是闹钟比表盘上的 08:00 早响那 985 ms, 到点这一拍两边都记成
+ * 晚了约 975 ms. 现在改成三步:
+ *
+ * 1 规则时刻与 nextAt 按**系统钟**解析 (`from = System.currentTimeMillis()`)
+ * 2 排给系统的 elapsed 目标走 [wallElapsedFor]: `elapsedNow + nextAt - sysNow`, 即"系统钟差快照"
+ * 3 到点 `late` 用系统钟 ([lateOf]), `wake` 仍用单调钟 (`elapsedRealtime - armed`)
+ *
+ * 可信时间就此**退回校验位**: 只喂跳变看门狗 ([watch]) 与健康度 ([health] / [badge]), 不再决定任何
+ * 一拍什么时候响. 用户改时间也不再靠"信任的时间轴"躲, 而是由 `TIME_SET` 广播 + 看门狗重排
  */
 internal object LwTimeBase {
     private const val TAG = "LwTimeBase"
@@ -137,13 +149,53 @@ internal object LwTimeBase {
         return known.baseUtcMs + (delta * (1.0 + known.ppm / 1_000_000.0)).toLong()
     }
 
-    /** 目标 UTC 时刻 -> elapsedRealtime 目标 (常规档闹钟排程用; 与 [at] 严格互逆) */
+    /**
+     * 目标 UTC 时刻 -> elapsedRealtime 目标 (**可信口径**; 与 [at] 严格互逆)
+     *
+     * #26 之后排程不再走这一条 (见 [wallElapsedFor]): 它把时刻当成可信时间轴上的那一刻, 与主人表盘上
+     * 看到的差一个"系统钟差". 留着它是因为 [at] 的往返还要对拍, 读数与排查也要这两把尺子互相比
+     */
     fun elapsedFor(utcMs: Long): Long {
         val current = anchor
             ?: return ticker.elapsedMs() + (utcMs - System.currentTimeMillis())
         val delta = (utcMs - current.baseUtcMs).toDouble() / (1.0 + current.ppm / 1_000_000.0)
         return current.baseElapsedMs + delta.toLong()
     }
+
+    /**
+     * 系统钟差快照: 某一刻的 (系统墙上时间, 单调时钟) 一对读数
+     *
+     * 排程要跨两把尺子: 规则时刻是**系统钟**量出来的墙上时刻, 排给系统的却是 elapsed 目标. 这一对读数
+     * 必须**一起采** (先读墙再读单调, 中间隔着几毫秒就会把差值算错), 采下来之后目标就钉在单调钟上 ——
+     * 之后用户怎么拨系统钟都平移不了它, 要动只能重排 (2026-12-06 #26)
+     */
+    data class WallGap(val sysMs: Long, val elapsedMs: Long) {
+        /** 墙上时刻 -> elapsed 目标: `elapsedNow + (wall - sysNow)` */
+        fun elapsedFor(wallMs: Long): Long = elapsedMs + (wallMs - sysMs)
+
+        /** 反过来: 某个 elapsed 对应哪一刻系统钟 (读数用) */
+        fun wallAt(elapsedMs: Long): Long = sysMs + (elapsedMs - this.elapsedMs)
+    }
+
+    /** 此刻的一对读数 (系统钟 + 单调钟); 单测与读数可以显式传 [sysMs] */
+    fun wallGap(sysMs: Long = System.currentTimeMillis(), elapsedMs: Long = ticker.elapsedMs()): WallGap =
+        WallGap(sysMs, elapsedMs)
+
+    /**
+     * 墙上时刻 -> elapsed 目标 (**排程口径**: 常规档与硬档都走这一条)
+     *
+     * `elapsedNow + nextAt - sysNow`: 距"表盘上那一刻"还有多久, 就按单调钟再走多久. 与 [elapsedFor]
+     * 差的就是系统钟差那一段 —— 985 ms 的系统钟慢, 就是这 985 ms 从 late / wake 里消掉的
+     */
+    fun wallElapsedFor(wallMs: Long, gap: WallGap = wallGap()): Long = gap.elapsedFor(wallMs)
+
+    /**
+     * 到点这一拍的业务迟到: 目标时刻与此刻都按**系统钟**量 (纯函数)
+     *
+     * 与 `wake` (单调钟, `elapsedRealtime - armed`) 分开记: late 大而 wake 小 = 账本本身过期, 不会互相甩锅
+     */
+    fun lateOf(targetMs: Long, sysMs: Long = System.currentTimeMillis()): Long =
+        if (targetMs > 0L) sysMs - targetMs else 0L
 
     /** 当前健康度: ok / stale / untrusted */
     fun health(): String {

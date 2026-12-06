@@ -139,8 +139,8 @@ check('九、三处旧排期都在记账', () => {
 
   // 号码与 then.kind 必须是同一轮算出来的: 不许扫两遍规则
   const engine = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
-  must(/private fun armNearestAlarm\(context: Context, now: Long = LwTimeBase\.now\(\)\) \{/.test(engine),
-    '没有 armNearestAlarm (或 now 不是可信时间)')
+  must(/private fun armNearestAlarm\(context: Context, now: Long = System\.currentTimeMillis\(\)\) \{/.test(engine),
+    '没有 armNearestAlarm (或 now 不是系统钟)')
   must(/val entry = nextAlarmEntry\(now\)/.test(engine), 'armNearestAlarm 里不是只扫一次')
   must(!/armTimeAlarm\(context, nextAlarm\(\)\)/.test(engine), '还有地方拿不到 then.kind 就排闹钟')
 })
@@ -255,20 +255,21 @@ check('十七、升级清旧闹钟', () => {
   must(/LwJobs\.cleanupLegacy\(application\)/.test(engine), '服务起来那口没调 cleanupLegacy')
 })
 
-// 十八、常规档钉在单调时钟上 (T5c 刀二)
+// 十八、常规档钉在单调时钟上 (T5c 刀二), 目标按系统钟差快照换算 (#26)
 check('十八、常规档钉在单调时钟上', () => {
   const hits = (jobs.match(/ELAPSED_REALTIME_WAKEUP/g) ?? []).length
   must(hits >= 2, `ELAPSED_REALTIME_WAKEUP 只出现 ${hits} 次, 常规档两档都要换基准`)
   must(!/RTC_WAKEUP/.test(jobs), 'LwJobs 里还留着 RTC_WAKEUP 的常规档')
-  must(/LwTimeBase\.elapsedFor\(job\.nextAt\)/.test(jobs), '目标时刻没换算成 elapsed')
-  must(/fun reconcile\([\s\S]{0,120}?now: Long = LwTimeBase\.now\(\)/.test(jobs),
-    'reconcile 的默认 now 还是墙上时间')
-  // 三个写者排自己那一行时也拿可信时间
+  must(/LwTimeBase\.wallElapsedFor\(job\.nextAt\)/.test(jobs), '目标时刻没按系统钟差快照换算成 elapsed')
+  must(!/LwTimeBase\.elapsedFor\(job\.nextAt\)/.test(jobs), 'arm 还在用可信口径的 elapsedFor')
+  must(/fun reconcile\([\s\S]{0,160}?now: Long = System\.currentTimeMillis\(\)/.test(jobs),
+    'reconcile 的默认 now 不是系统钟')
+  // 三个写者排自己那一行时也拿系统钟 (nextAt 是墙上时刻)
   for (const file of [
     'app/src/main/java/io/github/yuloong07star/luwi/tool/ProactiveSchedule.kt',
     'app/src/main/java/io/github/yuloong07star/luwi/tool/RouterTick.kt',
   ]) {
-    must(/LwTimeBase\.now\(\)/.test(read(file)), `${file.split('/').pop()} 还是按墙上时间算下一拍`)
+    must(/System\.currentTimeMillis\(\)/.test(read(file)), `${file.split('/').pop()} 还是按可信时间算下一拍`)
   }
 })
 
@@ -334,7 +335,7 @@ check('二十二、到点记 late 与 wake 两笔', () => {
   must(/const val EXTRA_ARMED = "armed"/.test(receiver), '没有 EXTRA_ARMED')
   must(/putExtra\(LwJobsReceiver\.EXTRA_TARGET, job\?\.nextAt \?: 0L\)/.test(jobs), 'pendingOf 没带业务目标时刻')
   must(/putExtra\(LwJobsReceiver\.EXTRA_ARMED, armedElapsed\)/.test(jobs), 'pendingOf 没带实排的 elapsed')
-  must(/val lateByBusiness = if \(target > 0L\) LwTimeBase\.now\(\) - target else 0L/.test(receiver), '没算业务迟到')
+  must(/val lateByBusiness = LwTimeBase\.lateOf\(target\)/.test(receiver), '到点没按系统钟量业务迟到')
   must(/val lateBySystem = if \(armed > 0L\) SystemClock\.elapsedRealtime\(\) - armed else 0L/.test(receiver),
     '没算系统唤醒迟到')
   must(/" late=" \+ lateByBusiness \+ "ms wake=" \+ lateBySystem/.test(receiver), '日志没把两笔分开写')
@@ -342,6 +343,32 @@ check('二十二、到点记 late 与 wake 两笔', () => {
     'clock.json 没记 lateness')
   must(/fun markFired\(context: Context, source: String, id: String, lateMs: Long = 0L\)/.test(jobs),
     'jobs.json 没记 lastLateMs')
+})
+
+// 二十三、排程基准: 系统钟解析 + 系统钟差快照, 可信时间退回校验位 (#26)
+check('二十三、排程基准走系统钟', () => {
+  const base = read('app/src/main/java/io/github/yuloong07star/luwi/time/LwTimeBase.kt')
+  const engine = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
+  const proactive = read('app/src/main/java/io/github/yuloong07star/luwi/tool/ProactiveSchedule.kt')
+  const router = read('app/src/main/java/io/github/yuloong07star/luwi/tool/RouterTick.kt')
+  // 一 规则时刻与 nextAt 按系统钟解析 (三处写者 + reconcile)
+  must(/private fun nextAlarmEntry\(now: Long = System\.currentTimeMillis\(\)\)/.test(engine),
+    '自动指令的 from 不是系统钟')
+  must(/nextAt\(current\.times, System\.currentTimeMillis\(\)\)/.test(proactive),
+    '主动对话的 nextAt 不是系统钟起算')
+  must(/val now = System\.currentTimeMillis\(\)/.test(router), '判断层那一拍不是系统钟起算')
+  // 二 elapsed 目标走系统钟差快照
+  must(/LwTimeBase\.wallElapsedFor\(job\.nextAt\)/.test(jobs), 'arm 没用系统钟差快照')
+  must(/fun wallElapsedFor\(wallMs: Long, gap: WallGap = wallGap\(\)\): Long/.test(base),
+    'wallElapsedFor 签名不带快照')
+  // 三 到点 late 用系统钟, wake 用单调钟
+  must(/lateOf\(target\)/.test(receiver) && /SystemClock\.elapsedRealtime\(\) - armed/.test(receiver),
+    'late / wake 不是两把尺子')
+  must(!/LwTimeBase\.now\(\)/.test(receiver), '接收器里还在拿可信时间量迟到')
+  // 四 可信时间只剩校验位: 看门狗 + 健康度还在, 排程那两处不再读 now()
+  must(/LwTimeBase\.watch\(context\)/.test(engine), '60 秒跳变看门狗没了')
+  must(/fun health\(\): String/.test(base), '健康度没了')
+  must(!/LwTimeBase\.now\(\) - target/.test(jobs + receiver), '排程 / 到点还在拿可信时间量墙上时刻')
 })
 
 console.log(fails.length === 0 ? `check-jobs: ${passed} 节都过` : `check-jobs: ${fails.length} 节没过 (过了 ${passed})`)

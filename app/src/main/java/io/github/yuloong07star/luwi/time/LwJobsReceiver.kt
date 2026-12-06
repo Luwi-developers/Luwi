@@ -13,6 +13,10 @@ import android.os.SystemClock
  *
  * 到点记两笔 (2026-12-06 刀三): `late` 是业务晚了多少 (含补发), `wake` 是系统唤醒晚了多少 ——
  * `wake` 大 = 系统 / Doze / 配额的问题; `late` 大而 `wake` 小 = 账本本身过期, 排查时不会互相甩锅
+ *
+ * 两笔各用一把尺子 (#26): `late` 按**系统钟** (目标时刻也是系统钟解析的墙上时刻), `wake` 按**单调钟**
+ * (`elapsedRealtime - armed`). #25 那版 `late` 用了可信时间, 而目标按系统钟解析, 985 ms 的系统钟差就
+ * 全记进 late 里 —— 读数假, 修起来也跟着找错方向
  */
 internal class LwJobsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -25,7 +29,7 @@ internal class LwJobsReceiver : BroadcastReceiver() {
         Thread({
             try {
                 LwTimeBase.ensure(context)
-                val lateByBusiness = if (target > 0L) LwTimeBase.now() - target else 0L
+                val lateByBusiness = LwTimeBase.lateOf(target)
                 val lateBySystem = if (armed > 0L) SystemClock.elapsedRealtime() - armed else 0L
                 runCatching { LwTimeBase.recordLate(context, lateByBusiness, lateBySystem, source) }
                     .onFailure { android.util.Log.w(TAG, "could not record the lateness: $source/$id", it) }

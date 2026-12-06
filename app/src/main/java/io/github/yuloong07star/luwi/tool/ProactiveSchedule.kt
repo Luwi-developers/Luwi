@@ -296,7 +296,8 @@ internal object ProactiveSchedule {
             runCatching { LwJobs.drop(context, "proactive", "proactive") }
             return
         }
-        val next = nextAt(current.times, LwTimeBase.now())
+        // nextAt 按**系统钟**解析 (#26): 计划里的时刻是表盘上的墙上时刻; 可信时间只做校验位
+        val next = nextAt(current.times, System.currentTimeMillis())
         if (next == null) {
             // 排不出来就不排, 账本上也要收干净
             runCatching { LwJobs.drop(context, "proactive", "proactive") }

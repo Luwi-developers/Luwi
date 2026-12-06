@@ -198,8 +198,12 @@ internal object LwJobs {
      * 常规档 (task / router) 用 `setExactAndAllowWhileIdle`; 没有准点权限就都退
      * `setAndAllowWhileIdle`, 并把 `degraded` 回报给调用方写进读数 (2026-12-06 主人定)
      *
-     * 常规档 **钉在单调时钟上** (`ELAPSED_REALTIME_WAKEUP` + [LwTimeBase.elapsedFor]): 用户改时间、
+     * 常规档 **钉在单调时钟上** (`ELAPSED_REALTIME_WAKEUP` + [LwTimeBase.wallElapsedFor]): 用户改时间、
      * 运营商校时都平移不了它; 硬档只能吃 RTC, 由 `TIME_SET` 广播与 60 秒看门狗两道兜
+     *
+     * 目标怎么换算 (#26): `nextAt` 是**系统钟**量出来的墙上时刻, 用排程那一刻的"系统钟差快照"
+     * (`elapsedNow + nextAt - sysNow`) 换成 elapsed. 不用 [LwTimeBase.elapsedFor]: 那条按可信时间轴算,
+     * 真机上系统钟慢 985 ms 就早响 985 ms, 到点两边都记成晚了 (2026-12-06)
      *
      * 幂等短路: 同源同 id 同 nextAt 同通道已经排过就不再 cancel + set 一遍 —— 系统侧每次 set 都是
      * "撤销 + 重新入队", 在 Doze 边缘反复重排会让系统重新算 defer
@@ -210,7 +214,7 @@ internal object LwJobs {
         val exact = channel == LwClock.RC_HARD || canArmExactly(context)
         val key = job.source + "|" + job.id + "|" + job.nextAt + "|" + channel + "|" + (if (exact) "exact" else "idle")
         if (key == armedKey) return exact
-        val targetElapsed = LwTimeBase.elapsedFor(job.nextAt)
+        val targetElapsed = LwTimeBase.wallElapsedFor(job.nextAt)
         val pending = pendingOf(context, channel, job, targetElapsed)
         val set = runCatching {
             when {
@@ -331,12 +335,13 @@ internal object LwJobs {
      * 对账: 挑下一响排上; 过期的那条按 [whenDue] 处理
      * 回一行读数 (没有账就 null)
      *
-     * `now` 默认取可信时间: 用户把时间往前拨 1 小时, 账上那笔不会瞬间变成"迟到 60 分钟"被 skip 删掉
+     * `now` 默认取**系统钟** (#26): 账上的 `nextAt` 是按系统钟解析出来的墙上时刻, 判过期 / 补发必须用
+     * 同一把尺子. 以前用可信时间, 系统钟慢的那 985 ms 会让一笔刚到点的排期看着"还没到"
      * 整段上锁: 里面会写账本, 而 write 本身不是原子的读改写
      */
     fun reconcile(
         context: Context,
-        now: Long = LwTimeBase.now(),
+        now: Long = System.currentTimeMillis(),
         zone: ZoneId = ZoneId.systemDefault(),
     ): String? = synchronized(gate) { reconcileLocked(context, now, zone) }
 

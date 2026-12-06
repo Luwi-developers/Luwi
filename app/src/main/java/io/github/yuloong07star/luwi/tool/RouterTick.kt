@@ -269,8 +269,8 @@ internal object RouterTick {
             return
         }
         val plan = runCatching { SimSetting.plan(context).wake }.getOrNull()
-        // 下一拍按可信时间算: 系统钟被改过也不会把这一拍推远或拉近
-        val now = LwTimeBase.now()
+        // 下一拍按**系统钟**算 (#26): nextAt 是表盘上的墙上时刻, 排程那一步再换成 elapsed 目标
+        val now = System.currentTimeMillis()
         // 准点那一拍 (2026-11-10): 有事件型检测项就按"开始前 N 分钟"排, 没有就还是 25~55 分钟的随机
         val lead = runCatching { leadFor(context, now) }.getOrDefault(Lead())
         val next = now + gapWithLead(

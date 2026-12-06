@@ -142,4 +142,16 @@ class LwClockTest {
         assertEquals("2026-11-01 01:30", at.format(pattern))
         assertEquals(java.time.ZoneOffset.ofHours(-4), at.offset)
     }
+
+    // 十一、规则时刻是墙上时刻 (#26): from 差一个 985 ms 的系统钟差也排到同一刻
+    @Test
+    fun ruleInstantsAreWallClockInstants() {
+        val eight = at("2026-12-05 08:00")
+        val from = at("2026-12-05 07:30")
+        // 系统钟比可信时间慢 985 ms: from 两种取值都必须排到同一个 08:00
+        assertEquals(eight, LwClock.next("daily", from, zone, minutes = 480)!!)
+        assertEquals(eight, LwClock.next("daily", from - 985L, zone, minutes = 480)!!)
+        // 08:00 之后接上 985 ms 的差, 也只排明天, 不会被拽回今天
+        assertEquals(at("2026-12-06 08:00"), LwClock.next("daily", eight + 985L, zone, minutes = 480)!!)
+    }
 }

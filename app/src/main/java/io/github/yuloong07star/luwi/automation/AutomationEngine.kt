@@ -381,17 +381,20 @@ internal object AutomationEngine {
      *
      * `once` 用一个"往前让 10 分钟"的起点: 刚错过、还在迟到窗口里的那一条也要能补排一次
      * (宿主重启之后闹钟本来就丢过一次, 不让它补排就等于把这一条吞了)
+     *
+     * `now` 默认取**系统钟** (#26): 规则时刻 ("08:00") 是按系统钟那个表盘解析出来的墙上时刻, 拿可信时间
+     * 当 `from` 就会把 nextAt 算偏 985 ms (真机读数), 到点两边都记成晚
      */
-    private fun nextAlarm(now: Long = LwTimeBase.now()): Long? = nextAlarmEntry(now)?.first
+    private fun nextAlarm(now: Long = System.currentTimeMillis()): Long? = nextAlarmEntry(now)?.first
 
     /** 排下一次: 只扫一遍规则, 号码与 `then.kind` 必须是同一轮算出来的 */
-    private fun armNearestAlarm(context: Context, now: Long = LwTimeBase.now()) {
+    private fun armNearestAlarm(context: Context, now: Long = System.currentTimeMillis()) {
         val entry = nextAlarmEntry(now)
         AutomationMonitors.armTimeAlarm(context, entry?.first, entry?.second, entry?.third)
     }
 
     /** 最近那一响的号码 / "到点干什么" / 它的 `when.kind` (没给 then.kind 时按它给默认) */
-    private fun nextAlarmEntry(now: Long = LwTimeBase.now()): Triple<Long, String, String>? =
+    private fun nextAlarmEntry(now: Long = System.currentTimeMillis()): Triple<Long, String, String>? =
         rules.asSequence()
             .filter {
                 val wanted = it.whenKind == "time" || it.whenKind == "once" ||

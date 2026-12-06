@@ -12,7 +12,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 可信时间的六条: 跳变 / 频偏 / 回拨 / 往返 / NTP / DST
+ * 可信时间的八条: 跳变 / 频偏 / 回拨 / 往返 / 系统钟差快照 / 改钟不平移 / NTP / DST
  *
  * 全部是纯函数与注入的 ticker, 不进设备也不碰 Context —— 这样它们能在 `testDebugUnitTest` 里跑
  */
@@ -91,7 +91,46 @@ class LwTimeBaseTest {
         assertEquals(skewed.baseElapsedMs, LwTimeBase.elapsedFor(skewed.baseUtcMs))
     }
 
-    // 五、NTP: 对称往返 / 单边延迟 / 超时与时钟回退
+    // 五、系统钟差快照 (#26): 排给系统的 elapsed 目标仍对应表盘上那一刻
+    @Test
+    fun wallElapsedForKeepsTheWallInstant() {
+        LwTimeBase.seed(anchor)
+        LwTimeBase.useTicker { 500_000L }
+        // 真机读数: 系统钟比可信时间慢 985 ms (可信 1_000_000, 系统 999_015)
+        val sys = 999_015L
+        val target = sys + 180_000L
+        val gap = LwTimeBase.wallGap(sysMs = sys, elapsedMs = 500_000L)
+        val armed = LwTimeBase.wallElapsedFor(target, gap)
+        // 距此刻正好 3 分钟 (墙上口径), 985 ms 一点没漏进去
+        assertEquals(180_000L, armed - 500_000L)
+        // 同一条目标走可信口径会早 985 ms: 这正是 #26 要改掉的那一段
+        assertEquals(179_015L, LwTimeBase.elapsedFor(target) - 500_000L)
+        // 到点这拍: late 按系统钟量 (0), 晚 985 ms 就如实记 985
+        assertEquals(0L, LwTimeBase.lateOf(target, target))
+        assertEquals(985L, LwTimeBase.lateOf(target, target + 985L))
+        assertEquals(0L, LwTimeBase.lateOf(0L, target))
+    }
+
+    // 六、改钟之后已排的那一拍不平移 (#26): 目标钉在快照上, 只有重排才动
+    @Test
+    fun wallBasisArmingDoesNotMoveWhenTheWallChanges() {
+        val gap = LwTimeBase.WallGap(sysMs = 1_000_000L, elapsedMs = 500_000L)
+        val target = 1_060_000L
+        val armed = gap.elapsedFor(target)
+        assertEquals(560_000L, armed)
+        assertEquals(1_060_000L, gap.wallAt(armed))
+        // 快照就是那一对读数: 再采一份同样的快照, 算出来还是同一个目标 (不随时间走)
+        assertEquals(armed, LwTimeBase.WallGap(1_000_000L, 500_000L).elapsedFor(target))
+        // 同样的目标拿"拨快 1 小时之后"的新快照再算, 会落到过去的一刻 —— 所以改钟必须重排, 不能靠旧指标自己走
+        val moved = LwTimeBase.WallGap(sysMs = 1_000_000L + 3_600_000L, elapsedMs = 505_000L)
+        assertTrue(moved.elapsedFor(target) < armed)
+        // 到点这拍: wake 用单调钟 (晚 2 ms 就是 2), late 用系统钟 (被拨快多少就如实记多少)
+        val elapsedAtFire = 560_002L
+        assertEquals(2L, elapsedAtFire - armed)
+        assertEquals(3_595_002L, LwTimeBase.lateOf(target, 4_655_002L))
+    }
+
+    // 七、NTP: 对称往返 / 单边延迟 / 超时与时钟回退
     @Test
     fun ntpOffsetAndDelay() {
         // 对称: offset 0, rtt 200
@@ -117,7 +156,7 @@ class LwTimeBaseTest {
         assertEquals(1_000L, LwNtp.stampAt(buffer, 32))
     }
 
-    // 六、DST: 春季缺失的那一格顺延, 秋季重复的那一格取第一次
+    // 八、DST: 春季缺失的那一格顺延, 秋季重复的那一格取第一次
     @Test
     fun dstGapAndOverlap() {
         val east = ZoneId.of("America/New_York")

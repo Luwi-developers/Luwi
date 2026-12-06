@@ -183,6 +183,26 @@ check('十二、可信时间与 DST 的单测在', () => {
   must(/assertEquals\(0\.0, LwTimeBase\.estimatePpm/.test(baseTest), '样本不足三条那一条不在')
 })
 
+// 十三、排程基准: 系统钟差快照 (#26)
+check('十三、排程基准按系统钟差快照换算', () => {
+  must(/data class WallGap\(val sysMs: Long, val elapsedMs: Long\)/.test(base), '没有系统钟差快照 WallGap')
+  must(/fun elapsedFor\(wallMs: Long\): Long = elapsedMs \+ \(wallMs - sysMs\)/.test(base),
+    '快照换算不是 elapsedNow + (wall - sysNow)')
+  must(/fun wallElapsedFor\(/.test(base), '没有 wallElapsedFor')
+  must(/fun wallGap\(/.test(base), '没有采快照的 wallGap')
+  must(/fun lateOf\(targetMs: Long, sysMs: Long = System\.currentTimeMillis\(\)\): Long/.test(base),
+    'lateOf 不是系统钟口径')
+  // elapsedFor 保留 (可信口径, 与 at 对拍), 只是不再上排程这条路
+  must(/fun elapsedFor\(utcMs: Long\): Long/.test(base), 'elapsedFor 被删了, 可信口径的往返没法对拍')
+  must(/fun wallElapsedForKeepsTheWallInstant\(/.test(baseTest), 'LwTimeBaseTest 缺 wallElapsedForKeepsTheWallInstant')
+  must(/fun wallBasisArmingDoesNotMoveWhenTheWallChanges\(/.test(baseTest),
+    'LwTimeBaseTest 缺 wallBasisArmingDoesNotMoveWhenTheWallChanges')
+  must(/assertEquals\(179_015L, LwTimeBase\.elapsedFor\(target\) - 500_000L\)/.test(baseTest),
+    '没有把可信口径差 985 ms 那一段钉住')
+  must(/assertEquals\(180_000L, armed - 500_000L\)/.test(baseTest), '没有钉住"距此刻正好 3 分钟"')
+  must(/fun ruleInstantsAreWallClockInstants\(/.test(test), 'LwClockTest 缺 ruleInstantsAreWallClockInstants')
+})
+
 console.log(fails.length === 0 ? `check-clock: ${passed} 节都过` : `check-clock: ${fails.length} 节没过 (过了 ${passed})`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)
