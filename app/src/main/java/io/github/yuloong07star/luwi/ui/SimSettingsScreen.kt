@@ -397,7 +397,7 @@ fun SimSettingsDialog(
                                 plan.router.cooldownMs / 60_000,
                             ),
                             value = (plan.router.cooldownMs / 60_000).toInt(),
-                            range = 1..1440,
+                            range = 10..720,
                             unit = stringResource(R.string.settings_sim_unit_minutes),
                             onChange = { plan = plan.copy(router = plan.router.copy(cooldownMs = it * 60_000L)) },
                             onCommit = { commit() },

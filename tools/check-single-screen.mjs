@@ -20,6 +20,12 @@
  */
 
 import { readFileSync } from 'node:fs'
+/** T7: 工具定义搬到 host-plugin/lw/*.mjs, 查说明文字时要一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try { return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n') } catch { return '' }
+}
+
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -170,7 +176,7 @@ check.run(
 // 的机器上解析不到它 —— 以前这里直接抛 ERR_MODULE_NOT_FOUND, **整份判据一条都跑不到** (回执里的读数
 // 于是不可复现)。现在解析不到就跳过"要看 register 结果"的那几条并印出来, 其余照跑
 
-const hostSource = source('../host-plugin/index.mjs')
+const hostSource = source('../host-plugin/index.mjs') + lwText()
 const registered = []
 const ctx = {
   tools: {

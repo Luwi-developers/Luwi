@@ -18,6 +18,15 @@
  */
 
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+
+/** T7: 工具定义搬到了 host-plugin/lw/*.mjs, 判据查「说明里有没有这句」时要把四份一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try {
+    return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n')
+  } catch { return '' }
+}
+
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { fileURLToPath } from 'node:url'
@@ -26,7 +35,7 @@ import * as ledger from '../host-plugin/emotion/ledger.mjs'
 import * as emotion from '../host-plugin/emotion/state.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const host = readFileSync(join(root, 'host-plugin', 'index.mjs'), 'utf8')
+const host = readFileSync(join(root, 'host-plugin', 'index.mjs'), 'utf8') + lwText()
 
 let failures = 0
 let checks = 0
@@ -251,7 +260,7 @@ check('召回预算 0 / 2 / 4 / 6 条', [
 
 check('index.mjs import 了 emotion/state.mjs', /import \* as emotion from '\.\/emotion\/state\.mjs'/u.test(host), true)
 check('人格卡认主动档 (方案 §4.1)', [
-  /const PERSONA_PRESETS = new Set\(\['luwi', 'proactive'\]\)/u.test(host),
+  /const PERSONA_PRESETS = new Set\(\['luwi', 'proactive', 'agent'\]\)/u.test(host),
   /PERSONA_PRESETS\.has\(preset\)/u.test(host),
   /function personaForPreset\(preset, full, core\)/u.test(host),
   /function personaCoreOf\(card\)/u.test(host),
@@ -326,7 +335,7 @@ check('人格卡里有「二之二」那一节 (方案 §4.2)', (() => {
   ]
 })(), [true, true, true, true, true])
 check('主动场预设引用了同一张人格卡 (方案 §10 #15)', (() => {
-  const preset = readFileSync(join(root, 'presets', 'proactive', 'cordis.patch.yml'), 'utf8')
+  const preset = readFileSync(join(root, 'presets', 'agent', 'cordis.patch.yml'), 'utf8')
   return [preset.includes('{{lw_persona}}'), preset.includes('与对话场同一张人格卡')]
 })(), [true, true])
 
@@ -347,9 +356,19 @@ check('主动场预设引用了同一张人格卡 (方案 §10 #15)', (() => {
   writeFileSync(join(stub, 'index.mjs'), 'export const defineTool = (definition) => definition\n', 'utf8')
   mkdirSync(join(loadDir, 'emotion'), { recursive: true })
   copyFileSync(join(root, 'host-plugin', 'index.mjs'), join(loadDir, 'index.mjs'))
+  // T7: 工具定义搬进 lw/*.mjs, 临时树里也得有那四份, 否则 import 当场找不到模块
+  mkdirSync(join(loadDir, 'lw'), { recursive: true })
+  for (const group of ['core', 'screen', 'media', 'feed']) {
+    copyFileSync(join(root, 'host-plugin', 'lw', `${group}.mjs`), join(loadDir, 'lw', `${group}.mjs`))
+  }
+  // 场账 (T2) 也是 index.mjs 的相对 import, 一起拷
+  copyFileSync(join(root, 'host-plugin', 'run-state.mjs'), join(loadDir, 'run-state.mjs'))
   copyFileSync(join(root, 'host-plugin', 'emotion', 'state.mjs'), join(loadDir, 'emotion', 'state.mjs'))
   // 账本那一份也要一起拷 (2026-11-21: index.mjs 多了这一条 import, 漏拷就 import 当场炸)
   copyFileSync(join(root, 'host-plugin', 'emotion', 'ledger.mjs'), join(loadDir, 'emotion', 'ledger.mjs'))
+  // 2.8.2 T2: index.mjs 又多了一条 ./run-state.mjs 的相对 import (2026-12-06 量到),
+  // 漏拷就整个模块 import 当场炸, 所以这里显式列着每一份被 index 引到的同目录文件
+  copyFileSync(join(root, 'host-plugin', 'run-state.mjs'), join(loadDir, 'run-state.mjs'))
   let loaded = null
   let failure = ''
   try {

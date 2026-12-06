@@ -114,6 +114,14 @@ if (!existsSync(tree)) {
   check('保留项还在 (wasm 与 LICENSE 都有)', [wasm > 0, licenses > 0], [true, true])
 }
 
+/* ── 三、插件目录里的开发文档不进包 ─────────────────────────────────────── */
+
+// 2026-12-06 量到: `node_modules/luwi-channel/AGENTS.md` 跟着整目录 copy 进了 host 树, 最后会进 APK。
+// 那次拷贝改成带 filter 的了, 这里钉住它 —— 少一行 filter 就等于往包里多塞一份开发文档。
+check('拷 luwi-channel 的那次 cpSync 挡掉 .md', [
+  /cpSync\(plugin, installed, \{[\s\S]{0,200}?filter: \(source\) => !source\.toLowerCase\(\)\.endsWith\('\.md'\)/u.test(packer),
+], [true])
+
 /* ── 收尾 ─────────────────────────────────────────────────────────────── */
 
 console.log(`\n${checks - failures}/${checks} checks passed`)

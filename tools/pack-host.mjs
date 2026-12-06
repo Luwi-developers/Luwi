@@ -1040,7 +1040,11 @@ console.log(
 // @deepseek-ai/dsh-tools resolves to the same copy the host itself uses
 const plugin = fileURLToPath(new URL('../host-plugin', import.meta.url))
 const installed = join(out, 'node_modules', 'luwi-channel')
-cpSync(plugin, installed, { recursive: true })
+cpSync(plugin, installed, {
+  recursive: true,
+  // 插件目录里的 .md 是给读源码的人看的 (AGENTS.md), 不进 APK: 判据 check-host-slim 会数
+  filter: (source) => !source.toLowerCase().endsWith('.md'),
+})
 console.log(`pack-host: installed the Luwi plugin from ${plugin}`)
 
 // Luwi 自己的 CSS 覆盖层 (2.7.8 批次 4, D8 = b): 与 luwi-channel 同一个拷法 —— 它就是本仓
@@ -1173,7 +1177,7 @@ console.log(`pack-host: installed dsh-custom-mode from ${customMode}`)
  */
 const presetSeed = join(out, 'lw-presets')
 mkdirSync(presetSeed, { recursive: true })
-const presets = ['luwi', 'explore', 'proactive']
+const presets = ['luwi', 'agent']
 if (withTavern) presets.push('tavern')
 for (const name of presets) {
   const source = name === 'tavern'

@@ -24,7 +24,15 @@ import { readFile } from 'node:fs/promises'
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
 
-const plugin = await read('host-plugin/index.mjs')
+// 2.8.2 T7 把工具定义拆进 lw/{core,screen,media,feed}.mjs, 装配还在 index.mjs:
+// 这一份判据要看的是"插件里有什么", 所以读合并源码, 不是只读 index.mjs
+const LW_PARTS = ['core', 'screen', 'media', 'feed']
+async function readHostMerged() {
+  return [await read('host-plugin/index.mjs'), ...(await Promise.all(
+    LW_PARTS.map((part) => read(`host-plugin/lw/${part}.mjs`)),
+  ))].join('\n')
+}
+const plugin = await readHostMerged()
 const packer = await read('tools/pack-host.mjs')
 const overlay = await read('app/src/main/java/io/github/yuloong07star/luwi/host/PluginOverlay.kt')
 const gallery = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/LwGallery.kt')
@@ -186,7 +194,8 @@ check(
   '旧安装里那个裸路径每启一次 host 会被对成 file:// 形态 (只改 name 那一行)',
   [
     rows.includes('fun namedRow(patch: String, rowId: String, name: String)'),
-    rows.includes('if (hasInsertRow(patch, rowId)) namedRow(patch, rowId, name) else withRow(patch, rowId, name, config)'),
+    // 2.8.2 之后改名那一行还要顺手补 config, 判据钉现在这一句 (PluginRows.kt:235)
+    rows.includes('if (hasInsertRow(patch, rowId)) ensuredConfig(namedRow(patch, rowId, name), rowId, config)'),
   ],
   [true, true],
 )

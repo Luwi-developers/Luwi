@@ -343,8 +343,9 @@ internal object ProactiveSchedule {
         }
         // 30 分钟闸 (B4-b ⑥): 自动指令刚说过 / 上一次排期才过 20 分钟, 这一场就不开口
         val lastSpoken = ProactiveGate.lastAt(context)
-        if (!ProactiveGate.open(lastSpoken, now)) {
-            val why = ProactiveGate.blockedReason(lastSpoken, now)
+        val gateGap = ProactiveGate.gapMs(context)
+        if (!ProactiveGate.open(lastSpoken, now, gateGap)) {
+            val why = ProactiveGate.blockedReason(lastSpoken, now, gateGap)
             Log.i(TAG, "the scheduled proactive conversation at $at was skipped: $why")
             save(context, current.copy(last = Last(now, "skipped", why), blocked = Blocked(now, why)))
             return

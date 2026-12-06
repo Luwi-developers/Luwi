@@ -18,7 +18,17 @@
  * 不需要设备, 也不需要 host。用法: node tools/check-interfaces-doc.mjs
  */
 
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+
+/** T7: 工具定义搬到了 host-plugin/lw/*.mjs, 判据查「说明里有没有这句」时要把四份一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try {
+    return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n')
+  } catch { return '' }
+}
+
 
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
@@ -121,7 +131,7 @@ check(
 /* ── 四之二、自动指令的目录: 文档与 AutomationStore 对得上 (2.8.0 #25) ───── */
 
 const automations = await read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationStore.kt')
-const hostPlugin = await read('host-plugin/index.mjs')
+const hostPlugin = await read('host-plugin/index.mjs') + lwText()
 const rulesDir = /const val RULES_DIRECTORY = "([^"]+)"/.exec(automations)?.[1] ?? ''
 const rejectedDir = /const val REJECTED_DIRECTORY = "([^"]+)"/.exec(automations)?.[1] ?? ''
 check(
@@ -185,7 +195,7 @@ check(
 
 const library = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/LwApiVoices.kt')
 const speak = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/LwSpeak.kt')
-const plugin = await read('host-plugin/index.mjs')
+const plugin = await read('host-plugin/index.mjs') + lwText()
 check(
   '音色库文件名只在两处写: 文档与 LwApiVoices',
   [

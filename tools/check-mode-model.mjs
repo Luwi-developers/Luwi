@@ -30,7 +30,15 @@ const bridge = await read('app/src/main/java/io/github/yuloong07star/luwi/channe
 const screen = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt')
 const zh = await read('app/src/main/res/values-zh/strings.xml')
 const en = await read('app/src/main/res/values/strings.xml')
-const host = await read('host-plugin/index.mjs')
+// 2.8.2 T7 把工具定义拆进 lw/{core,screen,media,feed}.mjs, 装配还在 index.mjs:
+// 这一份判据要看的是"插件里有什么", 所以读合并源码, 不是只读 index.mjs
+const LW_PARTS = ['core', 'screen', 'media', 'feed']
+async function readHostMerged() {
+  return [await read('host-plugin/index.mjs'), ...(await Promise.all(
+    LW_PARTS.map((part) => read(`host-plugin/lw/${part}.mjs`)),
+  ))].join('\n')
+}
+const host = await readHostMerged()
 
 let failures = 0
 let checks = 0
@@ -86,7 +94,8 @@ check('宿主读的那两段都逐键校验 (video 那一对 + endpoint 那一�
 
 check('宿主写的目录与应用解析的键一一对应', [
   // 宿主 writeModelCatalog 写的
-  /payload\.items = \(catalog\?\.groups \?\? \[\]\)\.flatMap/u.test(host),
+  /payload\.items = groups\.flatMap/u.test(host) &&
+    /groups = catalog\?\.groups \?\? \[\]/u.test(host),
   /provider: String\(group\.id \?\? ''\)/u.test(host),
   /model: String\(model\.id \?\? ''\)/u.test(host),
   /label: `\$\{group\.name \?\? group\.id\} · \$\{model\.name \?\? model\.id\}`/u.test(host),
@@ -131,10 +140,10 @@ check('十四个字符串键两份 strings.xml 都有且顺序一致', [stringOr
 check('设置页引用的正是这十四个键', MODE_KEYS.map((key) => screen.includes(`R.string.${key}`)), Array(MODE_KEYS.length).fill(true))
 
 check('模型那一行住在「视频模式」那一段里 (2026-10-16 归并)', [
-  // 段名是视频模式, 而且它的 Card 里先 ModeItems 后 LookItems
+  // 段名是视频模式, 而且它的卡片里先 ModeItems 后 LookItems (2.8.0 之后统一用 SettingsPanel 包)
   /"settings_section_look">视频模式</u.test(zh),
   /"settings_section_look">Video mode</u.test(en),
-  /Card \{\n\s+Column \{\n\s+ModeItems\(\)\n\s+LookItems\(\)/u.test(screen),
+  /(?:Card|SettingsPanel) \{\n\s+Column \{\n\s+ModeItems\(\)\n\s+LookItems\(\)/u.test(screen),
   // 单独那段已经撤掉
   !screen.includes('R.string.settings_section_mode'),
 ], [true, true, true, true])
@@ -243,7 +252,7 @@ check('turn/start 那个触发点挂上了, 且只根会话', [
 ], [true, true, true])
 
 check('lw_mode 切换那一路也在 (exec 里, 现取 preDefault)', [
-  /applyModeModelToSession\(hostCtx, session, toVideo \? MODE_VIDEO : MODE_PHONE, preDefault\)/u.test(host),
+  /applyModeModelToSession\(hostCtx(?:Of\(\))?, session, toVideo \? MODE_VIDEO : MODE_PHONE, preDefault\)/u.test(host),
   /defaults\.currentSelection\(\)/u.test(host),
 ], [true, true])
 
@@ -277,8 +286,8 @@ check('同一份读数也落成 lw/mode-model-state.json (量它不必解压缩�
 check('apply() 里挂了 startModeModel', /startModeModel\(ctx\)/u.test(host), true)
 
 check('lw_mode 的 exec 里用的是 hostCtx 不是 ctx (真机踩过 "ctx is not defined")', [
-  /applyModeModelToSession\(hostCtx, session, toVideo \? MODE_VIDEO : MODE_PHONE, preDefault\)/u.test(host),
-  /const defaults = hostCtx\.get\('agentDefaultModel'\)/u.test(host),
+  /applyModeModelToSession\(hostCtx(?:Of\(\))?, session, toVideo \? MODE_VIDEO : MODE_PHONE, preDefault\)/u.test(host),
+  /const defaults = hostCtx(?:Of\(\))?\.get\('agentDefaultModel'\)/u.test(host),
   // 工具那一层的 execute(args, exec) 里不许出现裸的 ctx.get —— 那句话会在运行期抛
   /const preDefault = typeof defaults\?\.currentSelection === 'function'/u.test(host),
 ], [true, true, true])
@@ -300,7 +309,7 @@ check('退出那一刻就还原 (不等它的下一轮 —— 真机上第一句
   /item\.agentAvailable === true && item\.origin !== 'subagent' && !item\.parentSessionId/u.test(host),
   /modeModelState\.sessions\.delete\(sessionId\)/u.test(host),
   // 三个触发点: lw_mode 退出那一路 / 语音命令那一路 / 3 s 轮询里看见"已经不是视频模式"
-  /if \(!toVideo\) \{\n\s+const restored = await restoreModeModelSessions\(hostCtx\)/u.test(host),
+  /if \(!toVideo\) \{\n\s+const restored = await restoreModeModelSessions\(hostCtx(?:Of\(\))?\)/u.test(host),
   /if \(switched && command\.mode === MODE_PHONE\) \{\n\s+await restoreModeModelSessions\(hostCtx\)/u.test(host),
   /modeModelState\.sessions\.size > 0 && activeMode\(\) !== MODE_VIDEO/u.test(host),
 ], Array(7).fill(true))
@@ -345,7 +354,7 @@ check('指纹没变不重写, 失败只记不抛 (它挂在 3 s 轮询上)', [
 
 check('三处触发都挂着 ensureVideoRoute (轮询 / lw_mode 切换 / 开机)', [
   /void ensureVideoRoute\(ctx\)\.catch\(\(\) => \{\}\)/u.test(host),
-  /await ensureVideoRoute\(hostCtx\)/u.test(host),
+  /await ensureVideoRoute\(hostCtx(?:Of\(\))?\)/u.test(host),
   /void ensureVideoRoute\(ctx\)\.catch\(\(error\) => \{\n\s+warn\(ctx, `the custom endpoint was not mounted/u.test(host),
 ], [true, true, true])
 

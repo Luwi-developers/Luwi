@@ -48,10 +48,8 @@
     <string name="settings_menu_feedback_summary">报一个问题, 或者私密说一句</string>
     <string name="settings_menu_funnel">启动记录</string>
     <string name="settings_menu_funnel_summary">五项各自第一次通过的时间, 复制到剪贴板</string>
-    <string name="settings_menu_update">检测更新</string>
     <string name="settings_menu_account">账号</string>
     <string name="settings_menu_account_summary">在浏览器里看账号与服务时长, 签到或购买酒馆时长</string>
-    <string name="settings_menu_about">关于</string>
     <string name="settings_close">关闭</string>
 
     <string name="settings_group_common">常用</string>
@@ -63,12 +61,17 @@
     <string name="settings_section_power_summary">省电的时候关掉什么, 以及怎么让 host 留在后台</string>
     <string name="settings_power_state_idle">没在省电: 唤醒词照旧守着</string>
 
-    <string name="settings_about_title">关于 Luwi</string>
     <string name="settings_about_version">版本 %1$s (%2$d)</string>
-    <string name="settings_about_update">检测更新</string>
-    <string name="settings_about_update_summary">比对 GitHub 上最新那条 Release</string>
     <string name="settings_about_source">更新源</string>
     <string name="settings_about_source_default">用缺省那一条</string>
+    <string name="settings_version_title">版本</string>
+    <string name="settings_version_menu">版本与更新</string>
+    <string name="settings_version_menu_summary">版本 %1$s (%2$d), 点一下查一次</string>
+    <string name="settings_version_badge_idle">未检查</string>
+    <string name="settings_version_badge_checking">检查中</string>
+    <string name="settings_version_badge_latest">已是最新</string>
+    <string name="settings_version_badge_newer">有新版本 %1$s</string>
+    <string name="settings_version_badge_failed">检查失败</string>
 
     <string name="settings_feedback_title">Luwi反馈</string>
     <string name="settings_feedback_kind_issue">公开 issue</string>
@@ -579,6 +582,9 @@
 
     <string name="settings_section_activity">活动</string>
     <string name="settings_section_activity_summary">她自己看看手机, 择时开口</string>
+    <string name="settings_activity_run_today">今天这场 · %1$d 轮 · %2$s</string>
+    <string name="settings_activity_run_talk">聊天</string>
+    <string name="settings_activity_run_work">干活</string>
     <string name="settings_activity_daily">她自己看看手机</string>
     <string name="settings_activity_speak">她什么时候开口</string>
     <string name="settings_activity_knows">她记着你哪些事</string>
@@ -1141,7 +1147,10 @@
 
     <string name="settings_section_plugin">插件</string>
     <string name="settings_section_plugin_summary">装上别人写的包, 给这台手机加能力</string>
-    <string name="settings_plugin_empty">一个插件都没有装。插件落在 %1$s —— 点下面的「装入插件包」收一份进来</string>
+    <string name="settings_plugin_empty">还没有装任何插件</string>
+    <string name="settings_plugin_empty_hint">插件落在 %1$s, 点下面的「装入插件包」收一份进来</string>
+    <string name="settings_plugin_tally">在岗 %1$d · 没接通 %2$d · 停着 %3$d · 需修复 %4$d</string>
+    <string name="settings_plugin_badge_unlinked">没接通</string>
     <string name="settings_plugin_install">装入插件包</string>
     <string name="settings_plugin_install_summary">.lwp 文件或解开的目录</string>
     <string name="settings_plugin_link">从链接装入</string>
@@ -1184,7 +1193,7 @@
     <string name="settings_plugin_trust_signed">已签名</string>
     <string name="settings_plugin_trust_new">新发布者</string>
     <string name="settings_plugin_trust_unsigned">未签名</string>
-    <string name="settings_plugin_summary_line">%1$s · %2$s · 授权 %3$d/%4$d 条能力</string>
+    <string name="settings_plugin_summary_line">%1$s · 授权 %2$d/%3$d 条能力</string>
     <string name="settings_plugin_not_wired">这一版还没接通</string>
     <string name="settings_plugin_enable">启用</string>
     <string name="settings_plugin_disable">停用</string>

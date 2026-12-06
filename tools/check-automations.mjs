@@ -22,10 +22,21 @@
 
 import { readFile } from 'node:fs/promises'
 
+import { toolBlocks } from './lib/tool-blocks.mjs'
+
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
 
-const plugin = await read('host-plugin/index.mjs')
+// 2.8.2 T7 把工具定义拆进 lw/{core,screen,media,feed}.mjs, 装配还在 index.mjs:
+// 这一份判据要看的是"插件里有什么", 所以读合并源码, 不是只读 index.mjs
+const LW_PARTS = ['core', 'screen', 'media', 'feed']
+async function readHostMerged() {
+  return [await read('host-plugin/index.mjs'), ...(await Promise.all(
+    LW_PARTS.map((part) => read(`host-plugin/lw/${part}.mjs`)),
+  ))].join('\n')
+}
+const plugin = await readHostMerged()
+const TOOL_BLOCKS = await toolBlocks()
 const rule = await read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationRule.kt')
 const engine = await read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
 const clock = await read('app/src/main/java/io/github/yuloong07star/luwi/time/LwClock.kt')
@@ -72,11 +83,8 @@ function kotlinNumbers(source, name) {
 
 /** 插件里某个工具的 `enum: [...]` (从工具名那一行往后切到下一个工具) */
 function pluginEnum(toolName) {
-  const start = plugin.indexOf(`'${toolName}',`)
-  if (start < 0) throw new Error(`插件里找不到 ${toolName}`)
-  const rest = plugin.slice(start)
-  const next = rest.indexOf('simpleTool(', 1)
-  const body = next < 0 ? rest : rest.slice(0, next)
+  const body = TOOL_BLOCKS.get(toolName) ?? ''
+  if (body === '') throw new Error(`插件里找不到 ${toolName}`)
   const match = /enum:\s*\[([^\]]*)\]/.exec(body)
   if (match === null) throw new Error(`${toolName} 的参数表里找不到 enum`)
   return [...match[1].matchAll(/'([^']+)'/g)].map((one) => one[1])
@@ -84,11 +92,9 @@ function pluginEnum(toolName) {
 
 /** 插件里某个工具的那一段源码 (从工具名切到下一个工具) */
 function pluginBody(toolName) {
-  const start = plugin.indexOf(`'${toolName}',`)
-  if (start < 0) throw new Error(`插件里找不到 ${toolName}`)
-  const rest = plugin.slice(start)
-  const next = rest.indexOf('simpleTool(', 1)
-  return next < 0 ? rest : rest.slice(0, next)
+  const body = TOOL_BLOCKS.get(toolName) ?? ''
+  if (body === '') throw new Error(`插件里找不到 ${toolName}`)
+  return body
 }
 
 /* ── 一、op 名单 ────────────────────────────────────────────────────────── */
@@ -354,7 +360,7 @@ check('自动指令投递走共享闸, 排期那一侧也走同一个口', [
   /ProactiveGate\.deliver\(context, now, VoiceInbox\.SOURCE_AUTOMATION\)/.test(engine),
   /ProactiveGate\.deliver\(context, System\.currentTimeMillis\(\), VoiceInbox\.SOURCE_PROACTIVE\)/.test(proactive),
   /const val GAP_MINUTES = 30/u.test(gate),
-  /fun open\(lastAt: Long, now: Long\): Boolean/u.test(gate),
+  /fun open\(lastAt: Long, now: Long, gapMs: Long = GAP_MS\): Boolean/u.test(gate),
 ], [true, true, true, true])
 
 /** 手动「立刻跑一次」那一段 (函数体到下一个 4 空格的收尾括号) */

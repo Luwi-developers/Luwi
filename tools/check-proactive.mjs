@@ -10,7 +10,7 @@
  *   3. **主动场固定新开**: `startProactive` 只 `controller.create`, 不查浮标那本账, 不接别的会话
  *   4. **主动场不建虚拟屏** (13-4): 应用那一侧一条建屏的路都不走; 宿主 `startProactive` 也不建屏,
  *      而且主动场的屏幕类工具由 `proactiveScreenGate` 硬拒 —— 这里直接抽那两段纯函数真跑
- *   5. **预设**: `presets/proactive` 的 row id / config.id / order / persona 四步启动顺序 / 权限 /
+ *   5. **预设**: `presets/agent` 的 row id / config.id / order / persona 四步启动顺序 / 权限 /
  *      插件表 (不装 shell 与写文件那几个)
  *   6. **措辞** (#43): 开场第一行只说"她自己想起他" / 「到点」只在禁令那一句里露面 /
  *      缺省开场与应用 `FALLBACK_TEXT` 逐字相同
@@ -43,7 +43,7 @@ function check(name, got, want) {
 }
 
 const host = await read('host-plugin/index.mjs')
-const preset = await read('presets/proactive/cordis.patch.yml')
+const preset = await read('presets/agent/cordis.patch.yml')
 const schedule = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/ProactiveSchedule.kt')
 const gateKotlin = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/ProactiveGate.kt')
 const engine = await read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
@@ -69,7 +69,7 @@ const api = new Function(
   'readFileSync', 'statSync', 'appendFile',
   `${section}\nreturn { proactiveStartLine, proactiveGate, proactiveScreenGate, proactiveActingRefusal,`
     + ' proactiveScreenRefusal, proactiveSessionOf, proactiveActing, proactiveActingFrom,'
-    + ' proactiveActingLabel, proactiveActingCache, proactiveRun, PROACTIVE_PRESET,'
+    + ' proactiveActingLabel, proactiveActingCache, proactiveRun, AGENT_PRESET,'
     + ' PROACTIVE_SCREEN_DENIED, PROACTIVE_ACT_TABLE, PROACTIVE_COMMAND_DENIED,'
     + ' PROACTIVE_ACTING_REMIND, PROACTIVE_ACTING_ACT, PROACTIVE_ACTING_FULL,'
     + ' PROACTIVE_ACTING_TIERS, PROACTIVE_ACTING_CACHE_MS, PROACTIVE_AUDIT_FILE,'
@@ -165,7 +165,7 @@ check('30 分钟闸是一笔单独的账 (proactive-gate.json)', [
   /const val GAP_MINUTES = 30/u.test(gateKotlin),
   /const val GAP_MS = GAP_MINUTES \* 60_000L/u.test(gateKotlin),
   /const val FILE = "proactive-gate\.json"/u.test(gateKotlin),
-  /fun open\(lastAt: Long, now: Long\): Boolean/u.test(gateKotlin),
+  /fun open\(lastAt: Long, now: Long, gapMs: Long = GAP_MS\): Boolean/u.test(gateKotlin),
 ], [true, true, true, true])
 
 check('闸跨两个来源: 自动指令与主动排期走同一个投递口', [
@@ -205,7 +205,7 @@ check('静默窗口走统一接口 (QuietHours, 缺省 23:00-07:00, 同一个解
 ], [true, true, true, true])
 
 check('30 分钟闸挡住时也记 skipped 与那一句读数', [
-  /ProactiveGate\.blockedReason\(lastSpoken, now\)/u.test(schedule),
+  /ProactiveGate\.blockedReason\(lastSpoken, now, gateGap\)/u.test(schedule),
   /is ProactiveGate\.Outcome\.Blocked ->/u.test(schedule),
   /上一条主动投递才/.test(gateKotlin),
 ], [true, true, true])
@@ -266,8 +266,8 @@ check('每一次都 controller.create (固定新开)', [
   /openBallConversation/u.test(startBody) === false,
 ], [true, true, true, true])
 check('开场用 proactive 预设, 解析不了退 standard 并说明原因', [
-  /PROACTIVE_PRESET = 'proactive'/u.test(section),
-  /presets\.resolve\(PROACTIVE_PRESET\)/u.test(section),
+  /AGENT_PRESET = 'agent'/u.test(section),
+  /presets\.resolve\(AGENT_PRESET\)/u.test(section),
   /fell back to standard/u.test(section),
   /agentPreset: preset\.id/u.test(startBody) || /agentPreset: presetId/u.test(startBody),
 ], [true, true, true, true])
@@ -392,12 +392,12 @@ check('三张表都在 (A 屏 / B 写动 / C 命令)', [
   // 21 + lw_script (2.8.1 #54: 它跑的步骤就是那一排屏上动手的工具) = 22
   api.PROACTIVE_SCREEN_DENIED.size,
   // 23 + lw_persona (2026-11-10) + lw_forge (2.8.1 工坊) + lw_memory (2026-11-20 方案 §6.2)
-  // - lw_notify (2026-11-28 下线: 通知只有一个来源) = 25
+  // - lw_notify (2026-11-28 下线: 通知只有一个来源) + lw_bili (2026-12-06 #224 只读五 op) = 26
   api.PROACTIVE_ACT_TABLE.size,
   api.PROACTIVE_COMMAND_DENIED.has('lw_linux'),
   api.PROACTIVE_COMMAND_DENIED.has('bash'),
   api.PROACTIVE_COMMAND_DENIED.has('pwsh'),
-], [22, 25, true, true, true])
+], [22, 26, true, true, true])
 check('lw_memory 只放读那一面 (缺省那一档只能想, 不能记)', [
   api.PROACTIVE_ACT_TABLE.has('lw_memory'),
   [...(api.PROACTIVE_ACT_TABLE.get('lw_memory') ?? [])].sort(),
@@ -629,10 +629,10 @@ function pluginRows(block) {
 
 const proactiveBlock = insertBlock(preset)
 check('预设文件有那段 insert', proactiveBlock.startsWith('- insert:'), true)
-check('行 id 是 preset-proactive', proactiveBlock.includes('- id: preset-proactive'), true)
-check('config.id 是 proactive', /\n {8}id: proactive\n/u.test(proactiveBlock), true)
-check('显示名就是主动对话', proactiveBlock.includes('name: 主动对话'), true)
-check('order 是 8', /\n {8}order: 8\n/u.test(proactiveBlock), true)
+check('行 id 是 preset-agent (2.8.2 T4 并页)', proactiveBlock.includes('- id: preset-agent'), true)
+check('config.id 是 agent', /\n {8}id: agent\n/u.test(proactiveBlock), true)
+check('显示名就是场 (talk/work 两种 mode 同源)', proactiveBlock.includes('name: 场'), true)
+check('order 是 7', /\n {8}order: 7\n/u.test(proactiveBlock), true)
 
 const persona = proactiveBlock.slice(proactiveBlock.indexOf('prefix: |-'), proactiveBlock.indexOf('suffix: |-'))
 const needed = (phrase) => check(`persona 里有「${phrase}」`, persona.includes(phrase), true)
@@ -703,28 +703,34 @@ check('预设里装了 persona / agent-instructions / 只读检索 / compaction'
   rows.includes('tool-fs-search'),
   rows.includes('compaction'),
 ], [true, true, true, true])
-check('预设里不装 shell / 写文件 / 子代理 / web 那几行 (默认只提醒)', [
+// 2.8.2 T4 并页之后, 这两档共用一套工具面 (work 要这些), "talk 只提醒" 不再靠"少装几行"实现,
+// 而是靠宿主那三张硬闸 (proactiveGate / proactiveScreenGate / proactiveActing) —— 所以这里钉的是
+// "工具面给全了, 而闸仍在", 免得有人把限制改回"删插件"
+check('并页后工具面给全 (work 要干活), 限制改由宿主硬闸承担', [
   ['tool-bash', 'tool-pwsh', 'tool-fs', 'tool-jobs', 'tool-web', 'delegation', 'planning']
-    .filter((name) => rows.includes(name)),
-], [[]])
-check('package.json 指向同一份 patch', JSON.parse(await read('presets/proactive/package.json'))
+    .filter((name) => rows.includes(name)).length,
+  /function proactiveGate\(/u.test(host),
+  /function proactiveScreenGate\(/u.test(host),
+], [7, true, true])
+check('package.json 指向同一份 patch', JSON.parse(await read('presets/agent/package.json'))
   .dsh.bundle.patch, './cordis.patch.yml')
 check('README 写了四步启动顺序与"不建虚拟屏"', [
-  (await read('presets/proactive/README.md')).includes('最新探索摘要'),
-  (await read('presets/proactive/README.md')).includes('不建虚拟屏'),
+  (await read('presets/agent/README.md')).includes('最新探索摘要'),
+  (await read('presets/agent/README.md')).includes('不建虚拟屏'),
 ], [true, true])
 
 /* ── 六、落位 ─────────────────────────────────────────────────────────── */
 
-check('pack-host 摆的 preset 表里有主动对话 (与 luwi / explore 同一批)', [
-  /const presets = \[[^\]]*'proactive'/u.test(pack),
-  /const presets = \[[^\]]*'explore'/u.test(pack),
-], [true, true])
-check('Kotlin 那张 PRESET_ROWS 有主动对话那一对', [
-  /ROW_PROACTIVE = "preset-proactive"/u.test(custom),
-  /ROW_PROACTIVE to "proactive"/u.test(custom),
-], [true, true])
-check('单测钉着这张表里的主动对话那一行', /"preset-proactive" to "proactive"/u.test(customTest), true)
+check('pack-host 摆的 preset 表里只剩并页后那一份场预设 (2.8.2 T4)', [
+  /const presets = \[[^\]]*'agent'/u.test(pack),
+  /const presets = \[[^\]]*'proactive'/u.test(pack) || /const presets = \[[^\]]*'explore'/u.test(pack),
+], [true, false])
+check('Kotlin 那张 PRESET_ROWS 有场那一对 (老的两行只留在 LEGACY_ROWS)', [
+  /ROW_AGENT = "preset-agent"/u.test(custom),
+  /ROW_AGENT to "agent"/u.test(custom),
+  /LEGACY_ROWS: List<String> = listOf\([^)]*ROW_PROACTIVE_LEGACY/u.test(custom),
+], [true, true, true])
+check('单测钉着这张表里的场那一行', /"preset-agent" to "agent"/u.test(customTest), true)
 check('tools/README 列了这个判据', /check-proactive\.mjs/u.test(toolsReadme), true)
 
 /* ── 七、主动对话复活 (2026-11-28, R10) ─────────────────────────────────── */

@@ -17,6 +17,12 @@
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+/** T7: 工具定义搬到 host-plugin/lw/*.mjs, 查说明文字时要一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try { return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n') } catch { return '' }
+}
+
 import { register } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -316,7 +322,7 @@ check(
   '纪律反着写的时候, 模型会每个动作之后都拍一张 —— 那才是钱花掉的地方',
 )
 
-const hostIndex = source('../host-plugin/index.mjs')
+const hostIndex = source('../host-plugin/index.mjs') + lwText()
 check(
   '工具侧两处都读: 顶层 digest 优先, 退回 shots[0].digest',
   /const digestOfAnswer/u.test(hostIndex)

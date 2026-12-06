@@ -48,10 +48,8 @@
     <string name="settings_menu_feedback_summary">Report a problem, or say something privately</string>
     <string name="settings_menu_funnel">Startup record</string>
     <string name="settings_menu_funnel_summary">When each of the five checks first passed, copied to the clipboard</string>
-    <string name="settings_menu_update">Check for updates</string>
     <string name="settings_menu_account">Account</string>
     <string name="settings_menu_account_summary">Opens the website account page: service days, check in or buy tavern days</string>
-    <string name="settings_menu_about">About</string>
     <string name="settings_close">Close</string>
 
     <string name="settings_group_common">Everyday</string>
@@ -63,12 +61,17 @@
     <string name="settings_section_power_summary">What gets switched off to save power, and how the host stays in the background</string>
     <string name="settings_power_state_idle">Not saving power: the wake word keeps listening</string>
 
-    <string name="settings_about_title">About Luwi</string>
     <string name="settings_about_version">Version %1$s (%2$d)</string>
-    <string name="settings_about_update">Check for updates</string>
-    <string name="settings_about_update_summary">Compares against the newest Release on GitHub</string>
     <string name="settings_about_source">Update source</string>
     <string name="settings_about_source_default">The built-in one</string>
+    <string name="settings_version_title">Version</string>
+    <string name="settings_version_menu">Version &amp; updates</string>
+    <string name="settings_version_menu_summary">Version %1$s (%2$d), tap to check once</string>
+    <string name="settings_version_badge_idle">Not checked</string>
+    <string name="settings_version_badge_checking">Checking</string>
+    <string name="settings_version_badge_latest">Up to date</string>
+    <string name="settings_version_badge_newer">%1$s available</string>
+    <string name="settings_version_badge_failed">Check failed</string>
 
     <string name="settings_feedback_title">Luwi feedback</string>
     <string name="settings_feedback_kind_issue">Public issue</string>
@@ -580,6 +583,9 @@
 
     <string name="settings_section_activity">Activity</string>
     <string name="settings_section_activity_summary">She looks around daily, speaks when it fits</string>
+    <string name="settings_activity_run_today">Today\'s run · %1$d turn(s) · %2$s</string>
+    <string name="settings_activity_run_talk">talk</string>
+    <string name="settings_activity_run_work">work</string>
     <string name="settings_activity_daily">What she looks at on her own</string>
     <string name="settings_activity_speak">When she speaks up</string>
     <string name="settings_activity_knows">What she remembers about you</string>
@@ -1142,7 +1148,10 @@
 
     <string name="settings_section_plugin">Plugins</string>
     <string name="settings_section_plugin_summary">Packages other people wrote, adding abilities to this phone</string>
-    <string name="settings_plugin_empty">No plugin is installed. Plugins live in %1$s - tap \"Load a plugin package\" below to put one there</string>
+    <string name="settings_plugin_empty">No plugin is installed yet</string>
+    <string name="settings_plugin_empty_hint">Plugins live in %1$s - tap \"Load a plugin package\" below to put one there</string>
+    <string name="settings_plugin_tally">%1$d working · %2$d unreached · %3$d stopped · %4$d broken</string>
+    <string name="settings_plugin_badge_unlinked">unreached</string>
     <string name="settings_plugin_install">Load a plugin package</string>
     <string name="settings_plugin_install_summary">A .lwp file or an unpacked folder</string>
     <string name="settings_plugin_link">Install from a link</string>
@@ -1185,7 +1194,7 @@
     <string name="settings_plugin_trust_signed">signed</string>
     <string name="settings_plugin_trust_new">new publisher</string>
     <string name="settings_plugin_trust_unsigned">unsigned</string>
-    <string name="settings_plugin_summary_line">%1$s · %2$s · %3$d of %4$d capabilities allowed</string>
+    <string name="settings_plugin_summary_line">%1$s · %2$d of %3$d capabilities allowed</string>
     <string name="settings_plugin_not_wired">this build does not implement it yet</string>
     <string name="settings_plugin_enable">Enable it</string>
     <string name="settings_plugin_disable">Stop it</string>

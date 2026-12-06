@@ -48,6 +48,9 @@ internal object SimSetting {
     /** 两个 gap 的范围: 一分钟到六小时 (桥接那边是 60 s ~ 无限, 这里给一个能用的上界) */
     val GAP_RANGE = 60_000L..21_600_000L
 
+    /** 主动开口的冷却: 十分钟起、十二小时封顶 (2.8.2 T3: 下限 10, 没有"关掉"这一档) */
+    val COOLDOWN_RANGE = 600_000L..43_200_000L
+
     /** 沉睡前观察的范围: 0 ~ 一小时 */
     val PRE_SLEEP_RANGE = 0L..3_600_000L
 
@@ -343,7 +346,7 @@ internal object SimSetting {
                 longGapMaxMs = send.long("longGapMaxMs", Default.LONG_GAP_MAX_MS, BURST_GAP_RANGE),
             ),
             router = Router(
-                cooldownMs = router.long("cooldownMs", Default.COOLDOWN_MS, 60_000L..86_400_000L),
+                cooldownMs = router.long("cooldownMs", Default.COOLDOWN_MS, COOLDOWN_RANGE),
                 chatChance = router.float("chatChance", Default.CHAT_CHANCE, 0f..1f),
                 chatChanceStep = router.float("chatChanceStep", Default.CHAT_CHANCE_STEP, 0f..1f),
                 chatAfterMs = router.long("chatAfterMs", Default.CHAT_AFTER_MS, 60_000L..172_800_000L),

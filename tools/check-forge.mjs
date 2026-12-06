@@ -48,7 +48,15 @@ const OPS = [
   'build', 'install', 'screen', 'preview', 'back', 'roots',
 ]
 
-const host = await read('host-plugin/index.mjs')
+// 2.8.2 T7 把工具定义拆进 lw/{core,screen,media,feed}.mjs, 装配还在 index.mjs:
+// 这一份判据要看的是"插件里有什么", 所以读合并源码, 不是只读 index.mjs
+const LW_PARTS = ['core', 'screen', 'media', 'feed']
+async function readHostMerged() {
+  return [await read('host-plugin/index.mjs'), ...(await Promise.all(
+    LW_PARTS.map((part) => read(`host-plugin/lw/${part}.mjs`)),
+  ))].join('\n')
+}
+const host = await readHostMerged()
 const forgeDispatch = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/LwForge.kt')
 const plan = await read('app/src/main/java/io/github/yuloong07star/luwi/forge/ForgePlan.kt')
 const build = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/LwForgeBuild.kt')
