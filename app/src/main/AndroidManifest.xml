@@ -352,29 +352,12 @@
             android:exported="true"
             android:multiprocess="false" />
 
-        <!-- 自动指令那条「到点」的条件: 排一个闹钟, 到点由系统把这一条广播送回来 (2.5.0 批次 8)。
-             exported=false —— 只有本应用自己的 PendingIntent 叫得动它; 系统在应用进程不在时也会把
-             进程拉起来送这一条, 所以"到点"不会因为进程被回收而丢。重启之后监测随 host 服务一起等
-             主人打开应用, 这一版不做开机自启 —— 清单里那条 RECEIVE_BOOT_COMPLETED 只给桌面组件
-             补授权用 (见 WidgetRegrant), 与监测无关 -->
-        <receiver
-            android:name=".automation.AutomationAlarmReceiver"
-            android:exported="false" />
+        <!-- 三条旧闹钟接收器 (自动化 41 / 主动对话 43 / 判断层 44) 随 T5 第六刀一起删掉:
+             现在全仓只有下面这一个到点入口, 谁排、排几点都由 time/LwJobs 的账本决定 -->
 
-        <!-- 探索**没有**闹钟 (2026-11-21 起): 它由判断层挑时机开, 应用这一侧不排任何时刻 —— 原来那个
-              requestCode 42 的接收器已随排期一起删掉 -->
-
-        <!-- 主动对话的排期 (2.8.0 B4-a): 一天几个时刻, 到点读 proactive-card.md 写一行收件箱。
-             与自动化那个闹钟分开一个 requestCode (43 对 41), 两个互不覆盖; exported=false 的
-             理由与上一条相同 -->
+        <!-- 唯一的排程者: 账本里最近那一响落到这里; 只可能被本应用的 PendingIntent 叫到 -->
         <receiver
-            android:name=".tool.ProactiveAlarmReceiver"
-            android:exported="false" />
-
-        <!-- 判断层的唤醒 (2026-11-07): 25~55 分钟不定时投一行 source:"router", 说"该看一眼了"。
-             要不要开口由宿主那侧判 (见 host-plugin 的 judgeRouter), 缺省关着 -->
-        <receiver
-            android:name=".tool.RouterTickReceiver"
+            android:name=".time.LwJobsReceiver"
             android:exported="false" />
 
         <!-- 桌面组件那两个槽 (插件方案 v2 的 3.1): 组件由**主 APK**声明, 插件只往里填内容 ——

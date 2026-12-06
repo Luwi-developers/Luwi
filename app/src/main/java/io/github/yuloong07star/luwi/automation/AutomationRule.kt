@@ -1,5 +1,6 @@
 package io.github.yuloong07star.luwi.automation
 
+import io.github.yuloong07star.luwi.time.LwClock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -733,29 +734,15 @@ internal object AutomationRule {
     }
 
     /** 从 [from] 之后最近一次"每天的 [minutes] 那个时刻" (周几可选); 排不出来就是 null */
-    private fun nextTimeAt(minutes: Int, days: List<Int>, from: Long, zone: ZoneId): Long? {
-        val today = Instant.ofEpochMilli(from).atZone(zone).toLocalDate()
-        for (step in 0..8) {
-            val date = today.plusDays(step.toLong())
-            if (days.isNotEmpty() && date.dayOfWeek.value !in days) continue
-            val at = date.atStartOfDay(zone)
-                .plusMinutes(minutes.toLong())
-                .toInstant()
-                .toEpochMilli()
-            if (at > from) return at
+    private fun nextTimeAt(minutes: Int, days: List<Int>, from: Long, zone: ZoneId): Long? =
+        if (days.isEmpty()) {
+            LwClock.next("daily", from, zone, minutes = minutes)
+        } else {
+            LwClock.next("weekly", from, zone, minutes = minutes, days = days)
         }
-        return null
-    }
 
-    /** `07:30` / `7:30` -> 450; 认不出来就是 null */
-    fun minutesOf(text: String): Int? {
-        val pieces = text.trim().replace('：', ':').split(':')
-        if (pieces.size != 2) return null
-        val hour = pieces[0].trim().toIntOrNull() ?: return null
-        val minute = pieces[1].trim().toIntOrNull() ?: return null
-        if (hour !in 0..23 || minute !in 0..59) return null
-        return hour * 60 + minute
-    }
+    /** `07:30` / `7:30` -> 450; 认不出来就是 null (实现只有一份, 在 LwClock) */
+    fun minutesOf(text: String): Int? = LwClock.minutesOf(text)
 
     /**
      * 一个带时区的 ISO 8601 时刻 -> epoch 毫秒; 认不出来就是 null
@@ -763,8 +750,7 @@ internal object AutomationRule {
      * **必须带时区** (`Z` 或 `+08:00`): 不带时区的本机时刻不能当绝对时刻用, 所以 `LocalDateTime` 那条
      * 路不收 (校验那一层会把它当"没写时区"拒掉)
      */
-    fun momentOf(text: String): Long? =
-        runCatching { OffsetDateTime.parse(text.trim()).toInstant().toEpochMilli() }.getOrNull()
+    fun momentOf(text: String): Long? = LwClock.momentOf(text)
 
     /** epoch 毫秒 -> `2026-10-18 21:30` (设置页那一行与 `summary` 都用它) */
     fun formatMoment(at: Long, zone: ZoneId): String =

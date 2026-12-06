@@ -1,8 +1,7 @@
 package io.github.yuloong07star.luwi.automation
 
+import io.github.yuloong07star.luwi.time.LwJobs
 import android.Manifest
-import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -283,38 +282,22 @@ internal object AutomationMonitors {
     /**
      * 排下一次闹钟: **`time` 与 `once` 共用, 只排最近的那一个**
      *
-     * 精确优先 (`setExactAndAllowWhileIdle`); 主人没给"闹钟和提醒"那条特殊访问时退
-     * `setAndAllowWhileIdle` —— 它也会响, 只是可能晚几分钟, 而这件事要说得出来 ([describe])
+     * 准点优先; 主人没给"闹钟和提醒"那条特殊访问时退到不精确那一档 (排队都在 LwJobs 里, 这里只写账)
+     * 不精确那一档 —— 它也会响, 只是可能晚几分钟, 而这件事要说得出来 ([describe])
      */
-    fun armTimeAlarm(context: Context, at: Long?) {
-        val manager = context.getSystemService(AlarmManager::class.java) ?: return
-        val pending = alarmIntent(context)
+    fun armTimeAlarm(context: Context, at: Long?, thenKind: String? = null) {
+        // T5 第六刀: 这一层不再排闹钟, 只写账; 排哪一响由 LwJobs 一个人决定
+        alarmAt = at ?: 0L
+        alarmExact = runCatching { LwJobs.canArmExactly(context) }.getOrDefault(false)
         if (at == null) {
-            if (alarmAt != 0L) manager.cancel(pending)
-            alarmAt = 0L
+            runCatching { LwJobs.drop(context, "automation", "time") }
+                .onFailure { Log.w(TAG, "could not drop the time alarm", it) }
             return
         }
-        if (at == alarmAt) return
-        val exact = runCatching { manager.canScheduleExactAlarms() }.getOrDefault(false)
-        runCatching {
-            if (exact) {
-                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
-            } else {
-                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
-            }
-        }.onFailure { Log.w(TAG, "could not arm the alarm", it) }
-        alarmAt = at
-        alarmExact = exact
+        // 不知道是提醒还是任务时按 task 记 —— 宁可少一条硬档, 也不要把任务写成硬档
+        runCatching { LwJobs.upsert(context, "automation", "time", at, thenKind ?: "task") }
+            .onFailure { Log.w(TAG, "could not record the time alarm", it) }
     }
-
-    private fun alarmIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
-        context,
-        ALARM_REQUEST,
-        Intent(context, AutomationAlarmReceiver::class.java),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
-
-    private const val ALARM_REQUEST = 41
 
     /** 全都摘掉 (服务停掉时) */
     fun stopAll() {
@@ -461,20 +444,3 @@ internal object AutomationMonitors {
     }
 }
 
-/**
- * `time` / `once` 条件那个闹钟收到的广播
- *
- * 清单里声明、`exported=false`: 它只可能被本应用自己的 `PendingIntent` 叫到, 而系统在应用进程不在
- * 的时候也会把进程拉起来送这一条 (与"动态注册的接收器只在进程活着时收得到"相比, 这一条不会丢)
- *
- * 一次性那条与时间那条共用这个闹钟, 所以两边各判各的 (按 kind 过滤)
- */
-class AutomationAlarmReceiver : android.content.BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent?) {
-        AutomationEngine.ensure(context)
-        AutomationEngine.onTime(context)
-        AutomationEngine.onOnce(context)
-        // 响过之后要重排下一次: 这一次的账已经记完, 规则没变也要把闹钟往前挪
-        AutomationEngine.invalidate()
-    }
-}

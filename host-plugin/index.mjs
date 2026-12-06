@@ -11152,12 +11152,52 @@ async function writeRouterNextAt(next, patch = {}) {
 }
 
 /**
+ * 这一刻该不该由宿主自己拍 (2026-12-05 T5 第七刀)
+ *
+ * 装了壳的安卓上, `router/tick` 已经由应用的 `LwJobs` 用 `setAlarmClock` 排好, 到点再叫宿主;
+ * 这里若也开一条 `setTimeout` 链, 同一件事就排了两次 —— 主人会听见两拍。桌面上 (没有壳) 才轮到
+ * 这里自己拍。
+ */
+function deviceShellOwnsClock() {
+  // 2026-12-06 主人定: 让位前先看账 —— 「装在安卓上」不等于「壳真的把 router/tick 排上了」
+  // 壳没排上 (旧壳 / 账本坏 / 权限被撤) 时宿主照旧自己拍, 不许两边都不动
+  if (process.platform !== 'android') return false
+  const forced = String(process.env.LW_HOST_CLOCK ?? '').trim() // '1' 宿主自己拍 / '0' 让位 / 空 = 看账
+  if (forced === '1') return false
+  if (forced === '0') return true
+  return shellHasLiveTick()
+}
+
+/** 账本里有没有一条还活着的 router/tick (5 分钟内排过, 或还没到点) */
+function shellHasLiveTick() {
+  try {
+    const home = process.env.DSH_HOME
+    if (!home) return false
+    const raw = readFileSync(join(home, 'lw', 'jobs.json'), 'utf8')
+    const rows = JSON.parse(raw)?.jobs ?? []
+    const now = Date.now()
+    return rows.some(
+      (one) => one?.source === 'router' && Number(one.nextAt) > now - 5 * 60_000,
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
  * 判断层的节拍器: 开一次 `setTimeout` 链, 到点直接 `routerTick` (不再绕收件箱)
  *
  * 三种等待: 关着 → 60 s 后再看; 没排过 / 已过期 → 立刻一拍; 还没到 → 等到那一刻.
  * 任何一拍失败都按 gap 继续排 (一次投不出去不该把节拍停掉)
+ *
+ * 只在没有壳的机器上这么做; 壳里那一侧排了 (见 [deviceShellOwnsClock])。
  */
 function startProactiveClock(ctx) {
+  // 第一句就让位: 不 set 定时器, 也不掷 gap —— 到点由应用那条闹钟叫醒宿主
+  if (deviceShellOwnsClock()) {
+    console.log('luwi-channel: the judgement clock stands down (the app shell owns router/tick)')
+    return
+  }
   let disposed = false
   let timer = null
   const clear = () => {

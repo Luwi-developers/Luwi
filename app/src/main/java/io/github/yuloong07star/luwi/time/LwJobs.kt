@@ -1,0 +1,321 @@
+package io.github.yuloong07star.luwi.time
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.util.Log
+import io.github.yuloong07star.luwi.host.DshHost
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 唯一的排程者: 全仓只有一个地方碰 AlarmManager
+ *
+ * 之前是自动指令 (41) / 探索 (42) / 主动对话 (43) / 判断层 (44) 四个号码各自排表, 谁也不知道
+ * 别人什么时候响. 现在只有一本 `jobs.json`, 取最近的那个, 按 `then.kind` 决定 45 还是 41
+ *
+ * 约定: 账本有三个写者 (自动指令 / 主动对话排期 / 判断层心跳), 它们各自在排自己的闹钟时顺手
+ * 写下 `nextAt`; 读的人只有这一层. 拆掉旧闹钟之后, 写者也会一起并进来
+ */
+internal object LwJobs {
+    private const val TAG = "LwJobs"
+
+    /** 账本文件名: `$DSH_HOME/lw/jobs.json` */
+    const val FILE = "jobs.json"
+
+    /** 过期补一次时往前让多久: 1.5 秒足够让接收器在本进程里排上, 又不会立刻重入 */
+    private const val CATCH_UP_DELAY_MS = 1_500L
+
+    /**
+     * 一条排期: 谁排的 / 哪一条 / 什么时候 / 到点干什么 / 这一版 `nextAt` 已经送出去过的时刻
+     *
+     * `firedAt` 是给"过期补一次"用的闸: 补完这一次之后写者还没改写账时, 对账只看不动手,
+     * 免得拿同一个过去的时间反复 arm, 变成每秒一次的自我重排 (2026-12-06)
+     */
+    data class Job(
+        val source: String,
+        val id: String,
+        val nextAt: Long,
+        val thenKind: String,
+        val firedAt: Long = 0L,
+    )
+
+    fun fileOf(context: Context): File = File(File(File(context.filesDir, DshHost.HOME_DIR), "lw"), FILE)
+
+    /**
+     * 挑下一响: 时间最早的先响; 同一时刻就按 source 排 (automation 先于 router), 再按 id
+     * 一条都没有就 null
+     */
+    fun nextOf(jobs: List<Job>): Job? = jobs
+        .filter { it.nextAt > 0L }
+        .sortedWith(compareBy({ it.nextAt }, { if (it.source == "automation") 0 else 1 }, { it.id }))
+        .firstOrNull()
+
+    /** 到点走哪条通道: remind 硬档 45, task / router 常规 41 */
+    fun channelOf(job: Job): Int = LwClock.channelOf(job.thenKind)
+
+    /** 通道的名字, 读数与日志都用它 */
+    fun channelName(channel: Int): String = if (channel == LwClock.RC_HARD) "硬档" else "常规"
+
+    /**
+     * 过期了还没响的那一条怎么办: 20 分钟内补一次, 超过就跳过
+     * 回 `catch-up` / `skip` / `wait`
+     */
+    fun whenDue(job: Job, now: Long): String = when {
+        job.nextAt > now -> "wait"
+        LwClock.late(job.nextAt, now) -> "skip"
+        else -> "catch-up"
+    }
+
+    /**
+     * 一行读数: `automation · 08:00 起床 · 下次 12-06 08:00 (还有 9 小时 12 分) · 硬档`
+     */
+    fun reading(job: Job, now: Long, zone: ZoneId, degraded: Boolean = false): String {
+        val channel = if (degraded) "降级" else channelName(channelOf(job))
+        return "${job.source} · ${job.id} · ${LwClock.describe(job.nextAt, now, zone)} · $channel"
+    }
+
+    /** 从内容解析: 坏的条目直接丢, 不让一条脏数据挡住整本账 */
+    fun parse(text: String): List<Job> {
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
+        val list = root.optJSONArray("jobs") ?: return emptyList()
+        val jobs = ArrayList<Job>(list.length())
+        for (index in 0 until list.length()) {
+            val row = list.optJSONObject(index) ?: continue
+            val source = row.optString("source").ifBlank { continue }
+            val id = row.optString("id").ifBlank { continue }
+            val nextAt = row.optLong("nextAt", 0L)
+            if (nextAt <= 0L) continue
+            val thenKind = row.optString("then").ifBlank { if (source == "automation") "task" else "router" }
+            jobs += Job(source, id, nextAt, thenKind, row.optLong("firedAt", 0L))
+        }
+        return jobs
+    }
+
+    /** 读账本; 没有、读坏都是空账 (不抛错) */
+    fun read(context: Context): List<Job> = runCatching {
+        val file = fileOf(context)
+        if (!file.exists()) emptyList() else parse(file.readText())
+    }.getOrElse { emptyList() }
+
+    /** 账本认的三个来源: 自动指令 / 判断层心跳 / 主动对话排期 (后两个拆掉旧闹钟之后并成 router) */
+    val SOURCES = listOf("automation", "router", "proactive")
+
+    /**
+     * 写整份账本: 先落临时文件再改名 —— 半份账本比没有账本更难查
+     *
+     * 写失败只回 false, 不抛错: 到点响不响现在还得看旧闹钟, 账本坏了不该把排期一起带坏
+     */
+    fun write(context: Context, jobs: List<Job>): Boolean = runCatching {
+        val file = fileOf(context)
+        val dir = file.parentFile ?: return@runCatching false
+        if (!dir.isDirectory && !dir.mkdirs()) return@runCatching false
+        val text = encode(jobs)
+        val temp = File(dir, "$FILE.tmp")
+        temp.writeText(text, Charsets.UTF_8)
+        if (temp.renameTo(file)) {
+            true
+        } else {
+            file.writeText(text, Charsets.UTF_8)
+            temp.delete()
+            true
+        }
+    }.getOrDefault(false)
+
+    /**
+     * 只改自己那一条: 别的来源原样留着
+     *
+     * 三个写者各排各的闹钟, 谁都不许把别人的那一行写丢 (这正是"一本账"要解决的问题)
+     */
+    fun upsert(context: Context, source: String, id: String, nextAt: Long, thenKind: String): Boolean {
+        if (source !in SOURCES || id.isBlank() || nextAt <= 0L) return false
+        val saved = write(context, merge(read(context), Job(source, id, nextAt, thenKind)))
+        // 写完顺手把最近那一响排上: 全仓只有这一层碰 AlarmManager, 写的人不用管闹钟
+        if (saved) reconcile(context)
+        return saved
+    }
+
+    /** 撤掉自己那一条: 排期关掉之后, 账本上不许留一个不会响的幽灵 */
+    fun drop(context: Context, source: String, id: String): Boolean {
+        val jobs = read(context)
+        val rest = without(jobs, source, id)
+        if (rest.size == jobs.size) return true
+        val saved = write(context, rest)
+        if (saved) reconcile(context)
+        return saved
+    }
+
+    /** 同一来源同一条目替换掉, 别人的那一行原样留着 (纯函数, 好测) */
+    fun merge(jobs: List<Job>, job: Job): List<Job> =
+        jobs.filterNot { it.source == job.source && it.id == job.id } + job
+
+    /** 只摘掉指定的那一条 (纯函数) */
+    fun without(jobs: List<Job>, source: String, id: String): List<Job> =
+        jobs.filterNot { it.source == source && it.id == id }
+
+    fun encode(jobs: List<Job>): String {
+        val list = JSONArray()
+        jobs.sortedWith(compareBy({ it.nextAt }, { it.source }, { it.id })).forEach { job ->
+            list.put(
+                JSONObject()
+                    .put("source", job.source)
+                    .put("id", job.id)
+                    .put("nextAt", job.nextAt)
+                    .put("then", job.thenKind)
+                    .put("firedAt", job.firedAt),
+            )
+        }
+        return JSONObject().put("jobs", list).toString(2)
+    }
+
+    /** 准点闹钟的权限: 关掉之后 setAlarmClock 会退化, 这里只回答"能不能" */
+    fun canArmExactly(context: Context): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@runCatching true
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        manager.canScheduleExactAlarms()
+    }.getOrElse { false }
+
+    /**
+     * 排下一响: 全仓唯一一处 setAlarmClock
+     *
+     * **只有硬档 (remind) 走 `setAlarmClock`** —— 它会在状态栏挂一个闹钟图标、并比普通精确闹钟更强势,
+     * 常规档 (task / router) 用 `setExactAndAllowWhileIdle`; 没有准点权限就都退
+     * `setAndAllowWhileIdle`, 并把 `degraded` 回报给调用方写进读数 (2026-12-06 主人定)
+     */
+    fun arm(context: Context, job: Job): Boolean {
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val channel = channelOf(job)
+        val pending = pendingOf(context, channel, job)
+        return runCatching {
+            when {
+                channel == LwClock.RC_HARD -> {
+                    // showIntent 传 null: 这个 PendingIntent 是"到点喊哪一个执行者", 不是"点图标开哪一页"
+                    manager.setAlarmClock(AlarmManager.AlarmClockInfo(job.nextAt, null), pending)
+                    true
+                }
+                canArmExactly(context) -> {
+                    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, job.nextAt, pending)
+                    true
+                }
+                else -> {
+                    manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, job.nextAt, pending)
+                    false
+                }
+            }
+        }.getOrElse { false }
+    }
+
+    /** 撤掉两条通道的闹钟 (账空了、或者整条作废时用) */
+    fun cancel(context: Context) {
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        for (channel in intArrayOf(LwClock.RC_HARD, LwClock.RC_REGULAR)) {
+            runCatching { manager.cancel(pendingOf(context, channel)) }
+        }
+    }
+
+    /** 把"这一版 nextAt 已经送出去过"记进账: 补一次之后不再拿同一个过去的时间反复 arm */
+    fun markFired(context: Context, source: String, id: String): Boolean = runCatching {
+        val jobs = read(context)
+        val hit = jobs.firstOrNull { it.source == source && it.id == id } ?: return@runCatching false
+        if (hit.firedAt == hit.nextAt) return@runCatching true
+        write(context, merge(jobs, hit.copy(firedAt = hit.nextAt)))
+    }.getOrDefault(false)
+
+    /**
+     * 清掉升级前那三条旧闹钟 (41 自动化 / 43 主动对话 / 44 判断层)
+     *
+     * 接收器类已经从清单里删了, 但老机器上那三条 PendingIntent 还在系统里排着; 到点会去找一个
+     * 不存在的类. 这里按"组件名 + 号码"把它们找出来撤掉 —— 类不在也能匹配, 因为匹配
+     * 只看 Intent 的 component 字符串; 号码只用来对上旧的那条, 不参与排程 (2026-12-06 主人定: 升级时清掉)
+     */
+    fun cleanupLegacy(context: Context) {
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager ?: return
+        val pkg = context.packageName
+        val legacy = listOf(
+            41 to "$pkg.automation.AutomationAlarmReceiver",
+            43 to "$pkg.tool.ProactiveAlarmReceiver",
+            44 to "$pkg.tool.RouterTickReceiver",
+        )
+        var cleared = 0
+        for ((code, className) in legacy) {
+            val pending = runCatching {
+                PendingIntent.getBroadcast(
+                    context,
+                    code,
+                    Intent().setClassName(pkg, className),
+                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+                )
+            }.getOrNull() ?: continue
+            runCatching { manager.cancel(pending) }
+            runCatching { pending.cancel() }
+            cleared += 1
+        }
+        if (cleared > 0) Log.i(TAG, "cleared $cleared legacy alarms (41/43/44)")
+    }
+
+    /** 与 [arm] 里同一个 PendingIntent; extras 不参与匹配, 但接收器要靠它们认人. */
+    private fun pendingOf(context: Context, channel: Int, job: Job? = null): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        channel,
+        Intent(context, LwJobsReceiver::class.java)
+            .setAction(LwJobsReceiver.ACTION)
+            .putExtra(LwJobsReceiver.EXTRA_CHANNEL, channel)
+            .putExtra(LwJobsReceiver.EXTRA_SOURCE, job?.source.orEmpty())
+            .putExtra(LwJobsReceiver.EXTRA_ID, job?.id.orEmpty()),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /**
+     * 对账: 挑下一响排上; 过期的那条按 [whenDue] 处理
+     * 回一行读数 (没有账就 null)
+     */
+    fun reconcile(context: Context, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String? {
+        val jobs = read(context)
+        val job = nextOf(jobs)
+        if (job == null) {
+            cancel(context)
+            return null
+        }
+        val due = whenDue(job, now)
+        if (due == "skip") {
+            // 过期太久的整条作废: 账本上也不许留一个不会响的幽灵, 否则每 15 分钟心跳都对它 skip 一次
+            write(context, without(jobs, job.source, job.id))
+            cancel(context)
+            return reading(job, now, zone) + " · 跳过"
+        }
+        // 这一笔已经补送过一次、写者还没改写账: 只看不动手, 等写者把 nextAt 推到未来
+        if (due == "catch-up" && job.firedAt == job.nextAt) {
+            return reading(job, now, zone) + " · 等写者"
+        }
+        // 补一次也排到未来: 直接拿过去的时间 arm 会立刻重入, 20 分钟里反复空转
+        val target = if (due == "catch-up") job.copy(nextAt = now + CATCH_UP_DELAY_MS) else job
+        val exact = arm(context, target)
+        return reading(target, now, zone, degraded = !exact)
+    }
+
+    /**
+     * 五个入口都走这一个: 服务起来 / 解锁 / 旧闹钟广播到点 / 一场跑完 / 15 分钟心跳
+     *
+     * 只做对账, 不抛错: 账本空 (reconcile 回 null) 就什么都不打; 出错只记一笔, 绝不让
+     * 广播接收器或心跳线程因为一本账本崩掉
+     */
+    fun poke(context: Context, why: String) {
+        runCatching { reconcile(context) }
+            .onSuccess { line -> if (line != null) Log.i(TAG, "reconcile after $why: $line") }
+            .onFailure { Log.w(TAG, "reconcile after $why failed", it) }
+    }
+
+    /** 下一次触发离现在还有多久, 读数的另一半 */
+    fun leftOf(job: Job, now: Long): Long = job.nextAt - now
+
+    /** 给日志用的一行: `channel=hard schedule=...` */
+    fun logLine(job: Job): String =
+        "channel=" + (if (channelOf(job) == LwClock.RC_HARD) "hard" else "regular") +
+            " source=" + job.source + " id=" + job.id +
+            " at=" + Instant.ofEpochMilli(job.nextAt)
+}

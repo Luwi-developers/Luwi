@@ -117,12 +117,12 @@ async function useTier(payload) {
 check('主动对话排期是一个独立的文件 (与探索拆开)', await exists(
   'app/src/main/java/io/github/yuloong07star/luwi/tool/ProactiveSchedule.kt',
 ), true)
-check('requestCode 是 43', /private const val REQUEST = 43/u.test(schedule), true)
-check('两个闹钟各用各的 requestCode (41 / 43; 探索那个 42 已随排期删掉)', [
-  /ALARM_REQUEST = 41/u.test(await read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationMonitors.kt')),
-  !/REQUEST = 42/u.test(exploreSchedule),
+// 2026-12-05 T5 第六刀: 排程收进 LwJobs, 主动对话这一层只写账, 旧的 43 号不再存在
+check('主动对话不再自己排闹钟 (排程只剩 LwJobs)', [
+  /AlarmManager/u.test(schedule),
   /private const val REQUEST = 43/u.test(schedule),
-], [true, true, true])
+  /LwJobs\.upsert\(context, "proactive", "proactive", next, "task"\)/u.test(schedule),
+], [false, false, true])
 check('配置文件名与卡片名是约定那两份', [
   /const val FILE = "proactive-schedule\.json"/u.test(schedule),
   /const val CARD = "proactive-card\.md"/u.test(schedule),
@@ -140,15 +140,19 @@ check('到点先拉宿主, 等它起来才投', [
 check('投的是 `source:"proactive"` 那一行', [
   /VoiceInbox\.append\(context, text, source = VoiceInbox\.SOURCE_PROACTIVE\)/u.test(schedule),
 ], [true])
-check('精确档拿不到时退 setAndAllowWhileIdle (与另外两个闹钟同一条退路)', [
+check('精确/降级这一层交回 LwJobs (主动对话这一层一个 set* 都不许有)', [
   /setExactAndAllowWhileIdle/u.test(schedule),
   /setAndAllowWhileIdle/u.test(schedule),
-], [true, true])
+  /fun arm\(context: Context, job: Job\): Boolean/u.test(await read('app/src/main/java/io/github/yuloong07star/luwi/time/LwJobs.kt')),
+], [false, false, true])
 // 2026-11-21: 按时间的排期场已撤 —— 宿主服务起来不再排那个闹钟, 主动开口改由判断层挑时机
 check('排期闹钟不再注册 (主动开口改由判断层挑时机)', /ProactiveSchedule\.ensure\(this\)/u.test(service), false)
-check('清单里那个接收器 exported=false', new RegExp(
-  '<receiver\\s+android:name="\\.tool\\.ProactiveAlarmReceiver"\\s+android:exported="false"\\s*/>',
-).test(manifest), true)
+// 2026-12-05 T5 第六刀: 主动对话的闹钟接收器整条删掉, 到点统一走 LwJobsReceiver
+check('旧接收器与它的 requestCode 全仓都不在了', [
+  /ProactiveAlarmReceiver/u.test(schedule),
+  /ProactiveAlarmReceiver/u.test(manifest),
+  /REQUEST = 43/u.test(schedule),
+], [false, false, false])
 check('应用这一侧一条建屏的路都不走', [
   /lw_screen_create/u.test(schedule),
   /VirtualScreen/u.test(schedule),
