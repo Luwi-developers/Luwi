@@ -143,7 +143,7 @@ check('投的是 `source:"proactive"` 那一行', [
 check('精确/降级这一层交回 LwJobs (主动对话这一层一个 set* 都不许有)', [
   /setExactAndAllowWhileIdle/u.test(schedule),
   /setAndAllowWhileIdle/u.test(schedule),
-  /fun arm\(context: Context, job: Job\): Boolean/u.test(await read('app/src/main/java/io/github/yuloong07star/luwi/time/LwJobs.kt')),
+  /fun arm\(context: Context, job: Job, at: Long = job\.nextAt\): Boolean/u.test(await read('app/src/main/java/io/github/yuloong07star/luwi/time/LwJobs.kt')),
 ], [false, false, true])
 // 2026-11-21: 按时间的排期场已撤 —— 宿主服务起来不再排那个闹钟, 主动开口改由判断层挑时机
 check('排期闹钟不再注册 (主动开口改由判断层挑时机)', /ProactiveSchedule\.ensure\(this\)/u.test(service), false)
