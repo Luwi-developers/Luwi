@@ -265,6 +265,8 @@ internal object PluginManager {
         entries(context).filter { it.enabled && it.manifest != null }.forEach { entry ->
             PluginHost.connect(context, entry.manifest!!, current.grants[entry.id].orEmpty().toSet())
         }
+        // 重接过一轮就要让列表重读: 否则已经打开的那一页还挂着上一次的"没接通" (2026-12-07)
+        PluginUi.bump()
     }
 
     /** 先起宿主的都在这儿收口: 读盘一次, 之后靠 [invalidate] */
