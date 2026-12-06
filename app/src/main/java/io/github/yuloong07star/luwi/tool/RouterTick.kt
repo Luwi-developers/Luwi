@@ -43,6 +43,8 @@ import kotlin.random.Random
  *
  * 开关是 `$DSH_HOME/lw/router.json` 的 `tick.enabled`, **缺省关**: 这一批先关着发, 主人自己打开
  * 才唤醒。与探索 (41) / 主动对话 (43) 两个闹钟分开, requestCode 44 不覆盖任何一个
+ *
+ * 「来不及来不及，海浪将我推向你，和我去宇宙探索，建造私有星」 by:降落北极《建造私有星》
  */
 internal object RouterTick {
 
