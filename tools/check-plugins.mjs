@@ -185,7 +185,7 @@ const hostEnums = [.../enum: \['list', 'read', 'install', 'enable', 'disable', '
 check('lw_plugin 的 op 名单两侧一致', hostEnums, operations)
 check('snapshot 只在桥上', [lwPlugin.includes('const val OP_SNAPSHOT = "snapshot"'), operations.includes('snapshot')], [true, false])
 
-check('工具数的下限抬到 66', Number(/(?:const FLOOR = )(\d+)/.exec(hostCheck)[1]), 66)
+check('工具数的下限抬到 67', Number(/(?:const FLOOR = )(\d+)/.exec(hostCheck)[1]), 67)
 check('宿主里注册了 lw_plugin', host.includes("'lw_plugin',"), true)
 check('宿主里注册了 lw_explore (2.7.8 批次 7 那一档)', host.includes("'lw_explore',"), true)
 check('设置页有插件那一段', settings.includes('key = "plugin"'), true)
@@ -690,7 +690,7 @@ check(
     host.includes('await rename(temporary, path)'),
     // 两个来源都写: 应用写 user (从框里发出去那一句), 宿主写 assistant (一轮回答)
     chatFile.includes('const val WHO_USER = "user"'),
-    host.includes("void writeDesktopChat('assistant', line)"),
+    host.includes("void writeDesktopChat('assistant', fields.text)"),
   ],
   [true, true, true, true, true, true, true, true, true, true],
 )
@@ -940,7 +940,13 @@ check(
 
 const pluginIndex = await read('app/src/main/java/io/github/yuloong07star/luwi/plugin/PluginIndex.kt')
 const settingsSource = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt')
-const repoIndex = await readFile(new URL('../../luwi-plugins/index.json', import.meta.url), 'utf8').catch(() => '')
+// 兄弟仓 (luwi-plugins) 不在本机时这份索引读不到: 那不是仓库的错, 跳过并说一声
+const repoIndexMissing = await readFile(new URL('../../luwi-plugins/index.json', import.meta.url), 'utf8')
+  .then((text) => text === '')
+  .catch(() => true)
+const repoIndex = repoIndexMissing
+  ? ''
+  : await readFile(new URL('../../luwi-plugins/index.json', import.meta.url), 'utf8')
 
 check(
   '索引只认 lw-plugin-index/1, 缓存落 $DSH_HOME/plugins/.index.json',
@@ -989,9 +995,9 @@ check(
   [true, true],
 )
 check(
-  '生态仓那份索引的每一条都带描述与标签 (侧车合并进去了)',
-  repoIndex !== '' && (JSON.parse(repoIndex).plugins ?? []).every((one) =>
-    typeof one.description === 'string' && one.description.length > 0 && Array.isArray(one.tags)),
+  '生态仓那份索引的每一条都带描述与标签 (兄弟仓不在本机时跳过)',
+  (repoIndexMissing || (JSON.parse(repoIndex).plugins ?? []).every((one) =>
+    typeof one.description === 'string' && one.description.length > 0 && Array.isArray(one.tags))),
   true,
 )
 check(

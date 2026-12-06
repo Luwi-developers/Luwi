@@ -350,6 +350,9 @@ check('主动场预设引用了同一张人格卡 (方案 §10 #15)', (() => {
   copyFileSync(join(root, 'host-plugin', 'emotion', 'state.mjs'), join(loadDir, 'emotion', 'state.mjs'))
   // 账本那一份也要一起拷 (2026-11-21: index.mjs 多了这一条 import, 漏拷就 import 当场炸)
   copyFileSync(join(root, 'host-plugin', 'emotion', 'ledger.mjs'), join(loadDir, 'emotion', 'ledger.mjs'))
+  // 2.8.2 T2: index.mjs 又多了一条 ./run-state.mjs 的相对 import (2026-12-06 量到),
+  // 漏拷就整个模块 import 当场炸, 所以这里显式列着每一份被 index 引到的同目录文件
+  copyFileSync(join(root, 'host-plugin', 'run-state.mjs'), join(loadDir, 'run-state.mjs'))
   let loaded = null
   let failure = ''
   try {
