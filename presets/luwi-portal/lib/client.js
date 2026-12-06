@@ -4048,6 +4048,10 @@ window.__ModuleLoader__.load({
         if (searching) {
           var found = Math.min(rows.length, HISTORY_CAP)
           for (var s = 0; s < found; s += 1) els.historyList.appendChild(historyRow(rows[s]))
+          // 搜出来的比 20 多: 说清是前 20 条, 不让人以为全在这儿
+          if (rows.length > HISTORY_CAP) {
+            els.historyList.appendChild(h('div', 'lwp-history-hint', '命中 ' + rows.length + ' 条, 只显示前 ' + HISTORY_CAP + ' 条, 换个词再找'))
+          }
           return
         }
         var runs = groupByDay(rows)
@@ -4057,12 +4061,16 @@ window.__ModuleLoader__.load({
           els.historyList.appendChild(h('div', 'lwp-history-run', run.label + ' · ' + run.rows.length + ' 条'))
           for (var k = 0; k < run.rows.length; k += 1) els.historyList.appendChild(historyRow(run.rows[k]))
         }
-        if (runs.length > shown) {
-          var more = h('button', 'lwp-history-more', '上翻看更早的 ' + HISTORY_PAGE + ' 场 (还有 ' + (runs.length - shown) + ' 场)')
+        // 到 20 场就封顶: 剩下的交给后台, 不再给哨兵 (给了也翻不动, 只会空转)
+        var total = Math.min(runs.length, HISTORY_CAP)
+        if (shown < total) {
+          var more = h('button', 'lwp-history-more', '上翻看更早的 ' + HISTORY_PAGE + ' 场 (还有 ' + (total - shown) + ' 场)')
           more.type = 'button'
           more.onclick = function () {
+            var keep = els.historyList.scrollTop
             historyShown += HISTORY_PAGE
             renderHistory()
+            els.historyList.scrollTop = keep
           }
           els.historyList.appendChild(more)
         }
