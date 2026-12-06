@@ -208,6 +208,45 @@ check('十二、旧接收器删净且分派齐全', () => {
   }
 })
 
-console.log(fails.length === 0 ? 'check-jobs: 十二节都过' : `check-jobs: ${fails.length} 节没过`)
+// 十三、排出去的 PendingIntent 必须带身份 (2026-12-06: 缺了就"到点什么都不做")
+check('十三、PendingIntent 带 source/id', () => {
+  must(/putExtra\(LwJobsReceiver\.EXTRA_SOURCE, job\?\.source\.orEmpty\(\)\)/.test(jobs), 'extras 里没有 source')
+  must(/putExtra\(LwJobsReceiver\.EXTRA_ID, job\?\.id\.orEmpty\(\)\)/.test(jobs), 'extras 里没有 id')
+  must(/pendingOf\(context, channel, job\)/.test(jobs), 'arm 没把 job 传下去')
+  must(/private fun pendingOf\(context: Context, channel: Int, job: Job\? = null\)/.test(jobs), 'pendingOf 签名没带 job')
+})
+
+// 十四、只有硬档用 setAlarmClock; 常规档走 setExactAndAllowWhileIdle
+check('十四、只有硬档 setAlarmClock', () => {
+  must(/channel == LwClock\.RC_HARD -> \{[\s\S]{0,200}?setAlarmClock\(/.test(jobs), '硬档没走 setAlarmClock')
+  must(/setExactAndAllowWhileIdle\(/.test(jobs), '常规档没有精确闹钟那一档')
+  must(/AlarmClockInfo\(job\.nextAt, null\)/.test(jobs), 'showIntent 不该塞广播 PI')
+})
+
+// 十五、过期补一次不自我重排
+check('十五、补一次不自我重排', () => {
+  must(/CATCH_UP_DELAY_MS/.test(jobs), '没有补一次的让位时间')
+  must(/due == "catch-up"[\s\S]{0,200}?now \+ CATCH_UP_DELAY_MS/.test(jobs), 'catch-up 还是拿过去的时间 arm')
+  must(/job\.firedAt == job\.nextAt/.test(jobs), '没有"送过就不再排"的闸')
+  must(/fun markFired\(/.test(jobs), '没有 markFired')
+  must(receiver.indexOf('LwJobs.markFired(context, source, id)') < receiver.indexOf('dispatch(context, source, id)'),
+    'markFired 必须在干活之前')
+})
+
+// 十六、跳过的账要从账本里清掉
+check('十六、跳过就清账', () => {
+  must(/write\(context, without\(jobs, job\.source, job\.id\)\)/.test(jobs), 'skip 只撤闹钟不清账')
+})
+
+// 十七、升级时把 41/43/44 三条旧闹钟清掉
+check('十七、升级清旧闹钟', () => {
+  must(/fun cleanupLegacy\(/.test(jobs), '没有 cleanupLegacy')
+  for (const rc of ['41 to ', '43 to ', '44 to ']) must(jobs.includes(rc), `旧号码 ${rc.trim()} 没清`)
+  must(/FLAG_NO_CREATE/.test(jobs), '没有按 NO_CREATE 找旧 PI')
+  const engine = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
+  must(/LwJobs\.cleanupLegacy\(application\)/.test(engine), '服务起来那口没调 cleanupLegacy')
+})
+
+console.log(fails.length === 0 ? 'check-jobs: 十七节都过' : `check-jobs: ${fails.length} 节没过`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)

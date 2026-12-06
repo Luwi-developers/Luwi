@@ -240,6 +240,9 @@ internal object AutomationEngine {
                 firedToday[name] = pair.second
             }
             refresh(application, force = true)
+            // 升级上来第一次起服务: 先清掉 41/43/44 三条旧闹钟 (接收器类已删), 再按账本对一次
+            runCatching { LwJobs.cleanupLegacy(application) }
+                .onFailure { warn("cleanupLegacy", it) }
             // 服务起来那一口: 先按账本对一次, 之后交给心跳 (五口之一)
             LwJobs.poke(application, "service")
             beat = worker.scheduleWithFixedDelay(

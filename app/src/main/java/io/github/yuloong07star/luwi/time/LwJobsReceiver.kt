@@ -18,6 +18,9 @@ internal class LwJobsReceiver : BroadcastReceiver() {
         val goAsync = goAsync()
         Thread({
             try {
+                // 先记"这一版 nextAt 已经送出去过": 执行者万一没改写账, 对账也不会拿同一个过去的时间再排一次
+                runCatching { LwJobs.markFired(context, source, id) }
+                    .onFailure { android.util.Log.w(TAG, "could not mark fired: $source/$id", it) }
                 runCatching { dispatch(context, source, id) }
                     .onFailure { android.util.Log.w(TAG, "fired action failed: $source/$id", it) }
                 // 到点这一口: 先让执行者干活 (上面), 再按账本对一次账

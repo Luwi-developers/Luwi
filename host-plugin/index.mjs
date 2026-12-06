@@ -15486,7 +15486,29 @@ async function writeRouterNextAt(next, patch = {}) {
  * 这里自己拍。
  */
 function deviceShellOwnsClock() {
-  return process.platform === 'android'
+  // 2026-12-06 主人定: 让位前先看账 —— 「装在安卓上」不等于「壳真的把 router/tick 排上了」
+  // 壳没排上 (旧壳 / 账本坏 / 权限被撤) 时宿主照旧自己拍, 不许两边都不动
+  if (process.platform !== 'android') return false
+  const forced = String(process.env.LW_HOST_CLOCK ?? '').trim() // '1' 宿主自己拍 / '0' 让位 / 空 = 看账
+  if (forced === '1') return false
+  if (forced === '0') return true
+  return shellHasLiveTick()
+}
+
+/** 账本里有没有一条还活着的 router/tick (5 分钟内排过, 或还没到点) */
+function shellHasLiveTick() {
+  try {
+    const home = process.env.DSH_HOME
+    if (!home) return false
+    const raw = readFileSync(join(home, 'lw', 'jobs.json'), 'utf8')
+    const rows = JSON.parse(raw)?.jobs ?? []
+    const now = Date.now()
+    return rows.some(
+      (one) => one?.source === 'router' && Number(one.nextAt) > now - 5 * 60_000,
+    )
+  } catch {
+    return false
+  }
 }
 
 /**

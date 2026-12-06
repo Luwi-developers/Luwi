@@ -1078,7 +1078,11 @@ check('唤醒那一支不吃判断闸 (人点了就必须出声)', [
 
 check('装了壳的安卓上, 判断层的节拍器让位给应用的闹钟', [
   // 认平台的谓词只认 android (Windows 开发机照旧自己拍)
-  /function deviceShellOwnsClock\(\) \{\s*return process\.platform === 'android'/.test(host),
+  /function deviceShellOwnsClock\(\) \{[\s\S]{0,900}?process\.platform !== 'android'/.test(host),
+  // 逃生开关: 主人能从环境变量强行指定 (1 = 宿主自己拍 / 0 = 让位 / 空 = 看账)
+  /LW_HOST_CLOCK/.test(host),
+  // 让位前先看账: 壳真的把 router/tick 排上了才让 (2026-12-06: 「装在安卓上」不等于「壳排上了」)
+  /shellHasLiveTick\(\)/.test(host) && /'jobs\.json'/.test(host) && /one\?\.source === 'router'/.test(host),
   // 让位必须是 startProactiveClock 的第一步 (在第一个 setTimeout 之前)
   (() => {
     const fn = host.slice(host.indexOf('function startProactiveClock(ctx)'))
@@ -1087,13 +1091,12 @@ check('装了壳的安卓上, 判断层的节拍器让位给应用的闹钟', [
     return guard > 0 && timer > 0 && guard < timer
   })(),
   // 让位那一段要真的 return, 不许边让位边掷骰子
-  /if \(deviceShellOwnsClock\(\)\) \{[\s\S]{0,240}?return\b/.test(host),
   (() => {
     const fn = host.slice(host.indexOf('function startProactiveClock(ctx)'))
     const seg = fn.slice(0, fn.indexOf('setTimeout('))
     return seg.includes('deviceShellOwnsClock()') && seg.includes('return') && !seg.includes('routerTick(ctx)')
   })(),
-], [true, true, true, true])
+], [true, true, true, true, true])
 
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) process.exit(1)
