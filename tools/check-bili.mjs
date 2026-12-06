@@ -3,6 +3,15 @@
 // 跑法: node tools/check-bili.mjs
 // 只看源码, 不发真请求 (真请求要网络和账号, 那是真机那一步)
 import { readFileSync, readdirSync } from 'node:fs'
+
+/** T7: 工具定义搬到了 host-plugin/lw/*.mjs, 判据查「说明里有没有这句」时要把四份一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try {
+    return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n')
+  } catch { return '' }
+}
+
 import { createHash } from 'node:crypto'
 
 let checks = 0
@@ -21,7 +30,7 @@ function check(title, actual, expected) {
 }
 
 const read = (path) => readFileSync(path, 'utf8')
-const plugin = read('host-plugin/index.mjs')
+const plugin = read('host-plugin/index.mjs') + lwText()
 const bridge = read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt')
 const wbi = read('app/src/main/java/io/github/yuloong07star/luwi/bili/BiliWbi.kt')
 const http = read('app/src/main/java/io/github/yuloong07star/luwi/bili/BiliHttp.kt')

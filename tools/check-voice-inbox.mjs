@@ -16,11 +16,20 @@
  */
 
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+
+/** T7: 工具定义搬到了 host-plugin/lw/*.mjs, 判据查「说明里有没有这句」时要把四份一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try {
+    return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n')
+  } catch { return '' }
+}
+
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-const source = await readFile(new URL('../host-plugin/index.mjs', import.meta.url), 'utf8')
+const source = await readFile(new URL('../host-plugin/index.mjs', import.meta.url), 'utf8').then((t) => t + lwText())
 const start = source.indexOf('/** 投递队列的位置')
 // 抽到 `function voiceBlockEnd() {}` 那一行为止 (见插件里那段注释): 队列怎么读、游标怎么走、
 // "当前对话"那一笔账 (批次 5)、目标会话那四个判据 —— 全在这两行之间, 所以下面测的是上线那一份

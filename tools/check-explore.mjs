@@ -23,7 +23,17 @@
  * 它**直接取 `host-plugin/index.mjs` 里那一段源码来跑** (不复制第二份), 所以测的是上线那一份
  */
 
+import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+
+/** T7: 工具定义搬到了 host-plugin/lw/*.mjs, 判据查「说明里有没有这句」时要把四份一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try {
+    return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n')
+  } catch { return '' }
+}
+
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -43,7 +53,8 @@ function check(name, got, want) {
   )
 }
 
-const host = await read('host-plugin/index.mjs')
+import { hostSource, toolTextOf } from './lib/tool-blocks.mjs'
+const host = await hostSource()
 const preset = await read('presets/agent/cordis.patch.yml')
 
 /**
@@ -178,7 +189,7 @@ check(
 
 const persona = exploreBlock.slice(exploreBlock.indexOf('prefix: |-'), exploreBlock.indexOf('suffix: |-'))
 const needed = (phrase) => check(`persona 里有「${phrase}」`, persona.includes(phrase), true)
-needed('这一趟的目标 (不是"完成任务")')
+needed('### 这一趟的目标')
 needed('不对任何应用做不可逆操作')
 needed('不改任何已有文件')
 needed('不发任何信息')
@@ -206,7 +217,7 @@ needed('为什么没有')
 needed('{"kind":"event"')
 needed('画像里"看到的"与"推断的"分开写')
 
-const toolFace = host.slice(host.indexOf("name: 'lw_explore'"), host.indexOf("name: 'lw_events_subscribe'"))
+const toolFace = await toolTextOf('lw_explore')
 check('lw_explore 的说明里也念到了那五节 (两处都要)', [
   toolFace.includes('已确认事实'),
   toolFace.includes('仍不确定的点'),
@@ -951,7 +962,7 @@ else process.env.DSH_HOME = previousHome
 
 check('屏账 ②: lw_screen_create 建完之后把 displayId 交给登记 (别的场不记)', [
   /async execute\(args, exec\)[\s\S]{0,400}exploreNoteCreatedScreen\(created, sessionIdOf\(exec\)\)/u
-    .test(host.slice(host.indexOf("name: 'lw_screen_create'"), host.indexOf("name: 'lw_screen_resize'"))),
+    .test(await toolTextOf('lw_screen_create')),
 ], [true])
 
 check('屏账 ③: 写盘带 screens, 重启时从文件把账读回来', [
@@ -1619,9 +1630,7 @@ check('跨应用记忆 ⑱-d: 同名两条的开头按坐标为先, 候选 JSON 
  * 行为那一半真跑三下 (效果就是 lw_swipe 现在交的那个 `read` + 空文本), 接线那一半看 lw_swipe
  * 那一段自己 (工具体要桥, 跑不起来; 只切这一段, 不是整份源码正则)
  */
-const swipeAt = host.indexOf("name: 'lw_swipe'")
-const swipeStop = host.indexOf("name: 'lw_type'", swipeAt)
-const swipeBody = host.slice(swipeAt, swipeStop)
+const swipeBody = await toolTextOf('lw_swipe')
 const swipeSteps = [1, 2, 3].reduce((memory, index) => api.exploreMemoryStep(memory, {
   pkg: 'com.example.notes', intent: MEMORY_INTENT, effect: 'read', text: '', at: 500 + index,
 }, 8), {})
@@ -1639,9 +1648,7 @@ check('跨应用记忆 ⑲: 滑动三次 → confirmed 不增, 也不进 failed'
  * 正样本是第二轮实测漏掉的那批 (微信 / QQ / 各邮箱 / 密码管理器 / 健康 / 银行券商 / spay /
  * smsextra / 输入法); 反样本是探索真会走的普通应用, 一个都不许误伤
  */
-const tapAt = host.indexOf("name: 'lw_tap'")
-const tapEnd = host.indexOf("name: 'lw_key'", tapAt)
-const tapBody = host.slice(tapAt, tapEnd)
+const tapBody = await toolTextOf('lw_tap')
 const sensitivePkgs = [
   'com.android.messaging', 'com.google.android.contacts', 'com.android.dialer',
   'com.icbc', 'com.eg.android.AlipayGphone', 'com.tencent.mm.wallet',

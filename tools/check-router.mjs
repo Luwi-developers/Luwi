@@ -9,10 +9,20 @@
  * 它**直接取 `host-plugin/index.mjs` 里那一段源码来跑** (不复制第二份), 所以测的是上线那一份
  */
 
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
+/** T7: 工具定义搬到了 host-plugin/lw/*.mjs, 判据查「说明里有没有这句」时要把四份一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try {
+    return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n')
+  } catch { return '' }
+}
+
+
 const root = new URL('../', import.meta.url)
-const host = await readFile(new URL('host-plugin/index.mjs', root), 'utf8')
+const host = await readFile(new URL('host-plugin/index.mjs', root), 'utf8').then((t) => t + lwText())
 
 let failures = 0
 let checks = 0

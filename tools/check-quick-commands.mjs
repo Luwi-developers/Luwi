@@ -14,12 +14,22 @@
  * 跑法: node tools/check-quick-commands.mjs   (不需要设备, 也不需要 host)
  */
 
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+
+/** T7: 工具定义搬到了 host-plugin/lw/*.mjs, 判据查「说明里有没有这句」时要把四份一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try {
+    return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n')
+  } catch { return '' }
+}
+
 
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
 
-const plugin = await read('host-plugin/index.mjs')
+const plugin = await read('host-plugin/index.mjs') + lwText()
 const calendar = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/LwCalendar.kt')
 const quick = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/LwQuick.kt')
 const gradle = await read('app/build.gradle.kts')
@@ -55,7 +65,9 @@ function kotlinList(source, name) {
 
 /** 插件里某个工具的 `enum: [...]` (从工具名那一行往后切到下一个工具) */
 function pluginEnum(tool) {
-  const start = plugin.indexOf(`'${tool}',`)
+  // 只认定义处 (T7: 同一串名字还会出现在白名单/三张表里, 那样取到的是别的段)
+  const at = new RegExp(`simpleTool\\(\\s*'${tool}'|name: '${tool}'`, 'u').exec(plugin)
+  const start = at?.index ?? -1
   if (start < 0) throw new Error(`插件里找不到 ${tool}`)
   const rest = plugin.slice(start)
   const next = rest.indexOf('simpleTool(', 1)

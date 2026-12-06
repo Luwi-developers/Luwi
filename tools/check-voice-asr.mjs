@@ -22,7 +22,14 @@
  * 不需要设备, 也不需要 host。用法: node tools/check-voice-asr.mjs
  */
 
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+/** T7: 工具定义搬到 host-plugin/lw/*.mjs, 查说明文字时要一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try { return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n') } catch { return '' }
+}
+
 import { randomUUID } from 'node:crypto'
 
 const root = new URL('../', import.meta.url)
@@ -47,7 +54,7 @@ const wake = await read('app/src/main/java/io/github/yuloong07star/luwi/wake/Wak
 const settings = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt')
 const source = await read('app/src/main/java/io/github/yuloong07star/luwi/voice/VoiceSource.kt')
 const screen = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt')
-const host = await read('host-plugin/index.mjs')
+const host = await read('host-plugin/index.mjs') + lwText()
 const doc = await read('app/src/main/assets/interfaces/README.md')
 const privacy = await read('docs/privacy.md')
 const zh = await read('app/src/main/res/values-zh/strings.xml')

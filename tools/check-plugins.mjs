@@ -56,7 +56,15 @@ const manifestRules = await read('app/src/main/java/io/github/yuloong07star/luwi
 const lwPlugin = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/LwPlugin.kt')
 const bridge = await read('app/src/main/java/io/github/yuloong07star/luwi/channel/PrivilegedBridge.kt')
 const manifest = await read('app/src/main/AndroidManifest.xml')
-const host = await read('host-plugin/index.mjs')
+// 2.8.2 T7 把工具定义拆进 lw/{core,screen,media,feed}.mjs, 装配还在 index.mjs:
+// 这一份判据要看的是"插件里有什么", 所以读合并源码, 不是只读 index.mjs
+const LW_PARTS = ['core', 'screen', 'media', 'feed']
+async function readHostMerged() {
+  return [await read('host-plugin/index.mjs'), ...(await Promise.all(
+    LW_PARTS.map((part) => read(`host-plugin/lw/${part}.mjs`)),
+  ))].join('\n')
+}
+const host = await readHostMerged()
 const hostCheck = await read('tools/check-host-plugin.mjs')
 const settings = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt')
 const appGradle = await read('app/build.gradle.kts')

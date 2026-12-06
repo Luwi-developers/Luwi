@@ -19,11 +19,13 @@
  */
 
 import { readFile } from 'node:fs/promises'
+// T7 拆表后工具定义搬进 host-plugin/lw/*.mjs: 整份源码走 hostSource, 单工具那两块按名字取
+import { hostSource, toolTextOf } from './lib/tool-blocks.mjs'
 
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
 
-const host = await read('host-plugin/index.mjs')
+const host = await hostSource()
 const simSetting = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/SimSetting.kt')
 const ball = await read('app/src/main/java/io/github/yuloong07star/luwi/overlay/BallStickers.kt')
 const portal = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PortalBridge.kt')
@@ -31,7 +33,7 @@ const page = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SimSe
 const persona = await read('presets/luwi/cordis.patch.yml')
 // 2.8.2 T4 并页: 主动对话与探索合成 agent 这一份, 原来那两份目录已删
 const agent = await read('presets/agent/cordis.patch.yml')
-const said = host.slice(host.indexOf("name: 'lw_say'"), host.indexOf("name: 'lw_persona'"))
+const said = await toolTextOf('lw_say')
 const stringsZh = await read('app/src/main/res/values-zh/strings.xml')
 const stringsEn = await read('app/src/main/res/values/strings.xml')
 
@@ -68,7 +70,7 @@ const api = new Function(
 )()
 
 /** `lw_sticker` 那一条工具定义 (描述 + 参数表 + execute): 那几道闸都在这里面 */
-const tool = host.slice(host.indexOf("name: 'lw_sticker'"), host.indexOf("name: 'lw_say'"))
+const tool = await toolTextOf('lw_sticker')
 if (tool === '') {
   console.error('FAIL the lw_sticker tool is not in host-plugin/index.mjs any more')
   process.exit(1)

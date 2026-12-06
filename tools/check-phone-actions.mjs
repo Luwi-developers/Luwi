@@ -23,6 +23,12 @@
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+/** T7: 工具定义搬到 host-plugin/lw/*.mjs, 查说明文字时要一起看 */
+const LW_GROUPS = ['core', 'screen', 'media', 'feed']
+const lwText = () => {
+  try { return LW_GROUPS.map((g) => readFileSync(new URL(`../host-plugin/lw/${g}.mjs`, import.meta.url), 'utf8')).join('\n') } catch { return '' }
+}
+
 import { register } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -300,7 +306,7 @@ plugin.apply(ctx)
 
 const capabilities = registered.find((tool) => tool.name === 'lw_capabilities')
 const quickApp = registered.find((tool) => tool.name === 'lw_quickapp')
-const pluginSource = source('../host-plugin/index.mjs')
+const pluginSource = source('../host-plugin/index.mjs') + lwText()
 const quickToolSource = between(pluginSource, "name: 'lw_quickapp'", "name: 'lw_launch'")
 
 check.run('插件: 有 lw_capabilities 与 lw_quickapp', capabilities !== undefined && quickApp !== undefined)
