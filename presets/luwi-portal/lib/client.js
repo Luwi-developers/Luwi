@@ -1109,6 +1109,7 @@ window.__ModuleLoader__.load({
       'overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
       '#lwp-history .lwp-history-row .lwp-history-when{font-size:11px;color:#6b7280}',
       '#lwp-history .lwp-history-empty{font-size:12px;text-align:center;padding:20px 0;color:#6b7280}',
+      '#lwp-history .lwp-history-run{margin:12px 0 4px;font-size:12px;color:#6b7280;letter-spacing:.02em}',
       '#lwp-history .lwp-history-more{margin:8px 0;padding:10px;border-radius:12px;border:1px solid #e5e7eb;background:#f9fafb;font-size:12px;color:#6b7280}',
       '#lwp-history .lwp-history-hint{padding:12px 0 16px;text-align:center;font-size:11px;color:#9ca3af}',
       '#lwp-history .lwp-history-new{appearance:none;border:0;border-radius:16px;padding:11px 14px;',
@@ -3994,6 +3995,34 @@ window.__ModuleLoader__.load({
       }
 
       /** 把这一窗按当前搜索词重画 (窗口开着才会被调到) */
+      /** 一场 = 同一天的对话 (场账拿不到的场合, 门户这一层就近按日期归, 不硬造 mode) */
+      function dayOf(at) {
+        if (!(at > 0)) return ''
+        var d = new Date(at)
+        var m = d.getMonth() + 1
+        var day = d.getDate()
+        return d.getFullYear() + '-' + (m < 10 ? '0' + String(m) : String(m)) + '-' + (day < 10 ? '0' + String(day) : String(day))
+      }
+
+      function weekdayOf(at) {
+        if (!(at > 0)) return ''
+        return ['日', '一', '二', '三', '四', '五', '六'][new Date(at).getDay()]
+      }
+
+      function groupByDay(rows) {
+        var order = []
+        var map = {}
+        for (var i = 0; i < rows.length; i += 1) {
+          var key = dayOf(rows[i].at) || '时间不明'
+          if (!map[key]) {
+            map[key] = { key: key, label: key === '时间不明' ? key : key + ' 周' + weekdayOf(rows[i].at), rows: [] }
+            order.push(map[key])
+          }
+          map[key].rows.push(rows[i])
+        }
+        return order
+      }
+
       function renderHistory() {
         if (!els.historyList) return
         var snapshot = null
@@ -4013,12 +4042,23 @@ window.__ModuleLoader__.load({
             : '没有匹配的对话'))
           return
         }
-        // T8b: 最近 5 场, 上翻哨兵每次再要 5 场; 搜索时不摆哨兵 —— 找东西就该一次给到底 (封顶 20)
+        // T8b: 一屏 5 场 (一场 = 同一天的那些对话), 上翻一次再要 5 场;
+        // 搜索时不摆哨兵, 一次给到底 (仍封 20) —— 找东西不该再点「上翻」
         var searching = historyQuery.trim() !== ''
-        var shown = searching ? Math.min(rows.length, HISTORY_CAP) : Math.min(rows.length, Math.min(HISTORY_CAP, historyShown))
-        for (var i = 0; i < shown; i += 1) els.historyList.appendChild(historyRow(rows[i]))
-        if (!searching && rows.length > shown) {
-          var more = h('button', 'lwp-history-more', '上翻看更早的 ' + HISTORY_PAGE + ' 场 (还有 ' + (rows.length - shown) + ' 场)')
+        if (searching) {
+          var found = Math.min(rows.length, HISTORY_CAP)
+          for (var s = 0; s < found; s += 1) els.historyList.appendChild(historyRow(rows[s]))
+          return
+        }
+        var runs = groupByDay(rows)
+        var shown = Math.min(runs.length, Math.min(HISTORY_CAP, historyShown))
+        for (var r = 0; r < shown; r += 1) {
+          var run = runs[r]
+          els.historyList.appendChild(h('div', 'lwp-history-run', run.label + ' · ' + run.rows.length + ' 条'))
+          for (var k = 0; k < run.rows.length; k += 1) els.historyList.appendChild(historyRow(run.rows[k]))
+        }
+        if (runs.length > shown) {
+          var more = h('button', 'lwp-history-more', '上翻看更早的 ' + HISTORY_PAGE + ' 场 (还有 ' + (runs.length - shown) + ' 场)')
           more.type = 'button'
           more.onclick = function () {
             historyShown += HISTORY_PAGE
@@ -4026,8 +4066,8 @@ window.__ModuleLoader__.load({
           }
           els.historyList.appendChild(more)
         }
-        // T8c: 到 20 场就停, 剩下的去后台找 —— 门户这一层只认自己看得到的那几场
-        if (rows.length > HISTORY_CAP) {
+        // T8c: 到 20 场就停, 剩下的去后台找 —— 门户这一层只认自己看得到的场
+        if (runs.length > HISTORY_CAP) {
           els.historyList.appendChild(h('div', 'lwp-history-hint', '更多历史需在后台查找'))
         }
       }
