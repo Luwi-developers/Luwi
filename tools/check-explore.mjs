@@ -178,7 +178,7 @@ check(
 
 const persona = exploreBlock.slice(exploreBlock.indexOf('prefix: |-'), exploreBlock.indexOf('suffix: |-'))
 const needed = (phrase) => check(`persona 里有「${phrase}」`, persona.includes(phrase), true)
-needed('这一趟的目标 (不是"完成任务")')
+needed('### 这一趟的目标')
 needed('不对任何应用做不可逆操作')
 needed('不改任何已有文件')
 needed('不发任何信息')

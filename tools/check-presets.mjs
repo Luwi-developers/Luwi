@@ -125,15 +125,34 @@ expect(preset.includes('# lw-preset:'), 'preset-luwi 缺少 `# lw-preset:` 版�
 expect(!preset.includes('至少一条'), 'persona 不该再要求「一个 turn 至少一条」: 模型会把每个 step 当一轮, 第二轮就多一句')
 expect(preset.includes('说完就够') && preset.includes('不算'), 'persona 第 13 条要写「说完就够 … 回执之后那一步不算新的一轮」')
 
-// ④ 工具表与 explore 逐行一致
+// ④ 工具表与 agent 逐行一致 (T7 2.8.2: 默认档只少了「计划模式」与「子代理」那两组 —— 那两组是
+//    给场层用的, 对话场里主人要的是「直接说、直接做」, 所以默认档不再摆计划与分身的入口;
+//    其余每一行必须与 agent 同一份, 免得两边各自漂)
 const marker = '          - id: agent-instructions'
 const cut = (text) => {
   const at = text.indexOf(marker)
   return at < 0 ? '' : text.slice(at).trimEnd()
 }
+/** 去掉 `- id: X` 到下一个顶层 `- id:` 之间那一段 (含组内子插件) */
+const withoutGroup = (text, id) => {
+  const at = text.indexOf(`          - id: ${id}\n`)
+  if (at < 0) return text
+  const rest = text.slice(at + `          - id: ${id}\n`.length)
+  const next = rest.search(/\n          - id: /u)
+  return text.slice(0, at) + (next < 0 ? '' : rest.slice(next + 1))
+}
 const luwiTools = cut(preset)
+const agentTools = cut(explore)
 expect(luwiTools !== '', 'persona 之后找不到工具表 (`- id: agent-instructions`)')
-expect(luwiTools === cut(explore), '工具表与 agent 不一致 —— 默认档要能干活, 表必须同一份')
+expect(agentTools !== '', 'agent 预设里找不到工具表')
+expect(
+  luwiTools === withoutGroup(withoutGroup(agentTools, 'planning'), 'delegation'),
+  '默认档的工具表应该 = agent 那表去掉 planning 与 delegation 两组, 其余逐行同一份',
+)
+expect(!luwiTools.includes('- id: planning'), '默认档不该再摆计划模式的入口 (T7 瘦身)')
+expect(!luwiTools.includes('- id: delegation'), '默认档不该再摆子代理的入口 (T7 瘦身)')
+expect(agentTools.includes('- id: planning') && agentTools.includes('- id: delegation'),
+  '场层预设要留计划模式与子代理 (work 场真会用到)')
 
 // 默认档: Kotlin 常量 + pack-host 的拷表
 expect(/const val DEFAULT_PRESET = "luwi"/.test(kotlin), 'CustomPresets.DEFAULT_PRESET 应该是 luwi')
