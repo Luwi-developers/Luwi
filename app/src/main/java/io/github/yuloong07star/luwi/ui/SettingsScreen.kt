@@ -45,6 +45,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -2707,7 +2709,14 @@ private fun PluginItems() {
     var slotDialog by remember { mutableStateOf<String?>(null) }
     // 浮标外观 (协议 10.1): 挑一个主题插件, 或者换回内置画法
     var themeDialog by remember { mutableStateOf(false) }
-    val entries = remember(revision, PluginUi.revision) { PluginManager.entries(context) }
+    // 条目要读磁盘 (清单 / 授权 / 宿主状态): 放到 IO 线程读, 插件多了也不卡首帧 (2026-12-07)
+    var loaded by remember { mutableStateOf(false) }
+    var pluginEntries by remember { mutableStateOf<List<PluginManager.Entry>>(emptyList()) }
+    LaunchedEffect(revision, PluginUi.revision) {
+        pluginEntries = withContext(Dispatchers.IO) { PluginManager.entries(context) }
+        loaded = true
+    }
+    val entries = pluginEntries
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -2722,7 +2731,9 @@ private fun PluginItems() {
         }
     }
 
-    if (entries.isEmpty()) {
+    if (!loaded) {
+        // 读磁盘那一下还没回来: 先什么都不摆, 免得闪一句 "还没有装任何插件" (2026-12-07)
+    } else if (entries.isEmpty()) {
         // 空态拆两句 (2026-12-06): 一句说"没有", 一句说"从哪来" —— 原来一句太长, 半行折断看不出重点
         PlaceholderItems(stringResource(R.string.settings_plugin_empty))
         PlaceholderItems(stringResource(R.string.settings_plugin_empty_hint, PluginStore.root(context).absolutePath))
@@ -2949,13 +2960,18 @@ private fun PluginBadge(state: PluginState) {
         PluginState.ENABLED -> colorScheme.primary
         PluginState.STOPPED -> colorScheme.onSurfaceVariantSummary
     }
+    // 形状符号只是给人看的形状: 朗读只念短词, 不念那个符号 (2026-12-07)
+    val spoken = text.drop(2)
     Text(
         text = text,
         style = MiuixTheme.textStyles.footnote1,
         color = ink,
+        maxLines = 1,
+        softWrap = false,
         modifier = Modifier
             .background(fill, RoundedCornerShape(8.dp))
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clearAndSetSemantics { contentDescription = spoken },
     )
 }
 
