@@ -9,12 +9,17 @@ const read = (p) => readFileSync(path(p), 'utf8')
 
 const clockPath = 'app/src/main/java/io/github/yuloong07star/luwi/time/LwClock.kt'
 const testPath = 'app/src/test/java/io/github/yuloong07star/luwi/time/LwClockTest.kt'
+const ntpPath = 'app/src/main/java/io/github/yuloong07star/luwi/time/LwNtp.kt'
+const basePath = 'app/src/main/java/io/github/yuloong07star/luwi/time/LwTimeBase.kt'
+const baseTestPath = 'app/src/test/java/io/github/yuloong07star/luwi/time/LwTimeBaseTest.kt'
 
 const problems = []
 const fails = []
+let passed = 0
 function check(name, fn) {
   try {
     fn()
+    passed += 1
   } catch (error) {
     fails.push(`${name}: ${error.message}`)
   }
@@ -24,8 +29,14 @@ function must(condition, message) {
 }
 
 must(existsSync(path(clockPath)), `${clockPath} 不在`)
+must(existsSync(path(ntpPath)), `${ntpPath} 不在`)
+must(existsSync(path(basePath)), `${basePath} 不在`)
+must(existsSync(path(baseTestPath)), `${baseTestPath} 不在`)
 const clock = read(clockPath)
 const test = read(testPath)
+const ntp = read(ntpPath)
+const base = read(basePath)
+const baseTest = read(baseTestPath)
 
 // 一、是一个 object, 名字对, 纯函数 (不碰 Android)
 check('一、LwClock 是 internal object 且不碰 Android', () => {
@@ -111,6 +122,67 @@ check('九、AutomationRule 转发给 LwClock', () => {
   must(!/OffsetDateTime\.parse/.test(rule), 'AutomationRule 里还留着自己解析 ISO 的代码')
 })
 
-console.log(fails.length === 0 ? 'check-clock: 九节都过' : `check-clock: ${fails.length} 节没过`)
+// 十、SNTP 采样: 只用 java.net, 打点走 elapsed, 四台 + min-RTT
+check('十、LwNtp 是一次真正的 SNTP 采样', () => {
+  must(/internal object LwNtp/.test(ntp), '没有 internal object LwNtp')
+  for (const name of ['DatagramSocket', 'stampAt(', 'MAX_RTT_MS', 'GOOD_RTT_MS', 'offsetOf(', 'rttOf(', 'usable(']) {
+    must(ntp.includes(name), `缺 ${name}`)
+  }
+  must(/elapsedRealtime/.test(ntp), '打点没有用 elapsedRealtime')
+  must(!/System\.currentTimeMillis/.test(ntp), 'LwNtp 里读了墙上时间, 改时间那一刻的样本就废了')
+  must(
+    /HOSTS = listOf\("ntp\.aliyun\.com", "cn\.pool\.ntp\.org", "time\.cloudflare\.com", "pool\.ntp\.org"\)/.test(ntp),
+    '四台服务器清单不对',
+  )
+  must(/MIN-RTT|min-RTT|rttMs < best!!\.rttMs/.test(ntp), '没有按 min-RTT 取最优样本')
+})
+
+// 十一、锚点与频偏: 单调时钟 / boot_id / ppm / 回拨拒绝 / 健康度三档
+check('十一、LwTimeBase 有锚点, 频偏与健康度', () => {
+  must(/internal object LwTimeBase/.test(base), '没有 internal object LwTimeBase')
+  for (const name of [
+    'elapsedRealtime',
+    'boot_id',
+    'ppm',
+    'BACKWARDS_MS',
+    'estimatePpm(',
+    'elapsedFor(',
+    'fun interface Ticker',
+    'jumps',
+    'lateness',
+    'FRESH_MS',
+    'STALE_MS',
+    'recordLate(',
+    'fun reset()',
+  ]) {
+    must(base.includes(name), `缺 ${name}`)
+  }
+  must(/"ok"/.test(base) && /"stale"/.test(base) && /"untrusted"/.test(base), 'health 三档没写全')
+  must(/const val FILE = "clock\.json"/.test(base), '锚点文件名不对')
+  must(/\$FILE\.tmp/.test(base), '写盘不是"先临时文件再改名"')
+  must(/if \(drift > BACKWARDS_MS\) return Adoption\(false/.test(base), '没有拒绝回拨')
+  must(/elapsed < current\.baseElapsedMs/.test(base), 'elapsed 回退时没作废旧锚点')
+})
+
+// 十二、可信时间的单测: 六条 + LwClock 三条 (默认档与 DST 两条)
+check('十二、可信时间与 DST 的单测在', () => {
+  for (const name of [
+    'systemClockJumpDoesNotMoveTrustedNow',
+    'skewRegressionRecoversPpm',
+    'anchorRejectsBackwardsJump',
+    'elapsedForRoundTrip',
+    'ntpOffsetAndDelay',
+    'dstGapAndOverlap',
+  ]) {
+    must(baseTest.includes(`fun ${name}(`), `LwTimeBaseTest 缺 ${name}`)
+  }
+  for (const name of ['defaultThenKindFallsBackByWhenKind', 'dstGapSkipsForward', 'dstOverlapTakesFirst']) {
+    must(test.includes(`fun ${name}(`), `LwClockTest 缺 ${name}`)
+  }
+  must(/assertEquals\(5_000L, decision\.driftMs\)/.test(baseTest), '回拨那条没断言差了多少')
+  must(/assertEquals\(0\.0, LwTimeBase\.estimatePpm/.test(baseTest), '样本不足三条那一条不在')
+})
+
+console.log(fails.length === 0 ? `check-clock: ${passed} 节都过` : `check-clock: ${fails.length} 节没过 (过了 ${passed})`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)

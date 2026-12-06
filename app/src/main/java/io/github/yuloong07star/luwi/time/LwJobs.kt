@@ -43,7 +43,15 @@ internal object LwJobs {
         val nextAt: Long,
         val thenKind: String,
         val firedAt: Long = 0L,
+        /** 上一响比目标晚多少 (业务口径, 含补发); 0 = 还没响过或没量到 */
+        val lastLateMs: Long = 0L,
     )
+
+    /** 对账与写账共用的一把锁: `read -> 判 -> 写 -> 排` 必须是一段, 否则两个写者交叉会丢行 */
+    private val gate = Any()
+
+    /** 上一次排出去的那一版账: 同源同 id 同 nextAt 同通道就不再 cancel + set 一遍 */
+    @Volatile private var armedKey: String = ""
 
     fun fileOf(context: Context): File = File(File(File(context.filesDir, DshHost.HOME_DIR), "lw"), FILE)
 
@@ -92,7 +100,7 @@ internal object LwJobs {
             val nextAt = row.optLong("nextAt", 0L)
             if (nextAt <= 0L) continue
             val thenKind = row.optString("then").ifBlank { if (source == "automation") "task" else "router" }
-            jobs += Job(source, id, nextAt, thenKind, row.optLong("firedAt", 0L))
+            jobs += Job(source, id, nextAt, thenKind, row.optLong("firedAt", 0L), row.optLong("lastLateMs", 0L))
         }
         return jobs
     }
@@ -131,23 +139,25 @@ internal object LwJobs {
      * 只改自己那一条: 别的来源原样留着
      *
      * 三个写者各排各的闹钟, 谁都不许把别人的那一行写丢 (这正是"一本账"要解决的问题)
+     * `read -> merge -> write` 三步整段上锁: 两个写者同时改账, 后写的会把先写的那一行覆盖掉
      */
-    fun upsert(context: Context, source: String, id: String, nextAt: Long, thenKind: String): Boolean {
-        if (source !in SOURCES || id.isBlank() || nextAt <= 0L) return false
-        val saved = write(context, merge(read(context), Job(source, id, nextAt, thenKind)))
-        // 写完顺手把最近那一响排上: 全仓只有这一层碰 AlarmManager, 写的人不用管闹钟
-        if (saved) reconcile(context)
-        return saved
-    }
+    fun upsert(context: Context, source: String, id: String, nextAt: Long, thenKind: String): Boolean =
+        synchronized(gate) {
+            if (source !in SOURCES || id.isBlank() || nextAt <= 0L) return@synchronized false
+            val saved = write(context, merge(read(context), Job(source, id, nextAt, thenKind)))
+            // 写完顺手把最近那一响排上: 全仓只有这一层碰 AlarmManager, 写的人不用管闹钟
+            if (saved) reconcile(context)
+            saved
+        }
 
     /** 撤掉自己那一条: 排期关掉之后, 账本上不许留一个不会响的幽灵 */
-    fun drop(context: Context, source: String, id: String): Boolean {
+    fun drop(context: Context, source: String, id: String): Boolean = synchronized(gate) {
         val jobs = read(context)
         val rest = without(jobs, source, id)
-        if (rest.size == jobs.size) return true
+        if (rest.size == jobs.size) return@synchronized true
         val saved = write(context, rest)
         if (saved) reconcile(context)
-        return saved
+        saved
     }
 
     /** 同一来源同一条目替换掉, 别人的那一行原样留着 (纯函数, 好测) */
@@ -167,7 +177,8 @@ internal object LwJobs {
                     .put("id", job.id)
                     .put("nextAt", job.nextAt)
                     .put("then", job.thenKind)
-                    .put("firedAt", job.firedAt),
+                    .put("firedAt", job.firedAt)
+                    .put("lastLateMs", job.lastLateMs),
             )
         }
         return JSONObject().put("jobs", list).toString(2)
@@ -186,45 +197,79 @@ internal object LwJobs {
      * **只有硬档 (remind) 走 `setAlarmClock`** —— 它会在状态栏挂一个闹钟图标、并比普通精确闹钟更强势,
      * 常规档 (task / router) 用 `setExactAndAllowWhileIdle`; 没有准点权限就都退
      * `setAndAllowWhileIdle`, 并把 `degraded` 回报给调用方写进读数 (2026-12-06 主人定)
+     *
+     * 常规档 **钉在单调时钟上** (`ELAPSED_REALTIME_WAKEUP` + [LwTimeBase.elapsedFor]): 用户改时间、
+     * 运营商校时都平移不了它; 硬档只能吃 RTC, 由 `TIME_SET` 广播与 60 秒看门狗两道兜
+     *
+     * 幂等短路: 同源同 id 同 nextAt 同通道已经排过就不再 cancel + set 一遍 —— 系统侧每次 set 都是
+     * "撤销 + 重新入队", 在 Doze 边缘反复重排会让系统重新算 defer
      */
     fun arm(context: Context, job: Job): Boolean {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val channel = channelOf(job)
-        val pending = pendingOf(context, channel, job)
-        return runCatching {
+        val exact = channel == LwClock.RC_HARD || canArmExactly(context)
+        val key = job.source + "|" + job.id + "|" + job.nextAt + "|" + channel + "|" + (if (exact) "exact" else "idle")
+        if (key == armedKey) return exact
+        val targetElapsed = LwTimeBase.elapsedFor(job.nextAt)
+        val pending = pendingOf(context, channel, job, targetElapsed)
+        val set = runCatching {
             when {
                 channel == LwClock.RC_HARD -> {
-                    // showIntent 传 null: 这个 PendingIntent 是"到点喊哪一个执行者", 不是"点图标开哪一页"
-                    manager.setAlarmClock(AlarmManager.AlarmClockInfo(job.nextAt, null), pending)
+                    // showIntent 指门户: 点状态栏那颗闹钟图标回到应用首屏, 不落某一层
+                    manager.setAlarmClock(AlarmManager.AlarmClockInfo(job.nextAt, showIntentOf(context)), pending)
                     true
                 }
-                canArmExactly(context) -> {
-                    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, job.nextAt, pending)
+                exact -> {
+                    manager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, targetElapsed, pending)
                     true
                 }
                 else -> {
-                    manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, job.nextAt, pending)
-                    false
+                    manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, targetElapsed, pending)
+                    true
                 }
             }
-        }.getOrElse { false }
+        }.getOrDefault(false)
+        armedKey = if (set) key else ""
+        return if (set) exact else false
     }
+
+    /**
+     * 状态栏闹钟图标点开哪一页: 门户
+     *
+     * `MainActivity` 不带会话 id 打开时就是门户首屏 (带 id 才落到某一场对话);
+     * `SINGLE_TOP` 让它复用现有窗口, 从球 / 通知回来也不会另起一屏
+     */
+    private fun showIntentOf(context: Context): PendingIntent = PendingIntent.getActivity(
+        context,
+        0,
+        Intent(context, io.github.yuloong07star.luwi.MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     /** 撤掉两条通道的闹钟 (账空了、或者整条作废时用) */
     fun cancel(context: Context) {
+        armedKey = ""
         val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         for (channel in intArrayOf(LwClock.RC_HARD, LwClock.RC_REGULAR)) {
             runCatching { manager.cancel(pendingOf(context, channel)) }
         }
     }
 
-    /** 把"这一版 nextAt 已经送出去过"记进账: 补一次之后不再拿同一个过去的时间反复 arm */
-    fun markFired(context: Context, source: String, id: String): Boolean = runCatching {
-        val jobs = read(context)
-        val hit = jobs.firstOrNull { it.source == source && it.id == id } ?: return@runCatching false
-        if (hit.firedAt == hit.nextAt) return@runCatching true
-        write(context, merge(jobs, hit.copy(firedAt = hit.nextAt)))
-    }.getOrDefault(false)
+    /**
+     * 把"这一版 nextAt 已经送出去过"记进账: 补一次之后不再拿同一个过去的时间反复 arm
+     *
+     * @param lateMs 这一响比目标晚了多少 (业务口径), 记进 `lastLateMs` 供 `tools/clock-stats.mjs` 出分位
+     */
+    fun markFired(context: Context, source: String, id: String, lateMs: Long = 0L): Boolean =
+        synchronized(gate) {
+            runCatching {
+                val jobs = read(context)
+                val hit = jobs.firstOrNull { it.source == source && it.id == id } ?: return@runCatching false
+                if (hit.firedAt == hit.nextAt && hit.lastLateMs == lateMs) return@runCatching true
+                write(context, merge(jobs, hit.copy(firedAt = hit.nextAt, lastLateMs = lateMs)))
+            }.getOrDefault(false)
+        }
 
     /**
      * 清掉升级前那三条旧闹钟 (41 自动化 / 43 主动对话 / 44 判断层)
@@ -258,23 +303,45 @@ internal object LwJobs {
         if (cleared > 0) Log.i(TAG, "cleared $cleared legacy alarms (41/43/44)")
     }
 
-    /** 与 [arm] 里同一个 PendingIntent; extras 不参与匹配, 但接收器要靠它们认人. */
-    private fun pendingOf(context: Context, channel: Int, job: Job? = null): PendingIntent = PendingIntent.getBroadcast(
+    /**
+     * 与 [arm] 里同一个 PendingIntent; extras 不参与匹配, 但接收器要靠它们认人
+     *
+     * [armedElapsed] 是真正排给系统的那一刻 (elapsed 口径): 到点那一拍用它算"系统唤醒晚了多少",
+     * 与业务口径的 late 分开记 (2026-12-06 刀三)
+     */
+    private fun pendingOf(
+        context: Context,
+        channel: Int,
+        job: Job? = null,
+        armedElapsed: Long = 0L,
+    ): PendingIntent = PendingIntent.getBroadcast(
         context,
         channel,
         Intent(context, LwJobsReceiver::class.java)
             .setAction(LwJobsReceiver.ACTION)
             .putExtra(LwJobsReceiver.EXTRA_CHANNEL, channel)
             .putExtra(LwJobsReceiver.EXTRA_SOURCE, job?.source.orEmpty())
-            .putExtra(LwJobsReceiver.EXTRA_ID, job?.id.orEmpty()),
+            .putExtra(LwJobsReceiver.EXTRA_ID, job?.id.orEmpty())
+            .putExtra(LwJobsReceiver.EXTRA_TARGET, job?.nextAt ?: 0L)
+            .putExtra(LwJobsReceiver.EXTRA_ARMED, armedElapsed),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
     /**
      * 对账: 挑下一响排上; 过期的那条按 [whenDue] 处理
      * 回一行读数 (没有账就 null)
+     *
+     * `now` 默认取可信时间: 用户把时间往前拨 1 小时, 账上那笔不会瞬间变成"迟到 60 分钟"被 skip 删掉
+     * 整段上锁: 里面会写账本, 而 write 本身不是原子的读改写
      */
-    fun reconcile(context: Context, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String? {
+    fun reconcile(
+        context: Context,
+        now: Long = LwTimeBase.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): String? = synchronized(gate) { reconcileLocked(context, now, zone) }
+
+    /** [reconcile] 的本体: 调用方已经拿着 [gate] */
+    private fun reconcileLocked(context: Context, now: Long, zone: ZoneId): String? {
         val jobs = read(context)
         val job = nextOf(jobs)
         if (job == null) {
@@ -305,8 +372,9 @@ internal object LwJobs {
      * 广播接收器或心跳线程因为一本账本崩掉
      */
     fun poke(context: Context, why: String) {
+        LwTimeBase.ensure(context)
         runCatching { reconcile(context) }
-            .onSuccess { line -> if (line != null) Log.i(TAG, "reconcile after $why: $line") }
+            .onSuccess { line -> if (line != null) Log.i(TAG, "reconcile after $why: $line" + LwTimeBase.badge()) }
             .onFailure { Log.w(TAG, "reconcile after $why failed", it) }
     }
 

@@ -170,6 +170,15 @@ internal object LwClock {
     fun channelOf(thenKind: String): Int = if (thenKind == "remind") RC_HARD else RC_REGULAR
 
     /**
+     * 调用方没给"到点做什么"时的默认: 时间类默认提醒, 其余默认开一场
+     *
+     * 以前这里按 `task` 兜底, 会把本该准点的提醒悄悄降成常规档; 档位只由用户的配置决定
+     * (自动指令的 `then.kind` / 主动对话开关), 没有或未开就什么都不做 (2026-12-06 主人定)
+     */
+    fun defaultThenKind(whenKind: String?): String =
+        if (whenKind == "time" || whenKind == "once") "remind" else "task"
+
+    /**
      * 一行读数: `下次 12-03 08:00 (还有 3 小时 12 分)`
      */
     fun describe(at: Long, now: Long, zone: ZoneId): String {

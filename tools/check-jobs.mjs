@@ -13,9 +13,11 @@ const receiverPath = 'app/src/main/java/io/github/yuloong07star/luwi/time/LwJobs
 const testPath = 'app/src/test/java/io/github/yuloong07star/luwi/time/LwJobsTest.kt'
 
 const fails = []
+let passed = 0
 const check = (name, fn) => {
   try {
     fn()
+    passed += 1
   } catch (error) {
     fails.push(`${name}: ${error.message}`)
   }
@@ -120,8 +122,8 @@ check('九、三处旧排期都在记账', () => {
   const proactive = read('app/src/main/java/io/github/yuloong07star/luwi/tool/ProactiveSchedule.kt')
   const router = read('app/src/main/java/io/github/yuloong07star/luwi/tool/RouterTick.kt')
 
-  must(/runCatching \{ LwJobs\.upsert\(context, "automation", "time", at, thenKind \?: "task"\) \}/.test(automation),
-    '自动化没有记账 (或没带 then.kind)')
+  must(/runCatching \{ LwJobs\.upsert\(context, "automation", "time", at, thenKind \?: AutomationRule\.defaultThenKind\(whenKind\)\) \}/.test(automation),
+    '自动化没有记账 (或没按 when.kind 给默认)')
   must(/runCatching \{ LwJobs\.drop\(context, "automation", "time"\) \}/.test(automation),
     '自动化的闹钟撤了, 账本上没跟着撤')
 
@@ -137,8 +139,8 @@ check('九、三处旧排期都在记账', () => {
 
   // 号码与 then.kind 必须是同一轮算出来的: 不许扫两遍规则
   const engine = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
-  must(/private fun armNearestAlarm\(context: Context, now: Long = System\.currentTimeMillis\(\)\) \{/.test(engine),
-    '没有 armNearestAlarm')
+  must(/private fun armNearestAlarm\(context: Context, now: Long = LwTimeBase\.now\(\)\) \{/.test(engine),
+    '没有 armNearestAlarm (或 now 不是可信时间)')
   must(/val entry = nextAlarmEntry\(now\)/.test(engine), 'armNearestAlarm 里不是只扫一次')
   must(!/armTimeAlarm\(context, nextAlarm\(\)\)/.test(engine), '还有地方拿不到 then.kind 就排闹钟')
 })
@@ -156,24 +158,24 @@ check('十、写账的单测在', () => {
   }
 })
 
-// 十一、六个对账入口: 服务起 / 解锁 / 广播 / 一场跑完 / 15 分钟心跳 / 开机
-check('十一、六个对账入口都在', () => {
+// 十一、对账入口: 服务起 / 解锁 / 广播 / 一场跑完 / 15 分钟心跳 / 开机 / 改时间 / 跳变看门狗
+check('十一、八个对账入口都在', () => {
   const reasons = new Set()
   for (const full of ktFiles(join(root, 'app/src/main/java'))) {
     const text = readFileSync(full, 'utf8')
     for (const m of text.matchAll(/LwJobs\.poke\([^,]+,\s*"([a-z-]+)"\)/g)) reasons.add(m[1])
   }
-  must(reasons.size === 6, `对账入口只有 ${reasons.size} 个: ${[...reasons].join(',')}`)
-  for (const why of ['service', 'unlock', 'alarm', 'task-done', 'heartbeat', 'boot']) {
+  must(reasons.size === 8, `对账入口只有 ${reasons.size} 个: ${[...reasons].join(',')}`)
+  for (const why of ['service', 'unlock', 'alarm', 'task-done', 'heartbeat', 'boot', 'time-changed', 'clock-jump']) {
     must(reasons.has(why), `少了 ${why} 这一口`)
   }
   // 接收器必须真的在 manifest 里: 只建了类不注册, 到点那一条广播谁也收不到
   const manifest = read('app/src/main/AndroidManifest.xml')
   must(/<receiver\s+android:name="\.time\.LwJobsReceiver"\s+android:exported="false"/.test(manifest),
     'LwJobsReceiver 没在 manifest 里注册 (或不是 exported=false)')
-  // poke 自己不许抛: 里面必须是 runCatching
-  must(/fun poke\(context: Context, why: String\) \{\s*runCatching \{ reconcile\(context\) \}/.test(jobs),
-    'poke 没有把 reconcile 包进 runCatching')
+  // poke 自己不许抛: 先把锚点读进来, 再 runCatching
+  must(/fun poke\(context: Context, why: String\) \{\s*LwTimeBase\.ensure\(context\)\s*runCatching \{ reconcile\(context\) \}/.test(jobs),
+    'poke 没有先 ensure 锚点再把 reconcile 包进 runCatching')
   // 15 分钟闸只给心跳那口用, 不许顺手改 60 s 的拍子
   const engine = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
   must(/private const val POKE_INTERVAL_MS = 15 \* 60_000L/.test(engine), '心跳闸不是 15 分钟')
@@ -212,15 +214,21 @@ check('十二、旧接收器删净且分派齐全', () => {
 check('十三、PendingIntent 带 source/id', () => {
   must(/putExtra\(LwJobsReceiver\.EXTRA_SOURCE, job\?\.source\.orEmpty\(\)\)/.test(jobs), 'extras 里没有 source')
   must(/putExtra\(LwJobsReceiver\.EXTRA_ID, job\?\.id\.orEmpty\(\)\)/.test(jobs), 'extras 里没有 id')
-  must(/pendingOf\(context, channel, job\)/.test(jobs), 'arm 没把 job 传下去')
-  must(/private fun pendingOf\(context: Context, channel: Int, job: Job\? = null\)/.test(jobs), 'pendingOf 签名没带 job')
+  must(/pendingOf\(context, channel, job, targetElapsed\)/.test(jobs), 'arm 没把 job 与实排时刻传下去')
+  must(/private fun pendingOf\([\s\S]{0,200}?job: Job\? = null,[\s\S]{0,80}?armedElapsed: Long = 0L/.test(jobs),
+    'pendingOf 签名没带 job 与实排时刻')
 })
 
-// 十四、只有硬档用 setAlarmClock; 常规档走 setExactAndAllowWhileIdle
-check('十四、只有硬档 setAlarmClock', () => {
-  must(/channel == LwClock\.RC_HARD -> \{[\s\S]{0,200}?setAlarmClock\(/.test(jobs), '硬档没走 setAlarmClock')
+// 十四、只有硬档用 setAlarmClock, 且 showIntent 指门户
+check('十四、只有硬档 setAlarmClock 且点图标回门户', () => {
+  must(/channel == LwClock\.RC_HARD -> \{[\s\S]{0,300}?setAlarmClock\(/.test(jobs), '硬档没走 setAlarmClock')
   must(/setExactAndAllowWhileIdle\(/.test(jobs), '常规档没有精确闹钟那一档')
-  must(/AlarmClockInfo\(job\.nextAt, null\)/.test(jobs), 'showIntent 不该塞广播 PI')
+  must(/AlarmClockInfo\(job\.nextAt, showIntentOf\(context\)\)/.test(jobs), 'showIntent 没指门户')
+  must(/private fun showIntentOf\(context: Context\): PendingIntent = PendingIntent\.getActivity\(/.test(jobs),
+    'showIntentOf 不是 getActivity 那条路')
+  must(/Intent\(context, io\.github\.yuloong07star\.luwi\.MainActivity::class\.java\)/.test(jobs),
+    'showIntentOf 没指 MainActivity')
+  must(!/EXTRA_OPEN_SESSION/.test(jobs), 'showIntent 带了会话 id, 点图标会落到某一层而不是门户')
 })
 
 // 十五、过期补一次不自我重排
@@ -247,6 +255,95 @@ check('十七、升级清旧闹钟', () => {
   must(/LwJobs\.cleanupLegacy\(application\)/.test(engine), '服务起来那口没调 cleanupLegacy')
 })
 
-console.log(fails.length === 0 ? 'check-jobs: 十七节都过' : `check-jobs: ${fails.length} 节没过`)
+// 十八、常规档钉在单调时钟上 (T5c 刀二)
+check('十八、常规档钉在单调时钟上', () => {
+  const hits = (jobs.match(/ELAPSED_REALTIME_WAKEUP/g) ?? []).length
+  must(hits >= 2, `ELAPSED_REALTIME_WAKEUP 只出现 ${hits} 次, 常规档两档都要换基准`)
+  must(!/RTC_WAKEUP/.test(jobs), 'LwJobs 里还留着 RTC_WAKEUP 的常规档')
+  must(/LwTimeBase\.elapsedFor\(job\.nextAt\)/.test(jobs), '目标时刻没换算成 elapsed')
+  must(/fun reconcile\([\s\S]{0,120}?now: Long = LwTimeBase\.now\(\)/.test(jobs),
+    'reconcile 的默认 now 还是墙上时间')
+  // 三个写者排自己那一行时也拿可信时间
+  for (const file of [
+    'app/src/main/java/io/github/yuloong07star/luwi/tool/ProactiveSchedule.kt',
+    'app/src/main/java/io/github/yuloong07star/luwi/tool/RouterTick.kt',
+  ]) {
+    must(/LwTimeBase\.now\(\)/.test(read(file)), `${file.split('/').pop()} 还是按墙上时间算下一拍`)
+  }
+})
+
+// 十九、arm 幂等短路 + reconcile 单飞锁 (T5c 刀二)
+check('十九、arm 幂等短路与 reconcile 单飞锁', () => {
+  must(/private val gate = Any\(\)/.test(jobs), '没有进程内的锁')
+  must(/@Volatile private var armedKey/.test(jobs), '没有 armedKey')
+  must(/synchronized\(gate\)/.test(jobs), '没有 synchronized(gate)')
+  must(/if \(key == armedKey\) return exact/.test(jobs), 'arm 没有同一版账的短路')
+  must(/armedKey = if \(set\) key else ""/.test(jobs), 'arm 成功后没记住这一版')
+  must(/fun cancel\(context: Context\) \{\s*armedKey = ""/.test(jobs), 'cancel 没把短路键清掉')
+  must(/fun upsert\([\s\S]{0,200}?synchronized\(gate\)/.test(jobs), 'upsert 的读改写没上锁')
+})
+
+// 二十、defaultThenKind 真值表 (卡一): time / once -> remind, 其余 -> task
+check('二十、defaultThenKind 真值表', () => {
+  const clock = read('app/src/main/java/io/github/yuloong07star/luwi/time/LwClock.kt')
+  const rule = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationRule.kt')
+  const monitors = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationMonitors.kt')
+  const clockTest = read('app/src/test/java/io/github/yuloong07star/luwi/time/LwClockTest.kt')
+  must(/fun defaultThenKind\(whenKind: String\?\): String/.test(clock), 'LwClock 没有 defaultThenKind')
+  must(/if \(whenKind == "time" \|\| whenKind == "once"\) "remind" else "task"/.test(clock),
+    '默认规则不是 time/once -> remind, 其余 -> task')
+  must(/fun defaultThenKind\(whenKind: String\?\): String = LwClock\.defaultThenKind\(whenKind\)/.test(rule),
+    'AutomationRule 没转发 defaultThenKind')
+  must(!/thenKind \?: "task"/.test(monitors), 'armTimeAlarm 还在按 task 兜底')
+  must(/thenKind \?: AutomationRule\.defaultThenKind\(whenKind\)/.test(monitors), 'armTimeAlarm 没用默认档')
+  for (const line of ['"remind", LwClock.defaultThenKind("time")', '"remind", LwClock.defaultThenKind("once")']) {
+    must(clockTest.includes(line), `真值表缺 ${line}`)
+  }
+})
+
+// 二十一、改时间 / 改时区重算 (卡二)
+check('二十一、改时间/改时区要重算', () => {
+  const change = read('app/src/main/java/io/github/yuloong07star/luwi/time/TimeChangeReceiver.kt')
+  must(/class TimeChangeReceiver : BroadcastReceiver\(\)/.test(change), '没有 TimeChangeReceiver')
+  const manifest = read('app/src/main/AndroidManifest.xml')
+  must(
+    /<receiver\s+android:name="\.time\.TimeChangeReceiver"\s+android:exported="false">\s*<intent-filter>\s*<action android:name="android\.intent\.action\.TIME_SET" \/>\s*<action android:name="android\.intent\.action\.TIMEZONE_CHANGED" \/>\s*<\/intent-filter>\s*<\/receiver>/.test(manifest),
+    '清单里没有两条 action 的 TimeChangeReceiver',
+  )
+  for (const call of [
+    'AutomationEngine.invalidate()',
+    'ProactiveSchedule.arm(app)',
+    'RouterTick.arm(app)',
+    'LwTimeBase.onWallChanged(app)',
+    'LwJobs.poke(app, "time-changed")',
+  ]) {
+    must(change.includes(call), `TimeChangeReceiver 少了 ${call}`)
+  }
+  must(change.indexOf('ProactiveSchedule.arm(app)') < change.indexOf('LwJobs.poke(app, "time-changed")'),
+    '顺序反了: 先写者后对账')
+  must(/LwTimeBase\.watch\(context\)/.test(read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')),
+    '心跳里没有 60 秒跳变看门狗')
+  // 开机那条不许挂到 time 这一层的接收器上 (卡三: 闹钟不单独自启)
+  must(!/BOOT_COMPLETED/.test(change), 'TimeChangeReceiver 不该管开机')
+})
+
+// 二十二、到点 late / wake 两笔读数 (T5c 刀三)
+check('二十二、到点记 late 与 wake 两笔', () => {
+  const base = read('app/src/main/java/io/github/yuloong07star/luwi/time/LwTimeBase.kt')
+  must(/const val EXTRA_TARGET = "target"/.test(receiver), '没有 EXTRA_TARGET')
+  must(/const val EXTRA_ARMED = "armed"/.test(receiver), '没有 EXTRA_ARMED')
+  must(/putExtra\(LwJobsReceiver\.EXTRA_TARGET, job\?\.nextAt \?: 0L\)/.test(jobs), 'pendingOf 没带业务目标时刻')
+  must(/putExtra\(LwJobsReceiver\.EXTRA_ARMED, armedElapsed\)/.test(jobs), 'pendingOf 没带实排的 elapsed')
+  must(/val lateByBusiness = if \(target > 0L\) LwTimeBase\.now\(\) - target else 0L/.test(receiver), '没算业务迟到')
+  must(/val lateBySystem = if \(armed > 0L\) SystemClock\.elapsedRealtime\(\) - armed else 0L/.test(receiver),
+    '没算系统唤醒迟到')
+  must(/" late=" \+ lateByBusiness \+ "ms wake=" \+ lateBySystem/.test(receiver), '日志没把两笔分开写')
+  must(/fun recordLate\(context: Context, lateMs: Long, wakeMs: Long, source: String\)/.test(base),
+    'clock.json 没记 lateness')
+  must(/fun markFired\(context: Context, source: String, id: String, lateMs: Long = 0L\)/.test(jobs),
+    'jobs.json 没记 lastLateMs')
+})
+
+console.log(fails.length === 0 ? `check-jobs: ${passed} 节都过` : `check-jobs: ${fails.length} 节没过 (过了 ${passed})`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)

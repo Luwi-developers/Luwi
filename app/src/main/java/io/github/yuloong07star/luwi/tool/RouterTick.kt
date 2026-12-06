@@ -1,6 +1,7 @@
 package io.github.yuloong07star.luwi.tool
 
 import io.github.yuloong07star.luwi.time.LwJobs
+import io.github.yuloong07star.luwi.time.LwTimeBase
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -262,12 +263,14 @@ internal object RouterTick {
     /** 按当前开关排下一次 (关着就撤销) */
     fun arm(context: Context) {
         // T5 第六刀: 不再自己排闹钟, 只把"下次几点"记进账本
+        LwTimeBase.ensure(context)
         if (!enabled(context)) {
             runCatching { LwJobs.drop(context, "router", "tick") }
             return
         }
         val plan = runCatching { SimSetting.plan(context).wake }.getOrNull()
-        val now = System.currentTimeMillis()
+        // 下一拍按可信时间算: 系统钟被改过也不会把这一拍推远或拉近
+        val now = LwTimeBase.now()
         // 准点那一拍 (2026-11-10): 有事件型检测项就按"开始前 N 分钟"排, 没有就还是 25~55 分钟的随机
         val lead = runCatching { leadFor(context, now) }.getOrDefault(Lead())
         val next = now + gapWithLead(

@@ -109,4 +109,37 @@ class LwClockTest {
         val past = at("2026-12-05 07:30")
         assertEquals("下次 12-05 07:30 (已过 30 分)", LwClock.describe(past, now, zone))
     }
+
+    // 八、没给 then.kind 时的默认: 时间类提醒, 其余开一场
+    @Test
+    fun defaultThenKindFallsBackByWhenKind() {
+        assertEquals("remind", LwClock.defaultThenKind("time"))
+        assertEquals("remind", LwClock.defaultThenKind("once"))
+        assertEquals("task", LwClock.defaultThenKind("unlock"))
+        assertEquals("task", LwClock.defaultThenKind("all"))
+        assertEquals("task", LwClock.defaultThenKind(null))
+    }
+
+    // 九、DST 缺口: 春季 02:30 不存在, 顺延到 03:30
+    @Test
+    fun dstGapSkipsForward() {
+        val east = ZoneId.of("America/New_York")
+        val from = LocalDateTime.parse("2026-03-08 01:00", pattern).atZone(east).toInstant().toEpochMilli()
+        val next = LwClock.next("daily", from, east, minutes = 150)!!
+        assertEquals(
+            "2026-03-08 03:30",
+            java.time.Instant.ofEpochMilli(next).atZone(east).format(pattern),
+        )
+    }
+
+    // 十、DST 重复: 秋季 01:30 有两次, 取第一次 (EDT)
+    @Test
+    fun dstOverlapTakesFirst() {
+        val east = ZoneId.of("America/New_York")
+        val from = LocalDateTime.parse("2026-11-01 00:10", pattern).atZone(east).toInstant().toEpochMilli()
+        val next = LwClock.next("daily", from, east, minutes = 90)!!
+        val at = java.time.Instant.ofEpochMilli(next).atZone(east)
+        assertEquals("2026-11-01 01:30", at.format(pattern))
+        assertEquals(java.time.ZoneOffset.ofHours(-4), at.offset)
+    }
 }

@@ -6,6 +6,7 @@
 ## 三条约定
 
 1. **命名**: 面向设备与工作流的用 `lw-<动作>.ps1|mjs|sh|py`; 静态校验的用 `check-<对象>.mjs|py`;
+   读数与统计的用 `clock-<对象>.mjs`;
    构建产物类的用 `pack-` / `zip-` / `push-` / `gen-` / `make-` / `vector-` / `apk-` / `host-` / `build-` 开头;
    `lib/` 是 tools 自己的共享模块目录, 里面不按前缀管 (`lib/version.mjs` 被 `check-version-reader.mjs` import)
 2. **用法段**: 每个脚本开头都要有一段能看懂怎么调的字 (中文写 `用法:`, 英文写 `usage:`);
@@ -49,6 +50,9 @@
 | `check-docx-preview.mjs` | Office 预览那一包 (2.7.9 第 6 条 T8/T9) 的判据表: 包形状 / 装载 id 与包名一字不差 / `extension` 档与那两条**末尾不能带 `$`** 的模式 / 读字节走 `remote.workspaceFiles` / 渲染进 `sandbox` iframe / 10 MB 闸与三种失败 / `lib/client.js` 是打包产物 / 两张覆盖层表各一行且不在 `PluginRows` |
 | `check-phone-actions.mjs` | 手机直连那一条的判据表 (2.8.0 B3-c): 快应用能力只在 `QuickAppCapability.kt` 里 / 标准链接三种写法 / 包名不像包名就拒 / 快应用这一条不许调建屏 / 不可用明确 unsupported / `quick_app` 只走 deep link 且路由里没有虚拟屏 / 桥上有 capabilities 与 quickapp 两档 / 插件的两条工具参数与说明 / phone.md 的固定优先级 (native -> intent -> 无障碍 -> 虚拟屏 -> unsupported) / 点按找不到名字回三候选 (#27) / 按完回读 effect 与那一脚刹车 (#32) / 按之前的三道前置校验 (唯一 / 够大 / 在屏上) 与 recover=reread\|reanchor\|giveup 三档 (#37) / 第八之二节: expect 不被短边闸拦 / 重锚认按点与 target 中心 / unknown 不跑恢复 / verify=off 逐字退回 / gap 只比文本像不像 / expect 认接这一下的那格 / 回执不写 undefined / mismatch→centre→confirmed 闭环 / 候选带中心 / text+expect 报错 / 行名文字框窄于命中区也认「接这一下的那格」 / `recover=reread` 记成 changed（与探索的停判同一个数） / 两格同名而 target 不同时一次都不按 |
 | `check-tools.mjs` | 扫本目录自己: 命名 / 用法段 / 根目录落位 (就是本文那三条约定) |
+| `check-clock.mjs` | 时间那一层的判据表: `LwClock` 纯函数 (七种 kind / 解析 / 月末) / `LwNtp` 真是一次 SNTP (elapsed 打点 / 四台 / min-RTT) / `LwTimeBase` 的锚点·频偏·回拨拒绝·健康度三档 / 可信时间与 DST 的单测在 |
+| `check-jobs.mjs` | 排程那一层的判据表: 一本账三个写者 / 常规档 `ELAPSED_REALTIME_WAKEUP` / 硬档 `setAlarmClock` 且点图标回门户 / arm 幂等短路与 reconcile 单飞锁 / `defaultThenKind` 真值表 / 改时间两条 action / 到点 late 与 wake 两笔 |
+| `clock-stats.mjs` | 读数: 读 `jobs.json` 与 `clock.json`, 出迟到 p50 / p95 / max、每条排期的 `lastLateMs`、时间跳变次数与 `health` (设备上先把 `$DSH_HOME/lw` 拉下来) |
 | `check-stickers.mjs` | "她自己攒表情"那一条的判据表 (2026-11-10, 方案 F): `lw_sticker op=fetch` 的类型按魔数判 / 名字只留 `[\w 汉字 -]` / 单张 2 MB 与目录 200 张·40 MB 两道上限 / https + 8 s 超时 / `.tmp` + rename 与写完读回 / 进 B 表 (`list`·`say` 三档都放, `fetch` 要 act 以上) / persona 教的是"攒下来仍用 `lw_say` 贴" |
 | `check-device-evidence.mjs` | 提交前置闸 (2.8.0 #30): 一份证据 Markdown (每个 `## <项名>` 一簇) 逐项核对测试环境四档与实测结果, 缺真机 / 模拟器读数就退出 3 并点名缺项, 齐了退出 0 报读数条数; 不带文件时跑两份夹具自测 (应分别给出 3 / 0), `lw-release-check.ps1` 的汇总里也调它 |
 | `check-mneme-patches.mjs` | 升级 mneme 前的预演 (2026-11-10): `--from npm --version <v>` 取新版本或 `--dir <包目录>`, 在临时副本上打 `tools/pack-mneme-patches.mjs` 那四条补丁, 再真跑 `roundsFromEvents` 验行为 (没回答的当前轮不进热记忆); 打不上或行为不对就退出 1, 不动传入目录、不碰设备 |

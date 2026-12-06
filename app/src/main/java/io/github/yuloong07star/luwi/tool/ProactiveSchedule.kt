@@ -1,6 +1,7 @@
 package io.github.yuloong07star.luwi.tool
 
 import io.github.yuloong07star.luwi.time.LwJobs
+import io.github.yuloong07star.luwi.time.LwTimeBase
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -289,12 +290,13 @@ internal object ProactiveSchedule {
      */
     fun arm(context: Context) {
         // T5 第六刀: 不再自己排闹钟, 只把"下次几点"记进账本
+        LwTimeBase.ensure(context)
         val current = plan(context)
         if (!current.enabled) {
             runCatching { LwJobs.drop(context, "proactive", "proactive") }
             return
         }
-        val next = nextAt(current.times, System.currentTimeMillis())
+        val next = nextAt(current.times, LwTimeBase.now())
         if (next == null) {
             // 排不出来就不排, 账本上也要收干净
             runCatching { LwJobs.drop(context, "proactive", "proactive") }
@@ -312,7 +314,7 @@ internal object ProactiveSchedule {
             val released = AtomicBoolean(false)
             val release = { if (released.compareAndSet(false, true)) done() }
             try {
-                fire(application, System.currentTimeMillis(), release)
+                fire(application, LwTimeBase.now(), release)
             } catch (problem: Throwable) {
                 Log.w(TAG, "the scheduled proactive conversation could not be fired", problem)
             } finally {
@@ -373,12 +375,12 @@ internal object ProactiveSchedule {
         val card = readCard(context)
         val text = card.ifEmpty { FALLBACK_TEXT }
         // 查账 / 投递 / 记账在同一把锁里: 等宿主与解屏可能过了一两分钟, 这一刻才是真正的开口时刻
-        val sent = ProactiveGate.deliver(context, System.currentTimeMillis(), VoiceInbox.SOURCE_PROACTIVE) {
+        val sent = ProactiveGate.deliver(context, LwTimeBase.now(), VoiceInbox.SOURCE_PROACTIVE) {
             VoiceInbox.append(context, text, source = VoiceInbox.SOURCE_PROACTIVE)
         }
         when (sent) {
             is ProactiveGate.Outcome.Blocked -> {
-                val why = ProactiveGate.blockedReason(sent.lastAt, System.currentTimeMillis())
+                val why = ProactiveGate.blockedReason(sent.lastAt, LwTimeBase.now())
                 Log.i(TAG, "the scheduled proactive conversation was skipped: $why")
                 save(context, current.copy(last = Last(now, "skipped", why)))
             }
