@@ -251,7 +251,7 @@ check('召回预算 0 / 2 / 4 / 6 条', [
 
 check('index.mjs import 了 emotion/state.mjs', /import \* as emotion from '\.\/emotion\/state\.mjs'/u.test(host), true)
 check('人格卡认主动档 (方案 §4.1)', [
-  /const PERSONA_PRESETS = new Set\(\['luwi', 'proactive'\]\)/u.test(host),
+  /const PERSONA_PRESETS = new Set\(\['luwi', 'agent', 'proactive'\]\)/u.test(host),
   /PERSONA_PRESETS\.has\(preset\)/u.test(host),
   /function personaForPreset\(preset, full, core\)/u.test(host),
   /function personaCoreOf\(card\)/u.test(host),
@@ -326,8 +326,8 @@ check('人格卡里有「二之二」那一节 (方案 §4.2)', (() => {
   ]
 })(), [true, true, true, true, true])
 check('主动场预设引用了同一张人格卡 (方案 §10 #15)', (() => {
-  const preset = readFileSync(join(root, 'presets', 'proactive', 'cordis.patch.yml'), 'utf8')
-  return [preset.includes('{{lw_persona}}'), preset.includes('与对话场同一张人格卡')]
+  const preset = readFileSync(join(root, 'presets', 'agent', 'cordis.patch.yml'), 'utf8')
+  return [preset.includes('{{lw_persona}}'), /-\s+id: persona/u.test(preset)]
 })(), [true, true])
 
 /* ── 九、加载闸: 模块真能 import (2026-11-20 审查补) ────────────────────────
@@ -347,6 +347,8 @@ check('主动场预设引用了同一张人格卡 (方案 §10 #15)', (() => {
   writeFileSync(join(stub, 'index.mjs'), 'export const defineTool = (definition) => definition\n', 'utf8')
   mkdirSync(join(loadDir, 'emotion'), { recursive: true })
   copyFileSync(join(root, 'host-plugin', 'index.mjs'), join(loadDir, 'index.mjs'))
+  // 场账 (T2) 也是 index.mjs 的相对 import, 漏拷就 import 当场炸
+  copyFileSync(join(root, 'host-plugin', 'run-state.mjs'), join(loadDir, 'run-state.mjs'))
   copyFileSync(join(root, 'host-plugin', 'emotion', 'state.mjs'), join(loadDir, 'emotion', 'state.mjs'))
   // 账本那一份也要一起拷 (2026-11-21: index.mjs 多了这一条 import, 漏拷就 import 当场炸)
   copyFileSync(join(root, 'host-plugin', 'emotion', 'ledger.mjs'), join(loadDir, 'emotion', 'ledger.mjs'))
