@@ -334,6 +334,31 @@
       "name": "agent/ocr-allowcloud-const",
       "since": "v2.8.1",
       "why": "allowCloud 常量：main 的 tools/check-ocr-npu.mjs 已有对应物，单提交 e2092ab 无独立价值"
+    },
+    {
+      "name": "agent/2.8.2-helios",
+      "why": "HELIOS 两刀的文档口径 (region 裁图 / 同屏备忘). 口径本身已随 #221 进主线, 这两段等 2.8.2 出包拿到真机读数后与实测一起补, 分支留作对照",
+      "since": "v2.8.2"
+    },
+    {
+      "name": "agent/2.8.2-cost",
+      "why": "成果已由 #211 那批进主线: AccessibilityNudge / tools/check-a11y-nudge.mjs / tools/check-shot-dedupe.mjs 都在 main; 帧指纹顶层 digest 那段随 T7 拆表重构消失, 分支留作对照",
+      "since": "v2.8.2"
+    },
+    {
+      "name": "backup-doctor",
+      "why": "2.8.0 自检的三版尝试, 最终形态已由后续自检 PR 进 main (doctor/Doctor.kt + ui/DoctorDialog.kt + DoctorReportTest), 分支留作对照",
+      "since": "v2.8.0"
+    },
+    {
+      "name": "agent/2.8.0-doctor-rebase",
+      "why": "自检重做到 main 之上的 WIP (三处入口待重新接), 已被后续自检 PR 取代",
+      "since": "v2.8.0"
+    },
+    {
+      "name": "feat/ready-recover",
+      "why": "2.8.0 的「一键恢复」试做, 最终改由初始化卡片承担, 分支留作对照",
+      "since": "v2.8.0"
     }
   ]
 }
