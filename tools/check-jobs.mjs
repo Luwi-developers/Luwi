@@ -297,6 +297,28 @@ check('二十、引擎起没起与排没排都有 LwJobs 日志', () => {
     'onStartCommand 没挂 AutomationEngine.ensure')
 })
 
-console.log(fails.length === 0 ? 'check-jobs: 二十节都过' : `check-jobs: ${fails.length} 节没过`)
+// 二十一、心跳死了要能自己重建 (2026-12-07 #11: started 置位之后一抛, 心跳永远起不来)
+check('二十一、心跳自愈', () => {
+  const engine = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
+  // 旧的那句早退必须没了: 它就是"半死态"的来源
+  must(!/if \(started\) return/.test(engine), 'ensure 还留着 if (started) return, 心跳死了不会再起')
+  // 一次性初始化与心跳拆开: first 只守初始化, 心跳每次进来都验活
+  must(/val first = !started/.test(engine), '没有把"第一次"与"心跳活着"拆开')
+  must(/if \(first\) \{[\s\S]{0,160}?runCatching \{/.test(engine), '初始化没被 runCatching 包住')
+  must(/private fun startHeartbeat\(application: Context, first: Boolean\)/.test(engine), '没有 startHeartbeat')
+  must(/val alive = beat\?\.let \{ !it\.isCancelled && !it\.isDone \} \?: false/.test(engine),
+    '没验心跳是否还活着 (isCancelled / isDone)')
+  // 重建要留痕: 否则又回到"引擎静悄悄"那一格
+  must(/LwJobs\.note\(if \(first\) "heartbeat start" else "heartbeat restart"\)/.test(engine),
+    '心跳重建没留 LwJobs 日志')
+  // 顺序: 先初始化, 再起心跳 —— 反过来的话 refresh 抛了心跳也没排上
+  must(engine.indexOf('startHeartbeat(application, first)') > engine.indexOf('todayKey = AutomationRule.dayKey'),
+    '心跳排在初始化之前: 初始化一抛就又没有心跳')
+  // stop() 仍要清干净, 否则重启进程后 startHeartbeat 认一个已经取消的 future
+  must(/fun stop\(\)[\s\S]{0,220}?beat\?\.cancel\(false\)[\s\S]{0,80}?beat = null/.test(engine),
+    'stop() 没清 beat')
+})
+
+console.log(fails.length === 0 ? 'check-jobs: 二十一节都过' : `check-jobs: ${fails.length} 节没过`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)

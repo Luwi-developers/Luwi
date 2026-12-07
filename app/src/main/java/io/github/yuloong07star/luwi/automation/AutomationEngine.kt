@@ -227,37 +227,67 @@ internal object AutomationEngine {
         class Unavailable(val reason: String) : Outcome
     }
 
-    /** 起引擎: 宿主服务起来时叫一次, 重复叫没有副作用 */
+    /**
+     * 起引擎: 宿主服务起来时叫一次, 重复叫没有副作用
+     *
+     * 2026-12-07 改 (2.8.2 #11): 旧版把 `started` 当成"引擎在跑"的闸 —— 它在心跳排上之前就置位, 之后
+     * 任何一句抛了 (规则目录读坏 / 账本写失败 / onCreate 里别的地方炸了), `started` 永远是 true, 后面每次
+     * ensure 都直接 return, 心跳再也起不来, 而解锁广播照常活着。真机上的样子就是"解锁有日志, 规则文件改了
+     * 却永远没人重读"。
+     *
+     * 现在拆成两件事: `started` 只管"一次性初始化做没做", 初始化整段包在 runCatching 里; 心跳每次进来
+     * 都验活, 死了就重建 —— 不靠别人记得重启进程。
+     */
     fun ensure(context: Context) {
         val application = context.applicationContext
         synchronized(this) {
             app = application
-            if (started) return
-            started = true
-            todayKey = AutomationRule.dayKey(System.currentTimeMillis())
-            places = runCatching { AutomationStore.places(application) }.getOrDefault(emptyMap())
-            for ((name, pair) in runCatching {
-                AutomationStore.counters(application, todayKey)
-            }.getOrDefault(emptyMap())) {
-                lastFired[name] = pair.first
-                firedToday[name] = pair.second
+            val first = !started
+            if (first) {
+                started = true
+                runCatching {
+                    todayKey = AutomationRule.dayKey(System.currentTimeMillis())
+                    places = AutomationStore.places(application)
+                    for ((name, pair) in AutomationStore.counters(application, todayKey)) {
+                        lastFired[name] = pair.first
+                        firedToday[name] = pair.second
+                    }
+                    refresh(application, force = true)
+                    // 引擎起没起得来, 读数只看 LwJobs 那一个 TAG: 没有这一行就是没起, 有这一行才谈得上排没排
+                    LwJobs.note("engine up: rules=" + rules.size + " enabled=" + rules.count { it.enabled })
+                    // 升级上来第一次起服务: 先清掉 41/43/44 三条旧闹钟 (接收器类已删), 再按账本对一次
+                    LwJobs.cleanupLegacy(application)
+                    // 服务起来那一口: 先按账本对一次, 之后交给心跳 (五口之一)
+                    LwJobs.poke(application, "service")
+                }.onFailure { warn("ensure", it) }
             }
-            refresh(application, force = true)
-            // 引擎起没起得来, 读数只看 LwJobs 那一个 TAG: 没有这一行就是没起, 有这一行才谈得上排没排
-            LwJobs.note("engine up: rules=" + rules.size + " enabled=" + rules.count { it.enabled })
-            // 升级上来第一次起服务: 先清掉 41/43/44 三条旧闹钟 (接收器类已删), 再按账本对一次
-            runCatching { LwJobs.cleanupLegacy(application) }
-                .onFailure { warn("cleanupLegacy", it) }
-            // 服务起来那一口: 先按账本对一次, 之后交给心跳 (五口之一)
-            LwJobs.poke(application, "service")
-            beat = worker.scheduleWithFixedDelay(
+            startHeartbeat(application, first)
+        }
+    }
+
+    /**
+     * 心跳: 活着就什么都不做, 死了就重建一条 (2026-12-07 2.8.2 #11)
+     *
+     * `scheduleWithFixedDelay` 的返回是唯一证据 —— `isCancelled` / `isDone` 任一是真就等于没在跑;
+     * 线程池被关掉时 schedule 会抛, 兜住并记一笔, 下一口 ensure 还会再试
+     */
+    private fun startHeartbeat(application: Context, first: Boolean) {
+        val alive = beat?.let { !it.isCancelled && !it.isDone } ?: false
+        if (alive) return
+        // 读数只 grep LwJobs: "心跳是不是重建过"要看得见, 否则又回到"引擎静悄悄"那一格
+        LwJobs.note(if (first) "heartbeat start" else "heartbeat restart")
+        beat = runCatching {
+            worker.scheduleWithFixedDelay(
                 { runCatching { heartbeat(application) }.onFailure { warn("heartbeat", it) } },
                 5L,
                 HEARTBEAT_SECONDS,
                 TimeUnit.SECONDS,
             )
-            // 心跳线程起来之后再补一次: 服务起来那一口赶在规则/账本可读之前时, 这一下把账捞回来
-            // (2026-12-07 真机: jobs.json 无 automation/time 行、LwJobs 零日志, 七条读数全取不到)
+        }.onFailure { warn("heartbeat-schedule", it) }.getOrNull()
+        if (beat == null) return
+        // 心跳线程起来之后再补一次: 服务起来那一口赶在规则/账本可读之前时, 这一下把账捞回来
+        // (2026-12-07 真机: jobs.json 无 automation/time 行、LwJobs 零日志, 七条读数全取不到)
+        runCatching {
             worker.schedule(
                 {
                     runCatching {
@@ -268,7 +298,7 @@ internal object AutomationEngine {
                 SERVICE_RETRY_SECONDS,
                 TimeUnit.SECONDS,
             )
-        }
+        }.onFailure { warn("service-retry-schedule", it) }
     }
 
     fun stop() {
