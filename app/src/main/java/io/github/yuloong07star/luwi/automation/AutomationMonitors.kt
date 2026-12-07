@@ -285,7 +285,7 @@ internal object AutomationMonitors {
      * 准点优先; 主人没给"闹钟和提醒"那条特殊访问时退到不精确那一档 (排队都在 LwJobs 里, 这里只写账)
      * 不精确那一档 —— 它也会响, 只是可能晚几分钟, 而这件事要说得出来 ([describe])
      */
-    fun armTimeAlarm(context: Context, at: Long?, thenKind: String? = null) {
+    fun armTimeAlarm(context: Context, at: Long?, thenKind: String? = null, whenKind: String? = null) {
         // T5 第六刀: 这一层不再排闹钟, 只写账; 排哪一响由 LwJobs 一个人决定
         alarmAt = at ?: 0L
         alarmExact = runCatching { LwJobs.canArmExactly(context) }.getOrDefault(false)
@@ -294,8 +294,8 @@ internal object AutomationMonitors {
                 .onFailure { Log.w(TAG, "could not drop the time alarm", it) }
             return
         }
-        // 不知道是提醒还是任务时按 task 记 —— 宁可少一条硬档, 也不要把任务写成硬档
-        runCatching { LwJobs.upsert(context, "automation", "time", at, thenKind ?: "task") }
+        // 调用方没给"到点做什么"时按 when.kind 给默认: time / once 是提醒, 其余是开一场
+        runCatching { LwJobs.upsert(context, "automation", "time", at, thenKind ?: AutomationRule.defaultThenKind(whenKind)) }
             .onFailure { Log.w(TAG, "could not record the time alarm", it) }
     }
 

@@ -360,6 +360,17 @@
             android:name=".time.LwJobsReceiver"
             android:exported="false" />
 
+        <!-- 系统时间 / 时区变了: 三个写者按新口径重算, 再由 LwJobs 统一对账 (T5c 卡二)
+             常规档已经钉在 elapsedRealtime 上不受影响; 这一口兜的是硬档那条 RTC 闹钟 -->
+        <receiver
+            android:name=".time.TimeChangeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <!-- 桌面组件那两个槽 (插件方案 v2 的 3.1): 组件由**主 APK**声明, 插件只往里填内容 ——
              于是"往桌面加一只鲸鱼娘"不再需要第二个 APK。同槽互斥, 一个槽同一时刻只挂一只插件 -->
         <receiver
