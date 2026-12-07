@@ -119,8 +119,10 @@ class ProjectPathTest {
             "没挂上的卷不认",
             ProjectPath.workspaceProblem("/storage/ZZ99/DSH", card, anything),
         )
-        assertNotNull(
-            "同一台机器上没列出来的卷也不认",
+        // 可移动卷按卷 id 认, 不看卷清单: 卷清单在部分机型上列不全 (2.8.1 #56),
+        // 所以 `workspacePrefixProblem` 的 VOLUME 那条与 roots 是两条独立的放行路
+        assertNull(
+            "可移动卷按卷 id 认, 不依赖卷清单",
             ProjectPath.workspaceProblem("/storage/1234-ABCD/DSH", listOf("/sdcard/"), anything),
         )
     }

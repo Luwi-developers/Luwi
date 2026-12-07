@@ -134,6 +134,9 @@ internal object AutomationRule {
     /** 两种动作: 报一声, 或者真的去干活 */
     val THEN_KINDS = listOf("remind", "task")
 
+    /** 调用方没给 then.kind 时的默认 (只转发 `LwClock` 那一份, 规则不在这儿写第二遍) */
+    fun defaultThenKind(whenKind: String?): String = LwClock.defaultThenKind(whenKind)
+
     const val DEFAULT_COOLDOWN_MINUTES = 30
     const val DEFAULT_DAILY_LIMIT = 5
     const val DEFAULT_RADIUS_METERS = 300

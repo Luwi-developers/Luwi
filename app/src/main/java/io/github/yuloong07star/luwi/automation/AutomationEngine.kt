@@ -10,6 +10,7 @@ import io.github.yuloong07star.luwi.tool.LwSessionLock
 import io.github.yuloong07star.luwi.tool.LwWakeWord
 import io.github.yuloong07star.luwi.tool.ProactiveGate
 import io.github.yuloong07star.luwi.time.LwJobs
+import io.github.yuloong07star.luwi.time.LwTimeBase
 import io.github.yuloong07star.luwi.tool.UsageLedger
 import io.github.yuloong07star.luwi.voice.VoiceInbox
 import io.github.yuloong07star.luwi.wake.PowerWindow
@@ -243,6 +244,9 @@ internal object AutomationEngine {
             // 升级上来第一次起服务: 先清掉 41/43/44 三条旧闹钟 (接收器类已删), 再按账本对一次
             runCatching { LwJobs.cleanupLegacy(application) }
                 .onFailure { warn("cleanupLegacy", it) }
+            // 可信时间: 先把锚点读进来, 到期就在后台取一次 (服务起来这一口最稳, 进程热又有网)
+            runCatching { LwTimeBase.ensure(application) }.onFailure { warn("clock", it) }
+            runCatching { LwTimeBase.refreshSoon(application) }.onFailure { warn("clock", it) }
             // 服务起来那一口: 先按账本对一次, 之后交给心跳 (五口之一)
             LwJobs.poke(application, "service")
             beat = worker.scheduleWithFixedDelay(
@@ -377,17 +381,20 @@ internal object AutomationEngine {
      *
      * `once` 用一个"往前让 10 分钟"的起点: 刚错过、还在迟到窗口里的那一条也要能补排一次
      * (宿主重启之后闹钟本来就丢过一次, 不让它补排就等于把这一条吞了)
+     *
+     * `now` 默认取**系统钟** (#26): 规则时刻 ("08:00") 是按系统钟那个表盘解析出来的墙上时刻, 拿可信时间
+     * 当 `from` 就会把 nextAt 算偏 985 ms (真机读数), 到点两边都记成晚
      */
     private fun nextAlarm(now: Long = System.currentTimeMillis()): Long? = nextAlarmEntry(now)?.first
 
     /** 排下一次: 只扫一遍规则, 号码与 `then.kind` 必须是同一轮算出来的 */
     private fun armNearestAlarm(context: Context, now: Long = System.currentTimeMillis()) {
         val entry = nextAlarmEntry(now)
-        AutomationMonitors.armTimeAlarm(context, entry?.first, entry?.second)
+        AutomationMonitors.armTimeAlarm(context, entry?.first, entry?.second, entry?.third)
     }
 
-    /** 最近那一响的号码与"到点干什么": 记账要 `then.kind`, 单有号码不够 */
-    private fun nextAlarmEntry(now: Long = System.currentTimeMillis()): Pair<Long, String>? =
+    /** 最近那一响的号码 / "到点干什么" / 它的 `when.kind` (没给 then.kind 时按它给默认) */
+    private fun nextAlarmEntry(now: Long = System.currentTimeMillis()): Triple<Long, String, String>? =
         rules.asSequence()
             .filter {
                 val wanted = it.whenKind == "time" || it.whenKind == "once" ||
@@ -398,11 +405,16 @@ internal object AutomationEngine {
             }
             .mapNotNull { rule ->
                 val from = if (rule.whenKind == "once") now - LATE_WINDOW_MINUTES * 60_000L - 1 else now
-                rule.nextFireAt(from)?.let { at -> at to rule.thenKind }
+                rule.nextFireAt(from)?.let { at -> Triple(at, rule.thenKind, rule.whenKind) }
             }
             .minByOrNull { it.first }
 
     private fun heartbeat(context: Context) {
+        LwTimeBase.ensure(context)
+        // 60 秒跳变看门狗: 系统钟被改过 (硬档按 RTC 排的会跟着平移) 就顺手重排一次
+        if (runCatching { LwTimeBase.watch(context) }.getOrDefault(false)) {
+            LwJobs.poke(context, "clock-jump")
+        }
         refresh(context, force = false)
         // 省电那一个字节每一拍都看: 它不在规则目录的戳里 (见 [refreshPowerSave])
         val wasPaused = paused
@@ -538,6 +550,8 @@ internal object AutomationEngine {
         Log.i(TAG, "screen unlocked: first=${AutomationRule.formatMoment(firstUnlockTodayAt, timeZone())}")
         // 解锁这一口不依赖规则: 账本该对还得对 (五口之一)
         LwJobs.poke(application, "unlock")
+        // 解锁是一天里最稳的"用户在场"信号: 锚点到期就在这一口取
+        runCatching { LwTimeBase.refreshSoon(application) }.onFailure { warn("clock", it) }
         if (rules.none { it.enabled && it.involves("unlock") }) return
         worker.execute {
             runCatching { evaluate(application, Trigger("unlock")) }.onFailure { warn("unlock", it) }
