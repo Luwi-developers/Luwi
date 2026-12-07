@@ -53,6 +53,9 @@ internal object AutomationEngine {
     /** 账本对账的心跳间隔: 15 分钟一次, 不另起闹钟 (T5 第五刀) */
     private const val POKE_INTERVAL_MS = 15 * 60_000L
 
+    /** 服务起来之后再补一次对账的延迟: 那一口常常赶在规则/账本可读之前 (2026-12-07 真机读数取不到) */
+    private const val SERVICE_RETRY_SECONDS = 5L
+
     /** 时间条件迟到多少还算命中 (闹钟在打盹的设备上晚几分钟是常事, 记 `late` 而不是当没发生) */
     private const val LATE_WINDOW_MINUTES = 10L
 
@@ -240,6 +243,8 @@ internal object AutomationEngine {
                 firedToday[name] = pair.second
             }
             refresh(application, force = true)
+            // 引擎起没起得来, 读数只看 LwJobs 那一个 TAG: 没有这一行就是没起, 有这一行才谈得上排没排
+            LwJobs.note("engine up: rules=" + rules.size + " enabled=" + rules.count { it.enabled })
             // 升级上来第一次起服务: 先清掉 41/43/44 三条旧闹钟 (接收器类已删), 再按账本对一次
             runCatching { LwJobs.cleanupLegacy(application) }
                 .onFailure { warn("cleanupLegacy", it) }
@@ -249,6 +254,18 @@ internal object AutomationEngine {
                 { runCatching { heartbeat(application) }.onFailure { warn("heartbeat", it) } },
                 5L,
                 HEARTBEAT_SECONDS,
+                TimeUnit.SECONDS,
+            )
+            // 心跳线程起来之后再补一次: 服务起来那一口赶在规则/账本可读之前时, 这一下把账捞回来
+            // (2026-12-07 真机: jobs.json 无 automation/time 行、LwJobs 零日志, 七条读数全取不到)
+            worker.schedule(
+                {
+                    runCatching {
+                        refresh(application, force = true)
+                        LwJobs.poke(application, "service")
+                    }.onFailure { warn("service-retry", it) }
+                },
+                SERVICE_RETRY_SECONDS,
                 TimeUnit.SECONDS,
             )
         }
@@ -383,6 +400,15 @@ internal object AutomationEngine {
     /** 排下一次: 只扫一遍规则, 号码与 `then.kind` 必须是同一轮算出来的 */
     private fun armNearestAlarm(context: Context, now: Long = System.currentTimeMillis()) {
         val entry = nextAlarmEntry(now)
+        // 读数只 grep LwJobs: 排上了没有、为什么没排, 都要在这里留一行 —— 沉默会让"引擎没起"与
+        // "起了但没有 time/once 规则"看起来一模一样 (2026-12-07 真机上分不出来)
+        LwJobs.note(
+            if (entry == null) {
+                "arm none: no enabled time/once rule (or its monitor is off)"
+            } else {
+                "arm nearest then=" + entry.second + " at=" + entry.first
+            },
+        )
         AutomationMonitors.armTimeAlarm(context, entry?.first, entry?.second)
     }
 

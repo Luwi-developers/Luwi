@@ -339,13 +339,18 @@ internal object LwJobs {
     /**
      * 五个入口都走这一个: 服务起来 / 解锁 / 旧闹钟广播到点 / 一场跑完 / 15 分钟心跳
      *
-     * 只做对账, 不抛错: 账本空 (reconcile 回 null) 就什么都不打; 出错只记一笔, 绝不让
-     * 广播接收器或心跳线程因为一本账本崩掉
+     * 只做对账, 不抛错; 账本空也留一行 `ledger empty` —— 读数只有 `-s LwJobs` 一条命令, 零日志必须
+     * 只意味着"这一口根本没来", 不许在这一层沉默 (2026-12-07 真机上就是被这种沉默骗过一次)
      */
     fun poke(context: Context, why: String) {
         runCatching { reconcile(context) }
-            .onSuccess { line -> if (line != null) Log.i(TAG, "reconcile after $why: $line") }
+            .onSuccess { line -> Log.i(TAG, "reconcile after $why: " + (line ?: "ledger empty")) }
             .onFailure { Log.w(TAG, "reconcile after $why failed", it) }
+    }
+
+    /** 一行给 logcat 看的注记: 排程的中间结论也挂在这个 TAG 上, 读数一条 `-s LwJobs` 就够 */
+    fun note(text: String) {
+        Log.i(TAG, text)
     }
 
     /** 下一次触发离现在还有多久, 读数的另一半 */

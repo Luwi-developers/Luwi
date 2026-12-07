@@ -277,6 +277,26 @@ check('十九、跳过之后剩下的还排上', () => {
   must(jobs.indexOf('write(context, rest)') < jobs.indexOf('val after = nextOf(rest)'), 'skip 的先写账后重排顺序反了')
 })
 
-console.log(fails.length === 0 ? 'check-jobs: 十九节都过' : `check-jobs: ${fails.length} 节没过`)
+// 二十、排程不出声也要看得见 (2026-12-07 真机: LwJobs 零日志, 七条读数取不到, 分不出"引擎没起"与"没规则")
+check('二十、引擎起没起与排没排都有 LwJobs 日志', () => {
+  // 账本空也要留一行: 零日志只能等于"这一口根本没来"
+  must(/onSuccess \{ line -> Log\.i\(TAG, "reconcile after \$why: " \+ \(line \?: "ledger empty"\)\) \}/.test(jobs),
+    'poke 在账本空时仍然是沉默')
+  must(/fun note\(text: String\)/.test(jobs), '没有给读数用的 note')
+  const engine = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
+  must(/LwJobs\.note\("engine up: rules=" \+ rules\.size/.test(engine), 'ensure 没记引擎起了几条规则')
+  must(/arm none: no enabled time\/once rule/.test(engine), 'armNearestAlarm 没记"为什么没排"')
+  must(/arm nearest then=" \+ entry\.second/.test(engine), 'armNearestAlarm 没记这一响排给谁')
+  // 服务起来那一口之后要再补一次对账 (心跳线程起来之后)
+  must(/private const val SERVICE_RETRY_SECONDS = 5L/.test(engine), '没有补一次的延迟')
+  must(/worker\.schedule\([\s\S]{0,400}?LwJobs\.poke\(application, "service"\)/.test(engine),
+    'ensure 没在心跳起来之后补一次对账')
+  // 起服务那条路也要挂引擎: onCreate 任何一句抛了, 引擎就静悄悄没起, 而宿主仍会起来
+  const service = read('app/src/main/java/io/github/yuloong07star/luwi/host/DshHostService.kt')
+  must(/override fun onStartCommand\(intent: Intent\?, flags: Int, startId: Int\): Int \{[\s\S]{0,400}?AutomationEngine\.ensure\(this\)/.test(service),
+    'onStartCommand 没挂 AutomationEngine.ensure')
+})
+
+console.log(fails.length === 0 ? 'check-jobs: 二十节都过' : `check-jobs: ${fails.length} 节没过`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)
