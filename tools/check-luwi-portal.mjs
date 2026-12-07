@@ -5261,6 +5261,32 @@ if (minHeight >= 48 && thumbCss && classOnRows && retryCapped && refreshInPlace)
   failures.push(`client.js: 行高 ${String(minHeight)} / 缩略 32 / class / 补拍方式 有一处没接上`)
 }
 
+// ── T8b / T8c: 历史窗按场分页, 20 场封顶, 到顶叫去后台找 ─────────────────────
+
+const t8Checks = [
+  ['一次看 5 场', /var HISTORY_PAGE = 5/],
+  ['封顶 20 场', /var HISTORY_CAP = 20/],
+  ['场按日期归 (一天一场)', /function groupByDay\(rows\)/],
+  ['日期键', /function dayOf\(at\)/],
+  ['场头一行', /lwp-history-run/],
+  ['场头带条数', /run\.label \+ ' · ' \+ run\.rows\.length \+ ' 条'/],
+  ['按场裁', /Math\.min\(runs\.length, Math\.min\(HISTORY_CAP, historyShown\)\)/],
+  ['哨兵是个按钮', /lwp-history-more/],
+  ['哨兵写明再要 5 场', /上翻看更早的 ' \+ HISTORY_PAGE \+ ' 场 \(还有 ' \+ \(total - shown\) \+ ' 场\)/],
+  ['到顶就不再给哨兵', /var total = Math\.min\(runs\.length, HISTORY_CAP\)\n\s+if \(shown < total\)/],
+  ['翻页后滚动位置不跳', /var keep = els\.historyList\.scrollTop/],
+  ['搜索截断要说清', /命中 ' \+ rows\.length \+ ' 条, 只显示前 ' \+ HISTORY_CAP \+ ' 条/],
+  ['搜索不摆哨兵, 一次给到底', /var searching = historyQuery\.trim\(\) !== ''/],
+  ['到顶按场数判', /if \(runs\.length > HISTORY_CAP\)/],
+  ['到顶那句', /更多历史需在后台查找/],
+  ['滚到底自动翻页', /scrollTop \+ box\.clientHeight \+ 120 < box\.scrollHeight/],
+  ['开窗归位 5 场', /historyShown = HISTORY_PAGE/],
+]
+for (const [name, pattern] of t8Checks) {
+  if (pattern.test(client)) notes.push(`ok   [T8b/c] ${name}`)
+  else failures.push(`client.js: T8b/c ${name} 没接上`)
+}
+
 // ── 读数 ──────────────────────────────────────────────────────────────────────
 
 for (const note of notes) console.log(note)
