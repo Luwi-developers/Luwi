@@ -71,6 +71,15 @@ internal object LwJobs {
     fun channelName(channel: Int): String = if (channel == LwClock.RC_HARD) "硬档" else "常规"
 
     /**
+     * 撤了准点权限之后排哪一条: 硬档 (remind) 整条退常规, 号码一起退 —— 只有它依赖 setAlarmClock
+     *
+     * 2.8.2 #11 的 f4f2a840 带来的口径, 与 #26 的 ELAPSED 基准合在一条上: 退下来那条走
+     * setExactAndAllowWhileIdle / setAndAllowWhileIdle, 到点日志与读数一律记 `channel=常规`
+     */
+    fun channelFor(job: Job, exact: Boolean): Int =
+        if (channelOf(job) == LwClock.RC_HARD && exact) LwClock.RC_HARD else LwClock.RC_REGULAR
+
+    /**
      * 过期了还没响的那一条怎么办: 20 分钟内补一次, 超过就跳过
      * 回 `catch-up` / `skip` / `wait`
      */
@@ -210,8 +219,9 @@ internal object LwJobs {
      */
     fun arm(context: Context, job: Job): Boolean {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val channel = channelOf(job)
-        val exact = channel == LwClock.RC_HARD || canArmExactly(context)
+        val exactAllowed = canArmExactly(context)
+        val channel = channelFor(job, exactAllowed)
+        val exact = channel == LwClock.RC_HARD || exactAllowed
         val key = job.source + "|" + job.id + "|" + job.nextAt + "|" + channel + "|" + (if (exact) "exact" else "idle")
         if (key == armedKey) return exact
         val targetElapsed = LwTimeBase.wallElapsedFor(job.nextAt)
@@ -379,8 +389,13 @@ internal object LwJobs {
     fun poke(context: Context, why: String) {
         LwTimeBase.ensure(context)
         runCatching { reconcile(context) }
-            .onSuccess { line -> if (line != null) Log.i(TAG, "reconcile after $why: $line" + LwTimeBase.badge()) }
+            .onSuccess { line -> Log.i(TAG, "reconcile after $why: " + (line ?: "ledger empty") + LwTimeBase.badge()) }
             .onFailure { Log.w(TAG, "reconcile after $why failed", it) }
+    }
+
+    /** 一行给 logcat 看的注记: 排程的中间结论也挂在这个 TAG 上, 读数一条 `-s LwJobs` 就够 */
+    fun note(text: String) {
+        Log.i(TAG, text)
     }
 
     /** 下一次触发离现在还有多久, 读数的另一半 */

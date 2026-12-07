@@ -371,6 +371,22 @@ check('二十三、排程基准走系统钟', () => {
   must(!/LwTimeBase\.now\(\) - target/.test(jobs + receiver), '排程 / 到点还在拿可信时间量墙上时刻')
 })
 
+// 二十四、心跳死了要能自己重建 (2026-12-07 #11: started 置位之后一抛, 心跳永远起不来)
+check('二十四、心跳自愈', () => {
+  const engine = read('app/src/main/java/io/github/yuloong07star/luwi/automation/AutomationEngine.kt')
+  must(!/if \(started\) return/.test(engine), 'ensure 还留着 if (started) return, 心跳死了不会再起')
+  must(/val first = !started/.test(engine), '没有把"第一次"与"心跳活着"拆开')
+  must(/if \(first\) \{[\s\S]{0,160}?runCatching \{/.test(engine), '初始化没被 runCatching 包住')
+  must(/private fun startHeartbeat\(application: Context, first: Boolean\)/.test(engine), '没有 startHeartbeat')
+  must(/val alive = beat\?\.let \{ !it\.isCancelled && !it\.isDone \} \?: false/.test(engine),
+    '没验心跳是否还活着 (isCancelled / isDone)')
+  must(/LwJobs\.note\(if \(first\) "heartbeat start" else "heartbeat restart"\)/.test(engine),
+    '心跳重建没留 LwJobs 日志')
+  must(engine.indexOf('startHeartbeat(application, first)') > engine.indexOf('todayKey = AutomationRule.dayKey'),
+    '心跳排在初始化之前: 初始化一抛就又没有心跳')
+  must(/fun stop\(\)[\s\S]{0,260}?beat\?\.cancel\(false\)[\s\S]{0,80}?beat = null/.test(engine), 'stop() 没清 beat')
+})
+
 console.log(fails.length === 0 ? `check-jobs: ${passed} 节都过` : `check-jobs: ${fails.length} 节没过 (过了 ${passed})`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)

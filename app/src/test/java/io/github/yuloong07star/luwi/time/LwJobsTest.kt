@@ -56,6 +56,20 @@ class LwJobsTest {
         assertEquals("常规", LwJobs.channelName(41))
     }
 
+    // 四之一、准点权限被撤: 提醒那条整条退常规 (号码一起退), 任务那两条本来就在常规
+    @Test
+    fun channelForDegradesOnlyTheHardOne() {
+        val remind = job("automation", "提醒", "2026-12-06 08:00", "remind")
+        val task = job("automation", "签到", "2026-12-06 08:00", "task")
+        val tick = job("router", "tick", "2026-12-06 08:00", "router")
+        assertEquals(45, LwJobs.channelFor(remind, exact = true))
+        assertEquals(41, LwJobs.channelFor(remind, exact = false))
+        assertEquals(41, LwJobs.channelFor(task, exact = true))
+        assertEquals(41, LwJobs.channelFor(task, exact = false))
+        assertEquals(41, LwJobs.channelFor(tick, exact = true))
+        assertEquals(41, LwJobs.channelFor(tick, exact = false))
+    }
+
     // 五、过期处理: 20 分钟内补, 超过跳过, 没到就等
     @Test
     fun whenDueThreeCases() {

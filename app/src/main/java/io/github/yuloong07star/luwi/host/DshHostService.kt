@@ -146,6 +146,10 @@ class DshHostService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 起服务这一条也挂引擎 (幂等): onCreate 里任何一句抛了, 它后面那些就整段没跑, 而
+        // 宿主仍会从这里起来 —— 引擎于是"静悄悄地没起" (2026-12-07 真机: jobs.json 无 row、LwJobs 零日志)
+        runCatching { AutomationEngine.ensure(this) }
+            .onFailure { Log.w(TAG, "the automation engine was not ensured: ${it.message}") }
         DshHost.start(this)
         return START_STICKY
     }
