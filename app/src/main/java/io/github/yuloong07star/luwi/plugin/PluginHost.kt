@@ -36,7 +36,7 @@ internal object PluginHost {
     /** 绑上之后等 Service 回话的上限: 伴侣就在本机, 五秒已经是"它根本没起来" */
     private const val BIND_TIMEOUT_SECONDS = 5L
 
-    private class Session {
+    private class Session(val id: String) {
         @Volatile
         var plugin: ILwPlugin? = null
 
@@ -50,6 +50,9 @@ internal object PluginHost {
 
             override fun onServiceDisconnected(name: ComponentName?) {
                 plugin = null
+                // 宿主那条连接断了: 记一句"为什么没接上", 并把列表叫醒 —— 徽标不能还挂着"在岗" (2026-12-07)
+                note(id, "宿主那条连接断了 (等它重新起来, 或者停用再启用一次)")
+                PluginUi.bump()
             }
         }
     }
@@ -92,7 +95,7 @@ internal object PluginHost {
             return note(manifest.id, "伴侣 ${manifest.entryPackage} 没装在这台设备上, 先把那个 APK 装上")
         }
 
-        val session = Session()
+        val session = Session(manifest.id)
         sessions[manifest.id] = session
 
         val intent = Intent(LwPluginApi.BIND_ACTION)
