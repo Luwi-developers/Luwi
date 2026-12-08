@@ -11786,41 +11786,70 @@ async function renderSlang() {
 }
 
 /**
+ * 每一拍留一份样本 (2026-12-08, 落实表 #10)
+ *
+ * `last` 只在"这一拍没开口"时才写 (见 [routerTick]), 于是**放行那一档(clear)在真机上一个字都不落**
+ * —— 验收要的"三档各见一次"因此在真机上永远凑不齐, 与参数无关。这里另开一格 `samples`: 每拍都记
+ * `band` / `roll` / `pass` / `say` / `kind` / `why`, **按档各留** [ROUTER_SAMPLE_MAX] 条 (新的在前)
+ *
+ * 两条硬口径 (2026-12-08 轮内审查):
+ * 1. 第一层就早退的拍 (静默 / 沉睡前 / 冷却 / 通话) **没有真判断**, gate 是被补出来的 drop ——
+ *    记成 `band: 'skip'`, 不许冒充 drop, 否则真 drop 读数会被它挤掉, 验收读到的也是假的
+ * 2. `say` 记的是"这一拍判断该不该说", 不是"真的说了" —— 每日上限到顶、静音期都会 say:true 却不开口,
+ *    所以样本里同时带 `why`, 复盘看 `why` 那格才知道它停在哪一步
+ *
+ * **`last` 的形状一个字都不改** —— 面板与判据读的仍是那一格, 这里只是可核对的序列
+ */
+const ROUTER_SAMPLE_MAX = 8
+const ROUTER_SAMPLE_BANDS = ['clear', 'grey', 'drop', 'skip']
+
+async function routerSampleTick(inputs, decision) {
+  const path = routerStatePath()
+  if (!path) return
+  // 读坏了 (半截 JSON / 瞬时报错) 就**不写**: 这一写会把别人的键 (rules / checks / budget) 抹成只剩 samples
+  let state = null
+  try {
+    state = JSON.parse(await readFile(path, 'utf8'))
+  } catch (error) {
+    if (error?.code !== 'ENOENT') return
+    state = {}
+  }
+  const gate = decision?.gate && typeof decision.gate === 'object' ? decision.gate : null
+  const kind = String(decision?.kind ?? '')
+  // 第一层早退的拍没有 gate, kind 也是空的: 那是"没判到", 不是 drop
+  const band = !gate || kind === '' ? 'skip' : String(gate.band ?? 'skip')
+  const roll = gate?.roll === null || gate?.roll === undefined ? null : Number(gate.roll)
+  const one = {
+    at: Number(inputs?.now) || Date.now(),
+    band,
+    roll: Number.isFinite(roll) ? roll : null,
+    pass: gate?.pass === true,
+    say: decision?.say === true,
+    kind,
+    act: String(decision?.act ?? ''),
+    why: String(decision?.why ?? ''),
+  }
+  const prev = Array.isArray(state.samples) ? state.samples : []
+  // 按档各留 N 条: 一夜静默之后 clear / grey / drop 仍能各躺一条, 不会被最新那档冲光
+  const buckets = new Map()
+  for (const item of [one, ...prev]) {
+    const name = String(item?.band ?? '')
+    if (!buckets.has(name)) buckets.set(name, [])
+    const list = buckets.get(name)
+    if (list.length < ROUTER_SAMPLE_MAX) list.push(item)
+  }
+  const known = ROUTER_SAMPLE_BANDS.filter((name) => buckets.has(name))
+  const unknown = [...buckets.keys()].filter((name) => !ROUTER_SAMPLE_BANDS.includes(name))
+  const samples = [...known, ...unknown].flatMap((name) => buckets.get(name))
+  await writeRouterJson(path, { ...state, samples })
+}
+
+/**
  * 唤醒那一下: 读齐输入 -> 判断 -> 要么直推一句, 要么开一场主动对话
  *
  * 直推优先 (`to === 'ball'`): 球那一场还在的时候, 一句话就够了 —— 为一句提醒开一整场会话是
  * 拿全量上下文换一句"歇会儿吧"
  */
-/**
- * 每一拍留一份样本 (2026-12-08, 落实表 #10)
- *
- * `last` 只在"这一拍没开口"时才写 (见 [routerTick]), 于是**放行那一档(clear)在真机上一个字都不落**
- * —— 验收要的"三档各见一次"因此在真机上永远凑不齐, 与参数无关。这里另开一格 `samples`: 每拍都记
- * `band` / `roll` / `pass` / `say` / `kind`, 新的在前、最多 [ROUTER_SAMPLE_MAX] 条
- *
- * **`last` 的形状一个字都不改** —— 面板与判据读的仍是那一格, 这里只是可核对的序列
- */
-const ROUTER_SAMPLE_MAX = 8
-
-async function routerSampleTick(inputs, decision) {
-  const path = routerStatePath()
-  if (!path) return
-  const state = (await readRouterJson(path)) ?? {}
-  const gate = decision?.gate && typeof decision.gate === 'object' ? decision.gate : null
-  const roll = gate?.roll === null || gate?.roll === undefined ? null : Number(gate.roll)
-  const one = {
-    at: Number(inputs?.now) || Date.now(),
-    band: String(gate?.band ?? ''),
-    roll: Number.isFinite(roll) ? roll : null,
-    pass: gate?.pass === true,
-    say: decision?.say === true,
-    kind: String(decision?.kind ?? ''),
-    act: String(decision?.act ?? ''),
-  }
-  const prev = Array.isArray(state.samples) ? state.samples : []
-  await writeRouterJson(path, { ...state, samples: [one, ...prev].slice(0, ROUTER_SAMPLE_MAX) })
-}
-
 async function routerTick(ctx) {
   const inputs = await readRouterInputs()
   if (inputs === null) return { skipped: true, why: 'this profile has no DSH_HOME' }

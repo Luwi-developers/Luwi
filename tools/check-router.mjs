@@ -1119,20 +1119,27 @@ check('每一拍都留一份样本: 开口那一档(clear)也有痕迹', [
     const branch = fn.indexOf("if (decision.say !== true)")
     return sample > 0 && branch > 0 && sample < branch
   })(),
-  // 七个字段: 分档 / 掷骰 / 放行 / 说没说 / 那一路 / 动作那一格
+  // 七个字段一个不少: 时刻 / 分档 / 掷骰 / 放行 / 说没说 / 那一路 / 动作
   (() => {
     const fn = host.slice(host.indexOf('async function routerSampleTick'))
     const body = fn.slice(0, fn.indexOf('await writeRouterJson'))
-    return ['band:', 'roll:', 'pass:', 'say:', 'kind:', 'act:'].every((one) => body.includes(one))
+    // 简写 (band, / kind,) 与显式 (at: / roll:) 都算
+    return ['at', 'band', 'roll', 'pass', 'say', 'kind', 'act']
+      .every((one) => new RegExp(`\\b${one}\\s*[:,]`, 'u').test(body))
   })(),
-  // 新的在前, 最多 ROUTER_SAMPLE_MAX 条
-  /samples: \[one, \.\.\.prev\]\.slice\(0, ROUTER_SAMPLE_MAX\)/.test(host),
+  // 第一层早退的拍不许冒充 drop (2026-12-08 轮内审查): 没有 gate 或 kind 为空 -> skip
+  /const band = !gate \|\| kind === '' \? 'skip'/.test(host),
+  /const ROUTER_SAMPLE_BANDS = \['clear', 'grey', 'drop', 'skip'\]/.test(host),
+  // 按档各留 N 条: 一夜静默之后三档仍能各躺一条 (窗口 8 条 x 25-55 分钟只有 3.5-7 小时)
+  /const buckets = new Map\(\)/.test(host) && /if \(list\.length < ROUTER_SAMPLE_MAX\) list\.push\(item\)/.test(host),
+  // 读坏了就不写: 否则这一写会把 rules / checks / budget 抹成只剩 samples
+  /if \(error\?\.code !== 'ENOENT'\) return/.test(host),
   // `last` 的形状一个字都没动: 没开口那一支仍然原样写 decision
   (() => {
     const fn = host.slice(host.indexOf('async function routerTick(ctx)'))
     return /last: decision,/.test(fn)
   })(),
-], [true, true, true, true, true, true])
+], [true, true, true, true, true, true, true, true, true])
 
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) process.exit(1)
