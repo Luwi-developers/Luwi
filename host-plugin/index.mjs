@@ -3172,10 +3172,11 @@ async function call(method, params = {}) {
   let parsed
   try {
     parsed = JSON.parse(answer)
-  } catch (error) {
-    throw new Error(`the app answered with something that is not JSON: ${answer.slice(0, 200)}`)
+  } catch {
+    throw new Error('the app returned an invalid reply.' + UNKNOWN_BRIDGE_RESULT)
   }
-  if (parsed.ok !== true) throw new Error(parsed.error ?? 'the app reported no reason')
+  if (parsed?.ok === false) throw new Error(parsed.error ?? 'the app reported no reason')
+  if (parsed?.ok !== true) throw new Error('the app did not report a valid result.' + UNKNOWN_BRIDGE_RESULT)
   return parsed.result
 }
 
@@ -3187,6 +3188,8 @@ async function call(method, params = {}) {
  * 字都没有 (2026-10-25 静态审计: 发现 1 / K4)
  */
 const REQUEST_TIMEOUT_MS = 150_000
+const UNKNOWN_BRIDGE_RESULT =
+  ' The request may already have run. Check the device state before retrying any action that changes it.'
 
 /**
  * `lw_wait_text` 两次读屏之间歇多久
@@ -3204,18 +3207,25 @@ function request(endpoint, line) {
     const socket = connect({ host, port })
     let buffer = ''
     let settled = false
-    const timer = setTimeout(() => {
+    let sent = false
+    const fail = (reason) => {
       if (settled) return
       settled = true
+      clearTimeout(timer)
       socket.destroy()
-      reject(new Error(
-        `the app did not answer ${endpoint} within ${REQUEST_TIMEOUT_MS}ms: it is either still`
-        + ' working, or the request never reached a handler',
-      ))
+      reject(new Error(reason + (sent ? UNKNOWN_BRIDGE_RESULT : ' The request was not sent.')))
+    }
+    const timer = setTimeout(() => {
+      fail(`the app did not answer ${endpoint} within ${REQUEST_TIMEOUT_MS}ms.`)
     }, REQUEST_TIMEOUT_MS)
     socket.setEncoding('utf8')
-    socket.on('connect', () => socket.write(`${line}\n`))
+    socket.on('connect', () => {
+      if (settled) return
+      sent = true
+      socket.write(`${line}\n`)
+    })
     socket.on('data', (chunk) => {
+      if (settled) return
       buffer += chunk
       const end = buffer.indexOf('\n')
       if (end < 0) return
@@ -3225,15 +3235,10 @@ function request(endpoint, line) {
       resolve(buffer.slice(0, end))
     })
     socket.on('error', (error) => {
-      settled = true
-      clearTimeout(timer)
-      reject(new Error(`could not reach the app's privileged channel at ${endpoint}: ${error.message}`))
+      fail(`the app's privileged channel at ${endpoint} failed: ${error.message}.`)
     })
     socket.on('close', () => {
-      clearTimeout(timer)
-      if (settled) return
-      settled = true
-      reject(new Error(`the app closed the channel at ${endpoint} without answering`))
+      fail(`the app closed the channel at ${endpoint} without answering.`)
     })
   })
 }

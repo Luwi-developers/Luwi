@@ -118,7 +118,7 @@ object PrivilegedBridge {
     private var worker: Thread? = null
 
     /** 上一次认字的身份与结果: 同一块屏、同一块区域、同一套参数, 就把上次那几行给回去 */
-    private data class OcrMemo(val key: String, val result: LwOcr.Result, val at: Long)
+    private data class OcrMemo(val key: String, val result: LwOcr.Result)
 
     private val ocrMemoLock = Any()
     private var ocrMemo: OcrMemo? = null
@@ -1067,7 +1067,8 @@ object PrivilegedBridge {
                             null
                         } else {
                             val route = options.route
-                            "$source|${screen?.displayId ?: 0}|$digest|${options.maxLines}|${options.minScore}|$route"
+                            "$source|${screen?.displayId ?: 0}|${picture.width}x${picture.height}|" +
+                                "$digest|${options.maxLines}|${options.minScore}|$route"
                         }
                     }
                     val memo = synchronized(ocrMemoLock) { ocrMemo?.takeIf { it.key == ocrKey } }
@@ -1076,11 +1077,14 @@ object PrivilegedBridge {
                         file != null -> LwOcr.ocrFile(file, options)
                         else -> LwOcr.ocr(frame!!, options)
                     }
-                    if (memo == null && ocrKey != null) {
-                        synchronized(ocrMemoLock) { ocrMemo = OcrMemo(ocrKey, picked, SystemClock.elapsedRealtime()) }
+                    if (memo == null && ocrKey != null && picked.outcome.error == null && !picked.fallback) {
+                        synchronized(ocrMemoLock) { ocrMemo = OcrMemo(ocrKey, picked) }
                     }
-                    // 命中时这两个数是上一次的, 报 0 才不误导: cached 那格已经说明这趟没真认
-                    val outcome = if (memo != null) picked.outcome.copy(detMs = 0, recMs = 0, recTotalMs = 0) else picked.outcome
+                    val outcome = if (memo != null) {
+                        picked.outcome.copy(detMs = 0, recMs = 0, recCalls = 0, recTotalMs = 0)
+                    } else {
+                        picked.outcome
+                    }
                     // 调试图只在明确要的时候写: 350ms 一次的读屏轮询里每次都画一张全屏 PNG 太贵。
                     // 云端那一档没有 det 框, 画出来只有几块整页框, 所以不画
                     val debug = request["debug"]?.jsonPrimitive?.booleanOrNull == true
@@ -1118,7 +1122,7 @@ object PrivilegedBridge {
                         put("captureMs", captureMs)
                         put("detMs", outcome.detMs)
                         put("recMs", outcome.recMs)
-                        put("boxes", if (picked.cloud) outcome.lines.size else LwOcr.lastBoxes)
+                        put("boxes", if (picked.cloud) outcome.lines.size else outcome.boxes)
                         put("dropped", outcome.dropped.size)
                         put("segmented", outcome.segmented)
                         put("recCalls", outcome.recCalls)

@@ -144,6 +144,24 @@ class LwJobsTest {
     }
 
     @Test
+    fun deliveryMustMatchAnUnclaimedSchedule() {
+        val current = LwJobs.Job("automation", "time", 3_000L, "remind")
+        assertNull(LwJobs.jobForDelivery(listOf(current), "automation", "time", 1_000L))
+        assertNull(LwJobs.jobForDelivery(emptyList(), "automation", "time", 3_000L))
+        assertEquals(current, LwJobs.jobForDelivery(listOf(current), "automation", "time", 3_000L))
+        assertNull(LwJobs.jobForDelivery(listOf(current.copy(firedAt = 3_000L)), "automation", "time", 3_000L))
+    }
+
+    @Test
+    fun sameScheduleRewritePreservesClaimButReschedulingClearsIt() {
+        val claimed = LwJobs.Job("automation", "time", 3_000L, "remind", firedAt = 3_000L, lastLateMs = 11L)
+        val rewrite = LwJobs.Job("automation", "time", 3_000L, "task")
+        assertEquals(claimed.copy(thenKind = "task"), LwJobs.merge(listOf(claimed), rewrite).single())
+        val rescheduled = rewrite.copy(nextAt = 4_000L)
+        assertEquals(rescheduled, LwJobs.merge(listOf(claimed), rescheduled).single())
+    }
+
+    @Test
     fun withoutDropsOnlyItsOwnRow() {
         val jobs = listOf(
             LwJobs.Job("automation", "time", 1_000L, "remind"),

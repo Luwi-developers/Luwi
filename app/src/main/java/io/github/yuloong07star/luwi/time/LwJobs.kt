@@ -134,13 +134,14 @@ internal object LwJobs {
         if (!dir.isDirectory && !dir.mkdirs()) return@runCatching false
         val text = encode(jobs)
         val temp = File(dir, "$FILE.tmp")
-        temp.writeText(text, Charsets.UTF_8)
-        if (temp.renameTo(file)) {
-            true
-        } else {
-            file.writeText(text, Charsets.UTF_8)
+        try {
+            temp.outputStream().use { output ->
+                output.write(text.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            temp.renameTo(file)
+        } finally {
             temp.delete()
-            true
         }
     }.getOrDefault(false)
 
@@ -153,7 +154,8 @@ internal object LwJobs {
     fun upsert(context: Context, source: String, id: String, nextAt: Long, thenKind: String): Boolean =
         synchronized(gate) {
             if (source !in SOURCES || id.isBlank() || nextAt <= 0L) return@synchronized false
-            val saved = write(context, merge(read(context), Job(source, id, nextAt, thenKind)))
+            val jobs = read(context)
+            val saved = write(context, merge(jobs, Job(source, id, nextAt, thenKind)))
             // 写完顺手把最近那一响排上: 全仓只有这一层碰 AlarmManager, 写的人不用管闹钟
             if (saved) reconcile(context)
             saved
@@ -170,8 +172,15 @@ internal object LwJobs {
     }
 
     /** 同一来源同一条目替换掉, 别人的那一行原样留着 (纯函数, 好测) */
-    fun merge(jobs: List<Job>, job: Job): List<Job> =
-        jobs.filterNot { it.source == job.source && it.id == job.id } + job
+    fun merge(jobs: List<Job>, job: Job): List<Job> {
+        val previous = jobs.firstOrNull { it.source == job.source && it.id == job.id }
+        val replacement = if (previous != null && previous.nextAt == job.nextAt && previous.firedAt == job.nextAt) {
+            job.copy(firedAt = previous.firedAt, lastLateMs = previous.lastLateMs)
+        } else {
+            job
+        }
+        return without(jobs, job.source, job.id) + replacement
+    }
 
     /** 只摘掉指定的那一条 (纯函数) */
     fun without(jobs: List<Job>, source: String, id: String): List<Job> =
@@ -217,20 +226,20 @@ internal object LwJobs {
      * 幂等短路: 同源同 id 同 nextAt 同通道已经排过就不再 cancel + set 一遍 —— 系统侧每次 set 都是
      * "撤销 + 重新入队", 在 Doze 边缘反复重排会让系统重新算 defer
      */
-    fun arm(context: Context, job: Job): Boolean {
+    private fun arm(context: Context, job: Job, wakeAt: Long): Boolean {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val exactAllowed = canArmExactly(context)
         val channel = channelFor(job, exactAllowed)
         val exact = channel == LwClock.RC_HARD || exactAllowed
         val key = job.source + "|" + job.id + "|" + job.nextAt + "|" + channel + "|" + (if (exact) "exact" else "idle")
         if (key == armedKey) return exact
-        val targetElapsed = LwTimeBase.wallElapsedFor(job.nextAt)
-        val pending = pendingOf(context, channel, job, targetElapsed)
+        val targetElapsed = LwTimeBase.wallElapsedFor(wakeAt)
         val set = runCatching {
+            val pending = checkNotNull(pendingOf(context, channel, job, targetElapsed))
             when {
                 channel == LwClock.RC_HARD -> {
                     // showIntent 指门户: 点状态栏那颗闹钟图标回到应用首屏, 不落某一层
-                    manager.setAlarmClock(AlarmManager.AlarmClockInfo(job.nextAt, showIntentOf(context)), pending)
+                    manager.setAlarmClock(AlarmManager.AlarmClockInfo(wakeAt, showIntentOf(context)), pending)
                     true
                 }
                 exact -> {
@@ -262,11 +271,15 @@ internal object LwJobs {
     )
 
     /** 撤掉两条通道的闹钟 (账空了、或者整条作废时用) */
-    fun cancel(context: Context) {
+    private fun cancel(context: Context) {
         armedKey = ""
         val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         for (channel in intArrayOf(LwClock.RC_HARD, LwClock.RC_REGULAR)) {
-            runCatching { manager.cancel(pendingOf(context, channel)) }
+            runCatching {
+                val pending = pendingOf(context, channel) ?: return@runCatching
+                manager.cancel(pending)
+                pending.cancel()
+            }
         }
     }
 
@@ -275,15 +288,19 @@ internal object LwJobs {
      *
      * @param lateMs 这一响比目标晚了多少 (业务口径), 记进 `lastLateMs` 供 `tools/clock-stats.mjs` 出分位
      */
-    fun markFired(context: Context, source: String, id: String, lateMs: Long = 0L): Boolean =
+    fun markFired(context: Context, source: String, id: String, target: Long, lateMs: Long): Boolean =
         synchronized(gate) {
             runCatching {
                 val jobs = read(context)
-                val hit = jobs.firstOrNull { it.source == source && it.id == id } ?: return@runCatching false
-                if (hit.firedAt == hit.nextAt && hit.lastLateMs == lateMs) return@runCatching true
+                val hit = jobForDelivery(jobs, source, id, target) ?: return@runCatching false
+                // 系统已经交付这次唤醒。落盘失败时允许对账重新排它。
+                if (armedKey.startsWith("$source|$id|$target|")) armedKey = ""
                 write(context, merge(jobs, hit.copy(firedAt = hit.nextAt, lastLateMs = lateMs)))
             }.getOrDefault(false)
         }
+
+    internal fun jobForDelivery(jobs: List<Job>, source: String, id: String, target: Long): Job? =
+        jobs.firstOrNull { it.source == source && it.id == id && it.nextAt == target && it.firedAt != target }
 
     /**
      * 清掉升级前那三条旧闹钟 (41 自动化 / 43 主动对话 / 44 判断层)
@@ -328,7 +345,7 @@ internal object LwJobs {
         channel: Int,
         job: Job? = null,
         armedElapsed: Long = 0L,
-    ): PendingIntent = PendingIntent.getBroadcast(
+    ): PendingIntent? = PendingIntent.getBroadcast(
         context,
         channel,
         Intent(context, LwJobsReceiver::class.java)
@@ -338,7 +355,8 @@ internal object LwJobs {
             .putExtra(LwJobsReceiver.EXTRA_ID, job?.id.orEmpty())
             .putExtra(LwJobsReceiver.EXTRA_TARGET, job?.nextAt ?: 0L)
             .putExtra(LwJobsReceiver.EXTRA_ARMED, armedElapsed),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        (if (job == null) PendingIntent.FLAG_NO_CREATE else PendingIntent.FLAG_CANCEL_CURRENT) or
+            PendingIntent.FLAG_IMMUTABLE,
     )
 
     /**
@@ -358,26 +376,20 @@ internal object LwJobs {
     /** [reconcile] 的本体: 调用方已经拿着 [gate] */
     private fun reconcileLocked(context: Context, now: Long, zone: ZoneId): String? {
         val jobs = read(context)
-        val job = nextOf(jobs)
+        val expired = jobs.filter { whenDue(it, now) == "skip" }
+        val pending = jobs - expired.toSet()
+        if (expired.isNotEmpty() && !write(context, pending)) {
+            Log.w(TAG, "could not prune expired jobs")
+        }
+        val job = nextOf(pending.filter { it.firedAt != it.nextAt })
         if (job == null) {
             cancel(context)
             return null
         }
-        val due = whenDue(job, now)
-        if (due == "skip") {
-            // 过期太久的整条作废: 账本上也不许留一个不会响的幽灵, 否则每 15 分钟心跳都对它 skip 一次
-            write(context, without(jobs, job.source, job.id))
-            cancel(context)
-            return reading(job, now, zone) + " · 跳过"
-        }
-        // 这一笔已经补送过一次、写者还没改写账: 只看不动手, 等写者把 nextAt 推到未来
-        if (due == "catch-up" && job.firedAt == job.nextAt) {
-            return reading(job, now, zone) + " · 等写者"
-        }
-        // 补一次也排到未来: 直接拿过去的时间 arm 会立刻重入, 20 分钟里反复空转
-        val target = if (due == "catch-up") job.copy(nextAt = now + CATCH_UP_DELAY_MS) else job
-        val exact = arm(context, target)
-        return reading(target, now, zone, degraded = !exact)
+        // 补发只推迟实际唤醒，广播仍带账本的 nextAt。
+        val wakeAt = if (whenDue(job, now) == "catch-up") now + CATCH_UP_DELAY_MS else job.nextAt
+        val exact = arm(context, job, wakeAt)
+        return reading(job.copy(nextAt = wakeAt), now, zone, degraded = !exact)
     }
 
     /**

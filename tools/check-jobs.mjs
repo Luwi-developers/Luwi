@@ -223,7 +223,7 @@ check('十三、PendingIntent 带 source/id', () => {
 check('十四、只有硬档 setAlarmClock 且点图标回门户', () => {
   must(/channel == LwClock\.RC_HARD -> \{[\s\S]{0,300}?setAlarmClock\(/.test(jobs), '硬档没走 setAlarmClock')
   must(/setExactAndAllowWhileIdle\(/.test(jobs), '常规档没有精确闹钟那一档')
-  must(/AlarmClockInfo\(job\.nextAt, showIntentOf\(context\)\)/.test(jobs), 'showIntent 没指门户')
+  must(/AlarmClockInfo\(wakeAt, showIntentOf\(context\)\)/.test(jobs), '实排时刻与 showIntent 没传给系统')
   must(/private fun showIntentOf\(context: Context\): PendingIntent = PendingIntent\.getActivity\(/.test(jobs),
     'showIntentOf 不是 getActivity 那条路')
   must(/Intent\(context, io\.github\.yuloong07star\.luwi\.MainActivity::class\.java\)/.test(jobs),
@@ -234,16 +234,20 @@ check('十四、只有硬档 setAlarmClock 且点图标回门户', () => {
 // 十五、过期补一次不自我重排
 check('十五、补一次不自我重排', () => {
   must(/CATCH_UP_DELAY_MS/.test(jobs), '没有补一次的让位时间')
-  must(/due == "catch-up"[\s\S]{0,200}?now \+ CATCH_UP_DELAY_MS/.test(jobs), 'catch-up 还是拿过去的时间 arm')
-  must(/job\.firedAt == job\.nextAt/.test(jobs), '没有"送过就不再排"的闸')
-  must(/fun markFired\(/.test(jobs), '没有 markFired')
-  must(receiver.indexOf('LwJobs.markFired(context, source, id)') < receiver.indexOf('dispatch(context, source, id)'),
-    'markFired 必须在干活之前')
+  must(/whenDue\(job, now\) == "catch-up".*now \+ CATCH_UP_DELAY_MS/.test(jobs), 'catch-up 还是拿过去的时间 arm')
+  must(/arm\(context, job, wakeAt\)/.test(jobs), '补发必须保留原目标时刻')
+  must(/nextOf\(pending\.filter \{ it\.firedAt != it\.nextAt \}\)/.test(jobs), '已触发的排期挡住后续任务')
+  const claim = receiver.indexOf('if (!LwJobs.markFired(context, source, id, target, lateByBusiness))')
+  const dispatch = receiver.indexOf('dispatch(context, source, id)')
+  must(claim >= 0 && claim < dispatch && receiver.slice(claim, dispatch).includes('return@Thread'),
+    '旧广播或重复广播未认领时必须跳过执行')
 })
 
 // 十六、跳过的账要从账本里清掉
 check('十六、跳过就清账', () => {
-  must(/write\(context, without\(jobs, job\.source, job\.id\)\)/.test(jobs), 'skip 只撤闹钟不清账')
+  must(/expired = jobs\.filter \{ whenDue\(it, now\) == "skip" \}/.test(jobs)
+    && /pending = jobs - expired\.toSet\(\)/.test(jobs)
+    && /write\(context, pending\)/.test(jobs), 'skip 只撤闹钟不清账')
 })
 
 // 十七、升级时把 41/43/44 三条旧闹钟清掉
@@ -260,7 +264,7 @@ check('十八、常规档钉在单调时钟上', () => {
   const hits = (jobs.match(/ELAPSED_REALTIME_WAKEUP/g) ?? []).length
   must(hits >= 2, `ELAPSED_REALTIME_WAKEUP 只出现 ${hits} 次, 常规档两档都要换基准`)
   must(!/RTC_WAKEUP/.test(jobs), 'LwJobs 里还留着 RTC_WAKEUP 的常规档')
-  must(/LwTimeBase\.wallElapsedFor\(job\.nextAt\)/.test(jobs), '目标时刻没按系统钟差快照换算成 elapsed')
+  must(/LwTimeBase\.wallElapsedFor\(wakeAt\)/.test(jobs), '目标时刻没按系统钟差快照换算成 elapsed')
   must(!/LwTimeBase\.elapsedFor\(job\.nextAt\)/.test(jobs), 'arm 还在用可信口径的 elapsedFor')
   must(/fun reconcile\([\s\S]{0,160}?now: Long = System\.currentTimeMillis\(\)/.test(jobs),
     'reconcile 的默认 now 不是系统钟')
@@ -341,7 +345,7 @@ check('二十二、到点记 late 与 wake 两笔', () => {
   must(/" late=" \+ lateByBusiness \+ "ms wake=" \+ lateBySystem/.test(receiver), '日志没把两笔分开写')
   must(/fun recordLate\(context: Context, lateMs: Long, wakeMs: Long, source: String\)/.test(base),
     'clock.json 没记 lateness')
-  must(/fun markFired\(context: Context, source: String, id: String, lateMs: Long = 0L\)/.test(jobs),
+  must(/hit\.copy\(firedAt = hit\.nextAt, lastLateMs = lateMs\)/.test(jobs),
     'jobs.json 没记 lastLateMs')
 })
 
@@ -358,7 +362,7 @@ check('二十三、排程基准走系统钟', () => {
     '主动对话的 nextAt 不是系统钟起算')
   must(/val now = System\.currentTimeMillis\(\)/.test(router), '判断层那一拍不是系统钟起算')
   // 二 elapsed 目标走系统钟差快照
-  must(/LwTimeBase\.wallElapsedFor\(job\.nextAt\)/.test(jobs), 'arm 没用系统钟差快照')
+  must(/LwTimeBase\.wallElapsedFor\(wakeAt\)/.test(jobs), 'arm 没用系统钟差快照')
   must(/fun wallElapsedFor\(wallMs: Long, gap: WallGap = wallGap\(\)\): Long/.test(base),
     'wallElapsedFor 签名不带快照')
   // 三 到点 late 用系统钟, wake 用单调钟

@@ -530,6 +530,7 @@ object LwOcr {
         val scene: String = "",
         /** 这次走的是分档路由还是 2.8.0 的单阈值 (`OcrRoute.Mode`) */
         val route: String = "",
+        val boxes: Int = 0,
     )
 
     /**
@@ -801,7 +802,6 @@ object LwOcr {
             val detWidth = detShape[detShape.size - 1].toInt()
             val detHeight = detShape[detShape.size - 2].toInt()
             val detType = (det.inputInfo[detInput]!!.info as TensorInfo).type
-            lastBoxes = 0
 
             // 等比放进模型的输入里, 四周补"归一化之后的黑", 与 PaddleOCR 的 resize 一致
             val scale = minOf(detWidth.toFloat() / bitmap.width, detHeight.toFloat() / bitmap.height)
@@ -817,7 +817,6 @@ object LwOcr {
 
             // 同一行被检出两遍的框先收掉: 检测器的缩放与滑窗会给出重叠框, 而 merge 只合相邻块
             val (boxes, deduped) = OcrBoxes.dedupe(OcrDetect.lines(probability, detWidth, detHeight))
-            lastBoxes = boxes.size
             val screenLong = maxOf(bitmap.width, bitmap.height)
             val rec = recSession!!
             val recInput = rec.inputNames.first()
@@ -955,6 +954,7 @@ object LwOcr {
                 recInput = "${recShape[0]}x${recHeight}x$recWidth",
                 scene = decision.scene.label,
                 route = decision.mode.label,
+                boxes = boxes.size,
             )
         } catch (problem: Throwable) {
             Log.w(TAG, "recognize failed: ${problem.message}")
@@ -1042,10 +1042,6 @@ object LwOcr {
         if (rect.width() < MIN_SCREEN_SIDE || rect.height() < MIN_SCREEN_SIDE) return null
         return rect
     }
-
-    /** 上一次检测出多少个框, 诊断用 */
-    var lastBoxes: Int = 0
-        private set
 
     /** 词表 + blank + 空格, 只在第一次识别时读一遍 */
     private fun table(): List<String> {

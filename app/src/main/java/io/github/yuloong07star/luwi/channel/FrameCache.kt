@@ -58,8 +58,7 @@ internal fun previewGapFor(width: Int, height: Int): Long {
  * buffer 的尺寸**必须**是屏自己的尺寸: 合成器不缩放, 给小了就是左上角的裁剪 (与预览那块
  * `SurfaceView` 的 `setFixedSize` 同一个道理)。屏改尺寸时旧 reader 不能改大小, 只能关掉换一个新的
  *
- * 帧没人要, 但也不能不取: 队列一旦满, 屏就卡在最后一帧上。取帧挂在 reader 自己的回调线程上, 拿到
- * 就关掉, 空闲时线程睡着, 不空转
+ * 帧没人要也要取走，避免堵住队列。两次位图更新之间只留最新的原始帧，供截图按需转换。
  *
  * @param width 屏自己的宽, 也是这块 buffer 的宽
  * @param height 屏自己的高, 也是这块 buffer 的高
@@ -79,6 +78,11 @@ internal class FrameCache(val width: Int, val height: Int) {
     private var cached: Bitmap? = null
 
     private var cachedAt = 0L
+
+    private var pending: Image? = null
+
+    /** 最近一次转换失败时，旧缓存只能给预览用。 */
+    private var cacheCurrent = false
 
     /** 缓存换过几回, 用来判断预览有没有必要再画一遍同一帧 */
     private var made = 0L
@@ -149,8 +153,9 @@ internal class FrameCache(val width: Int, val height: Int) {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         while (true) {
             synchronized(lock) {
-                cached?.let { return it.copy(Bitmap.Config.ARGB_8888, false) }
                 if (closed) return null
+                refreshLocked(SystemClock.uptimeMillis())
+                if (cacheCurrent) return cached?.copy(Bitmap.Config.ARGB_8888, false)
             }
             if (SystemClock.uptimeMillis() >= deadline) return null
             try {
@@ -170,6 +175,8 @@ internal class FrameCache(val width: Int, val height: Int) {
             } else {
                 closed = true
                 mirror = null
+                pending?.close()
+                pending = null
                 cached?.recycle()
                 cached = null
                 false
@@ -197,40 +204,46 @@ internal class FrameCache(val width: Int, val height: Int) {
      * 意义, 而每次换缓存都要把一整帧从 GPU 缓冲区拷出来, 那是这块屏平时最大的一笔固定开销
      */
     private fun onFrame(source: ImageReader) {
-        val image = try {
-            source.acquireLatestImage()
-        } catch (problem: Throwable) {
-            Log.w(TAG, "the frame source for ${width}x$height could not hand over a frame", problem)
-            null
-        } ?: return
-        try {
+        synchronized(lock) {
             if (closed) return
+            val image = try {
+                source.acquireLatestImage()
+            } catch (problem: Throwable) {
+                Log.w(TAG, "the frame source for ${width}x$height could not hand over a frame", problem)
+                null
+            } ?: return
+            pending?.close()
+            pending = image
             val now = SystemClock.uptimeMillis()
             val target = mirror
             val interval = if (target != null) previewGap else FRAME_KEEP_MS
-            synchronized(lock) {
-                if (closed) return
-                if (cached == null || now - cachedAt >= interval) {
-                    val next = frameOf(image)
-                    if (next != null) {
-                        cached?.recycle()
-                        cached = next
-                        cachedAt = now
-                        made += 1
-                    }
-                }
-                // 预览只画新帧, 而且两帧之间至少隔 previewGap: 静态屏不空转, 动起来的屏也不会
-                // 因为同一帧被画了十几遍而白烧内存带宽
-                if (target != null && made != drawn && now - mirroredAt >= previewGap) {
-                    mirroredAt = now
-                    drawn = made
-                    drawLocked(target)
-                }
+            if (cached == null || now - cachedAt >= interval) refreshLocked(now)
+            if (target != null && made != drawn && now - mirroredAt >= previewGap) {
+                mirroredAt = now
+                drawn = made
+                drawLocked(target)
             }
+        }
+    }
+
+    private fun refreshLocked(now: Long) {
+        val image = pending ?: return
+        pending = null
+        cacheCurrent = false
+        val next = try {
+            frameOf(image)
+        } catch (problem: Exception) {
+            Log.w(TAG, "the latest ${width}x$height frame could not be copied", problem)
+            null
         } finally {
-            // 不取走合成器就停画, 所以每一帧无论用不用都要还回去
             image.close()
         }
+        if (next == null) return
+        cached?.recycle()
+        cached = next
+        cachedAt = now
+        made += 1
+        cacheCurrent = true
     }
 
     /**
@@ -325,7 +338,7 @@ internal class FrameCache(val width: Int, val height: Int) {
         const val TAG = "LwScreen"
 
         /**
-         * 留三块: 一块正被合成器写着, 一块刚交出去还在被拷, 一块等着被丢
+         * 代码最多保留一块；另外两块留给 acquireLatestImage 丢弃旧帧。
          *
          * 一帧是 w×h×4 字节 (1080×2316 约 10 MB), 所以这是这块屏的一点固定开销
          */
