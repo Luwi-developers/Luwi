@@ -1108,5 +1108,31 @@ check('装了壳的安卓上, 判断层的节拍器让位给应用的闹钟', [
   })(),
 ], [true, true, true, true, true])
 
+check('每一拍都留一份样本: 开口那一档(clear)也有痕迹', [
+  // 样本那一格与上限都在 (2026-12-08 #10: `last` 只在没开口时写, 放行档在真机上一个字都不落)
+  /const ROUTER_SAMPLE_MAX = \d+/.test(host),
+  /async function routerSampleTick\(inputs, decision\)/.test(host),
+  // 每拍都记: 在判出 decision 之后、分支之前就要落样本 (否则开口那一档又漏了)
+  (() => {
+    const fn = host.slice(host.indexOf('async function routerTick(ctx)'))
+    const sample = fn.indexOf('await routerSampleTick(inputs, decision)')
+    const branch = fn.indexOf("if (decision.say !== true)")
+    return sample > 0 && branch > 0 && sample < branch
+  })(),
+  // 七个字段: 分档 / 掷骰 / 放行 / 说没说 / 那一路 / 动作那一格
+  (() => {
+    const fn = host.slice(host.indexOf('async function routerSampleTick'))
+    const body = fn.slice(0, fn.indexOf('await writeRouterJson'))
+    return ['band:', 'roll:', 'pass:', 'say:', 'kind:', 'act:'].every((one) => body.includes(one))
+  })(),
+  // 新的在前, 最多 ROUTER_SAMPLE_MAX 条
+  /samples: \[one, \.\.\.prev\]\.slice\(0, ROUTER_SAMPLE_MAX\)/.test(host),
+  // `last` 的形状一个字都没动: 没开口那一支仍然原样写 decision
+  (() => {
+    const fn = host.slice(host.indexOf('async function routerTick(ctx)'))
+    return /last: decision,/.test(fn)
+  })(),
+], [true, true, true, true, true, true])
+
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) process.exit(1)

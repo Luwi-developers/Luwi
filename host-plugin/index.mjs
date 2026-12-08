@@ -11791,11 +11791,43 @@ async function renderSlang() {
  * 直推优先 (`to === 'ball'`): 球那一场还在的时候, 一句话就够了 —— 为一句提醒开一整场会话是
  * 拿全量上下文换一句"歇会儿吧"
  */
+/**
+ * 每一拍留一份样本 (2026-12-08, 落实表 #10)
+ *
+ * `last` 只在"这一拍没开口"时才写 (见 [routerTick]), 于是**放行那一档(clear)在真机上一个字都不落**
+ * —— 验收要的"三档各见一次"因此在真机上永远凑不齐, 与参数无关。这里另开一格 `samples`: 每拍都记
+ * `band` / `roll` / `pass` / `say` / `kind`, 新的在前、最多 [ROUTER_SAMPLE_MAX] 条
+ *
+ * **`last` 的形状一个字都不改** —— 面板与判据读的仍是那一格, 这里只是可核对的序列
+ */
+const ROUTER_SAMPLE_MAX = 8
+
+async function routerSampleTick(inputs, decision) {
+  const path = routerStatePath()
+  if (!path) return
+  const state = (await readRouterJson(path)) ?? {}
+  const gate = decision?.gate && typeof decision.gate === 'object' ? decision.gate : null
+  const roll = gate?.roll === null || gate?.roll === undefined ? null : Number(gate.roll)
+  const one = {
+    at: Number(inputs?.now) || Date.now(),
+    band: String(gate?.band ?? ''),
+    roll: Number.isFinite(roll) ? roll : null,
+    pass: gate?.pass === true,
+    say: decision?.say === true,
+    kind: String(decision?.kind ?? ''),
+    act: String(decision?.act ?? ''),
+  }
+  const prev = Array.isArray(state.samples) ? state.samples : []
+  await writeRouterJson(path, { ...state, samples: [one, ...prev].slice(0, ROUTER_SAMPLE_MAX) })
+}
+
 async function routerTick(ctx) {
   const inputs = await readRouterInputs()
   if (inputs === null) return { skipped: true, why: 'this profile has no DSH_HOME' }
   // 2.8.2 T1: 真机上走新契约 —— `last` 里多出 `act` / `score` / `gate`, 面板与判据读同一份
   const decision = judgeRouterV2({ ...inputs, contract: 'v2' })
+  // #10: 先落这一拍的样本再分支 —— 开口那一档也要留痕, 否则三档在真机上凑不齐
+  await routerSampleTick(inputs, decision)
   if (decision.say !== true) {
     const state = (await readRouterJson(routerStatePath())) ?? {}
     const held = decision.heldBack && typeof decision.heldBack === 'object' ? decision.heldBack : null
