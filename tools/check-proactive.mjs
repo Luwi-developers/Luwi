@@ -168,10 +168,13 @@ check('30 分钟闸是一笔单独的账 (proactive-gate.json)', [
   /fun open\(lastAt: Long, now: Long, gapMs: Long = GAP_MS\): Boolean/u.test(gateKotlin),
 ], [true, true, true, true])
 
+// 2026-12-08: #26 把这一口取时刻的基准换成 LwTimeBase.now() (系统钟差快照), 判据跟上 ——
+// 原来钉的 System.currentTimeMillis() 是换基准前的写法, 钉它只会把旧写法钉回来
 check('闸跨两个来源: 自动指令与主动排期走同一个投递口', [
   /ProactiveGate\.deliver\(context, now, VoiceInbox\.SOURCE_AUTOMATION\)/u.test(engine),
+  /ProactiveGate\.deliver\(context, LwTimeBase\.now\(\), VoiceInbox\.SOURCE_PROACTIVE\)/u.test(schedule),
   /ProactiveGate\.deliver\(context, System\.currentTimeMillis\(\), VoiceInbox\.SOURCE_PROACTIVE\)/u.test(schedule),
-], [true, true])
+], [true, true, false])
 
 check('只有真的投进收件箱才记账 (写不进去不算开口)', [
   gateKotlin.indexOf('val seq = append()') > 0,

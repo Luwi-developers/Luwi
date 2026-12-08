@@ -12,9 +12,9 @@
       "path": "Luwi/docs/rules/发布账.md",
       "title": "发布账（冻结包 / 签名 / 发版闸）",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 发布",
-      "sha256": "93bb162ec1982ce6ed9fdc62e291570eda606cee5255fb8d51d52351a9457a6d",
-      "bytes": 3266,
-      "lines": 33,
+      "sha256": "2b2cb35ba558fd17a33a867a6be967c68217614ce50f0b5d73601cb25eb73c2e",
+      "bytes": 8636,
+      "lines": 89,
       "parts": [
         {
           "label": "## 发布",
@@ -59,9 +59,9 @@
       "path": "Luwi/docs/rules/真机测试.md",
       "title": "测试设备与真机测试",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 测试设备 + ## 真机测试",
-      "sha256": "b53d04e371335a5581924f6cff308cc76724174cfe1f79bc4af0b029df3cda97",
-      "bytes": 2542,
-      "lines": 31,
+      "sha256": "43a5069b8306e800998abc5bbea56d1bb0514588ca9c0ba1b13d024d14807ac7",
+      "bytes": 3027,
+      "lines": 36,
       "parts": [
         {
           "label": "## 测试设备",
@@ -87,9 +87,9 @@
       "path": "Luwi/docs/rules/界面.md",
       "title": "界面（门户 / 引导 / 设置 / 浮球 / 通知 / 终端 / 图标 / 媒体）",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 界面",
-      "sha256": "03e4da212cb921c10d0321d8662079a34c27bacd35f76683d09aceb1c977fd11",
-      "bytes": 55048,
-      "lines": 425,
+      "sha256": "8e76ad5216bf509b5146904283efba81b1e2c9b6724eee70d2b03507e784ff15",
+      "bytes": 56068,
+      "lines": 432,
       "parts": [
         {
           "label": "## 界面",
@@ -191,9 +191,9 @@
       "path": "Luwi/docs/rules/端侧OCR.md",
       "title": "端侧 OCR",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 端侧 OCR",
-      "sha256": "ad8e5d6015d6cdab928c721c9bfffa29af0dec74dac1dbfbd712ce3f8954bcfa",
-      "bytes": 2359,
-      "lines": 27,
+      "sha256": "3399baa1ae72655544b8e477e2719a4db38c10c86614864664f5d845c28820fb",
+      "bytes": 3570,
+      "lines": 41,
       "parts": [
         {
           "label": "## 端侧 OCR",
@@ -229,9 +229,9 @@
       "path": "Luwi/docs/rules/技能与探索.md",
       "title": "技能 / 自动指令 / 探索 / 判断层",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 技能 / 自动指令 / 探索",
-      "sha256": "0b5f7696de1ecdd924cf9909ac69fc4906d42479e55c9e87e2f4b003429f36b6",
-      "bytes": 7499,
-      "lines": 62,
+      "sha256": "308cf6161f5e378e1a64841c9f69e9c1fa96fbc13f8bd341499399e3837d203a",
+      "bytes": 8595,
+      "lines": 71,
       "parts": [
         {
           "label": "## 技能 / 自动指令 / 探索",
@@ -319,5 +319,6 @@
         }
       ]
     }
-  ]
+  ],
+  "refreshedAt": "2026-12-07T16:55:21.161Z"
 }
