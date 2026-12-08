@@ -29,6 +29,7 @@ const pluginPath = resolve(process.argv[2] ?? 'host-plugin/index.mjs')
 
 /** 注册进来的工具, 顺序就是插件里的定义顺序 */
 const registered = []
+const subscribed = new Set()
 
 const ctx = {
   tools: {
@@ -37,7 +38,7 @@ const ctx = {
       return () => {}
     },
   },
-  on() {},
+  on(event) { subscribed.add(event) },
 }
 
 try {
@@ -50,6 +51,11 @@ try {
 
 for (const tool of registered) console.log(`  ${tool.name}`)
 console.log(`${registered.length} 个工具`)
+
+if (subscribed.has('approval/request')) {
+  console.error('Luwi must leave approval requests to DSH')
+  process.exit(1)
+}
 
 if (registered.length < FLOOR) {
   console.error(`工具数 ${registered.length} 低于下限 ${FLOOR}: 有工具没注册上`)

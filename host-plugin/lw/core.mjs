@@ -198,14 +198,14 @@ export function tools(kit) {
       + ' icon (raster mipmaps plus an adaptive icon); op=status prints the project, the last build'
       + ' and whether the toolchain and the dev console are ready; op=toolchain installs the'
       + ' toolchain the Android-dev-tools companion app carries; op=build compiles, dexes, signs and'
-      + ' verifies the APK and keeps the previous one when it fails; op=install installs the built'
-      + ' APK; op=logs prints the tail of the build log; op=screen opens the dev console on a virtual'
-      + ' screen so the progress can be watched on this phone (op=preview puts the built app on that'
-      + ' same screen, op=back closes it). op=roots lists every storage root this device has - shared,'
+      + ' verifies the APK and keeps the previous one when it fails; op=logs prints the tail of the'
+      + ' build log; op=screen opens the dev console on a virtual screen so progress can be watched.'
+      + ' op=roots lists every storage root this device has - shared,'
       + ' the app media directory, and each removable volume (SD card / USB drive) with the projects'
       + ' already sitting under it - and op=current selects one of those projects; a project can live'
       + ' on a card, not only in the session workspace. Nothing here takes a command line: the build'
-      + ' steps are fixed and only the project name and options are yours.',
+      + ' steps are fixed and only the project name and options are yours.'
+      + ' The device bridge pauses install, preview and back.',
     parameters: {
       op: {
         type: 'string',
@@ -1064,17 +1064,9 @@ export function tools(kit) {
     + ' DSH_HOME/plugins). Their tools are registered on this host under their own prefix -'
     + ' <toolPrefix>_<action> - so once a plugin is enabled they look like any lw_* tool. op=list'
     + ' says what is installed, its state and how many of its capabilities are allowed; op=read one'
-    + ' plugin in full (它的工具、要的每一条能力、发布者与指纹); op=install takes a path to an'
-    + ' unzipped package directory or a .lwp file and puts it in - **that does not enable it**,'
-    + ' or an https link to a .lwp (op=install with url: it downloads first and then goes through'
-    + ' exactly the same checks - signature, per-file hashes, version, tool prefix, declared'
-    + ' capabilities -, so a link is never a shortcut past anything),'
-    + ' and a package whose capabilities the user has not allowed yet can do nothing; op=enable /'
-    + ' op=disable turn one on or off (a companion plugin is an installed APK that Luwi'
-    + ' binds, and a package that says where its APK lives brings it along as it installs);'
-    + ' op=uninstall deletes the plugin completely - its directory, settings, audit log and'
-    + ' history all go with it, so there is no keep-data option; op=audit prints the recent'
-    + ' capability calls, refused ones included.'
+    + ' plugin in full (它的工具、要的每一条能力、发布者与指纹); op=enable and op=disable'
+    + ' turn an installed plugin on or off; op=audit prints recent capability calls, including'
+    + ' refusals. Use the device UI to install or uninstall plugins.'
     + ' **A plugin is somebody else\'s code**: tell the user what it wants before enabling it, and'
     + ' never turn on a capability they did not ask for. Capability names look like device.read,'
     + ' notify.post, session.post (that one lets it drive the conversation).',
