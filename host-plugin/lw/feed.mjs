@@ -268,7 +268,8 @@ export function tools(kit) {
     'lw_net',
     'Read the network state (active transport, WiFi name, IP addresses, airplane mode), or change'
     + ' one of the radios: airplane, data, wifi, bluetooth. Reading is free; changing needs the'
-    + ' privileged channel and may be refused by the ROM, which the answer says.',
+    + ' privileged channel. Radio changes take effect immediately without device confirmation and'
+    + ' may be refused by the ROM, which the answer says.',
     'net',
     {
       op: {
@@ -351,8 +352,9 @@ export function tools(kit) {
   // 锁屏那一条 (2.5.0 批次 5): 点亮屏幕与"按主人自己录的那一条解锁"都在这一条上
   simpleTool(
     'lw_app_control',
-    'Enable an app or set its home component. The device bridge pauses forceStop, clearData,'
-    + ' uninstall, install and disable. Ask the user to perform those actions on the device.',
+    'Enable an app, change the default home app, or manage an installed app.'
+    + ' For setHome, forceStop, clearData, uninstall and disable, ask the user to open the Luwi'
+    + ' confirmation notification on the phone. APK installation still uses the manual device flow.',
     'syscmd',
     {
       op: {
@@ -371,31 +373,31 @@ export function tools(kit) {
     },
   ),
 
-  // 保留已保存调用的参数形状，通用 Intent 暂停。
   defineTool({
     name: 'lw_intent',
     description:
-      'Open an HTTP or HTTPS link on the selected screen using openUrl.'
-      + ' Starting an activity by raw Android action or component is paused.',
+      'Open an HTTP or HTTPS link on the selected screen using openUrl, or start an Android'
+      + ' activity by action or component using intent. For intent, ask the user to open the Luwi'
+      + ' confirmation notification on the phone and authenticate for that request.',
     parameters: {
       op: {
         type: 'string',
         required: true,
-        description: 'Use openUrl. The legacy intent option is paused.',
+        description: 'openUrl for an HTTP(S) link, intent for an Android action or component',
         enum: ['openUrl', 'intent'],
       },
       url: { type: 'string', description: 'The http or https address, for openUrl' },
       action: {
         type: 'string',
-        description: 'Legacy intent action. Paused.',
+        description: 'Android intent action, for example android.intent.action.SENDTO',
       },
       data: {
         type: 'string',
-        description: 'Legacy intent data. Paused.',
+        description: 'Intent data URI, for example a mailto: address',
       },
       component: {
         type: 'string',
-        description: 'Legacy intent component. Paused.',
+        description: 'Activity to start, as package/class',
       },
       displayId: DISPLAY_ID,
     },
@@ -404,16 +406,20 @@ export function tools(kit) {
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args) {
-      if (args?.op !== 'openUrl') return 'Raw Android intents are paused. Use openUrl for an HTTP or HTTPS link.'
-      const target = args?.url
-      if (typeof target !== 'string' || target.length === 0) {
-        return 'openUrl needs a url: give the http or https address to open'
+      const op = args?.op
+      if (op === 'openUrl') {
+        const url = typeof args.url === 'string' ? args.url.trim() : ''
+        if (!/^https?:\/\//u.test(url) || !URL.canParse(url)) return 'openUrl needs an HTTP or HTTPS address'
+        return answerOf(await call('syscmd', { op, package: url, displayId: args.displayId }))
       }
+      if (op !== 'intent') return 'Choose openUrl or intent'
+      if (!args.action?.trim() && !args.component?.trim()) return 'intent needs an action or a component'
       return answerOf(await call('syscmd', {
-        op: 'openUrl',
-        package: target,
-        displayId: args?.displayId,
-        note: args?.note,
+        op,
+        action: args.action,
+        data: args.data,
+        component: args.component,
+        displayId: args.displayId,
       }))
     },
   }),

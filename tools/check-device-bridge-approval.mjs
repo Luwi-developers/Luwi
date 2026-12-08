@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+// 用法: node tools/check-device-bridge-approval.mjs
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const sourceRoot = join(root, 'app/src/main/java/io/github/yuloong07star/luwi')
+const read = (path) => readFileSync(join(sourceRoot, path), 'utf8')
+const readRoot = (path) => readFileSync(join(root, path), 'utf8')
+const callers = { run: [], dispatch: [], systemCommand: [] }
+for (const file of readdirSync(sourceRoot, { recursive: true }).filter((name) => name.endsWith('.kt'))) {
+  const path = file.replaceAll('\\', '/')
+  const code = read(path)
+  for (const match of code.matchAll(/\bLwSystemCommand\s*(?:\.|::)\s*(run|dispatch)\b\s*(?:\(\s*(?:operation\s*=\s*)?"([^"]+)")?/gu)) {
+    callers[match[1]].push(match[2] ? `${path}:${match[2]}` : path)
+  }
+  if (/\.systemCommand\s*\(/u.test(code)) callers.systemCommand.push(path)
+}
+const gate = read('channel/BridgeRiskGate.kt')
+const approval = read('channel/DeviceBridgeApproval.kt')
+const activity = read('channel/DeviceBridgeApprovalActivity.kt')
+const bridge = read('channel/PrivilegedBridge.kt')
+const systemCommand = read('tool/LwSystemCommand.kt')
+const host = readRoot('host-plugin/index.mjs')
+const manifest = readRoot('app/src/main/AndroidManifest.xml')
+const activityTag = manifest.match(/<activity\s+android:name="\.channel\.DeviceBridgeApprovalActivity"[\s\S]*?\/>/u)?.[0] ?? ''
+const interval = (code, name) => Number(code.match(new RegExp(`\\b${name} = ([\\d_]+)`))?.[1]?.replaceAll('_', ''))
+const quoted = (code, name) => {
+  const declaration = code.match(new RegExp(`\\b${name} = (?:setOf\\(|new Set\\(\\[)([^\\n]+)`))?.[1] ?? ''
+  return [...declaration.matchAll(/["']([\w]+)["']/gu)].map((item) => item[1])
+}
+
+const tests = [
+  () => {
+    assert.deepEqual(callers.run.sort(), [
+      'lock/LockReplay.kt:wake', 'plugin/PluginCompanion.kt:installStaged', 'tool/LwForge.kt:installStaged',
+    ])
+    assert.deepEqual(quoted(systemCommand, 'internalOperations').sort(), ['installStaged', 'wake'])
+  },
+  () => {
+    assert.deepEqual(callers.dispatch, ['channel/PrivilegedBridge.kt'])
+    assert.deepEqual(callers.systemCommand, ['tool/LwSystemCommand.kt'])
+  },
+  () => {
+    assert.match(activityTag, /android:exported="false"/u)
+    const config = activityTag.match(/android:configChanges="([^"]+)"/u)?.[1]?.split('|') ?? []
+    for (const item of ['orientation', 'screenSize', 'screenLayout', 'keyboardHidden', 'uiMode', 'smallestScreenSize']) {
+      assert.ok(config.includes(item), `missing activity config change: ${item}`)
+    }
+    assert.match(activity, /if \(!isChangingConfigurations\) requestId\?\.let/u)
+  },
+  () => {
+    const deviceTimeout = interval(approval, 'TIMEOUT_MS')
+    assert.ok(deviceTimeout >= 120_000)
+    assert.ok(interval(approval, 'RETRY_COOLDOWN_MS') >= 30_000)
+    assert.ok(interval(host, 'APPROVAL_REQUEST_TIMEOUT_MS') > deviceTimeout + interval(systemCommand, 'DEFAULT_TIMEOUT_MS'))
+    assert.deepEqual(quoted(host, 'DEVICE_APPROVAL_OPS').sort(), ['intent', ...quoted(gate, 'packageOperations')].sort())
+    assert.match(bridge, /client\.soTimeout = 0/u)
+  },
+  () => {
+    assert.match(gate, /LwSystemCommand\.intentOf\(request\)\.description\(\)/u)
+    assert.doesNotMatch(gate, /\["(?:approved|confirmed)"\]/u)
+    const confirmation = bridge.indexOf('if (!awaitDeviceApproval(')
+    const dispatch = bridge.indexOf('put("result", dispatch(method, parsed))')
+    assert.ok(confirmation >= 0 && dispatch > confirmation)
+    assert.match(bridge.slice(confirmation, dispatch), /return@runBlocking failure/u)
+  },
+]
+assert.ok(tests.length >= 5)
+for (const check of tests) check()
+console.log(`ok - ${tests.length} device approval checks passed`)
