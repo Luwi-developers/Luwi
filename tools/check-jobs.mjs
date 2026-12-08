@@ -387,6 +387,23 @@ check('二十四、心跳自愈', () => {
   must(/fun stop\(\)[\s\S]{0,260}?beat\?\.cancel\(false\)[\s\S]{0,80}?beat = null/.test(engine), 'stop() 没清 beat')
 })
 
+// 二十五、七项真机读数只从一个出口出 (2026-12-08 #11: 以前七项靠人一条条敲 adb, 取没取到全靠记忆)
+check('二十五、七项读数一条命令取全', () => {
+  const tool = read('tools/lw-alarm-readings.mjs')
+  must(tool.includes('fired '), '读数工具不看 fired 行')
+  must(/dumpsys alarm/u.test(tool) && /Alarm clock:/u.test(tool), '读数工具不取 AlarmClock 段')
+  must(/SCHEDULE_EXACT_ALARM/u.test(tool), '读数工具不读 appop 状态')
+  must(/am get-inactive/u.test(tool) && /deviceidle/u.test(tool), '读数工具不判冻结能不能造')
+  must(/reconcile after/u.test(tool), '读数工具不数五口')
+  must(/jobs\.json/u.test(tool), '读数工具不读账本')
+  // 读不到的两档必须如实标 unreachable: 拿空读数当"通过"是这条链上最贵的一种假绿
+  must(/unreachable/u.test(tool), '读不到的两档没如实标 unreachable')
+  must(/用法: /u.test(tool.split('\n').slice(0, 40).join('\n')), '开头 40 行没有用法段')
+  // 只读: 不许自己设闹钟 / 改 appop / 写账本, 否则"读数"就成了"造数"
+  must(!/appops set/u.test(tool), '读数工具会改 appop (读数不许造数)')
+  must(!/run-as [^']*> files\/dsh-home\/lw\/jobs\.json/u.test(tool), '读数工具会写账本')
+})
+
 console.log(fails.length === 0 ? `check-jobs: ${passed} 节都过` : `check-jobs: ${fails.length} 节没过 (过了 ${passed})`)
 for (const line of fails) console.log(' - ' + line)
 process.exit(fails.length === 0 ? 0 : 1)
