@@ -93,6 +93,7 @@ function stampOf(line) {
   return new Date(new Date().getFullYear(), Number(mo) - 1, Number(day), Number(hh), Number(mm), Number(ss), Number(ms)).getTime()
 }
 
+const HARD_ID = String(argOf('--id', 'time'))
 const SINCE_MIN = Number(argOf('--since-min', '30')) || 30
 const TARGET = Number(argOf('--target', '0')) || 0
 const serial = pickSerial() || '(no-device)'
@@ -222,19 +223,23 @@ if (!process.argv.includes('--keep-shade')) adb(serial, ['shell', 'cmd statusbar
 /* ── 七项判据：只报"这一份读数里有什么"，不替人下结论 ─────────────────── */
 
 const lastChannelArm = [...readings.logcat.arm, ...readings.logcat.fired]
+  .filter((one) => HARD_ID === '' || new RegExp(`id=${HARD_ID}\\b|then=remind`, 'u').test(one))
   .map((one) => (one.match(/channel=(\S+)/u) ?? [])[1] ?? (one.match(/·\s*(硬档|常规)/u) ?? [])[1] ?? '')
   .filter(Boolean)
   .pop() ?? ''
+// 硬档那条的身份: 默认 `time` (自动指令的提醒)。混着主动场那一响算偏差与 channel 都会串味
+const hardFired = readings.logcat.fired
+  .filter((one) => HARD_ID === '' || new RegExp(`id=${HARD_ID}\\b`, 'u').test(one))
 const appopDeny = /deny/iu.test(readings.appop)
 const freezeIdle = /Idle=true/iu.test(readings.freeze.inactive) && /mState=IDLE\b/u.test(readings.freeze.deepState)
-const deviationMs = TARGET > 0 && readings.logcat.fired.length > 0
-  ? readings.logcat.fired.map((one) => (stampOf(one) ?? 0) - TARGET).filter((one) => one !== 0)
+const deviationMs = TARGET > 0 && hardFired.length > 0
+  ? hardFired.map((one) => (stampOf(one) ?? 0) - TARGET).filter((one) => one !== 0)
   : []
 
 readings.criteria = {
-  '① 准点': readings.logcat.fired.length === 0
-    ? { value: 0, note: `时间窗 ${SINCE_MIN} 分钟内没有 fired 行` }
-    : { value: readings.logcat.fired.length, deviationMs, note: deviationMs.length ? '按 --target 算出的偏差' : '没给 --target，只报条数' },
+  '① 准点': hardFired.length === 0
+    ? { value: 0, note: `时间窗 ${SINCE_MIN} 分钟内没有 id=${HARD_ID} 的 fired 行` }
+    : { value: hardFired.length, deviationMs, note: deviationMs.length ? '按 --target 算出的偏差' : '没给 --target，只报条数' },
   '② 可见面': shadeOk
     ? (readings.visible.visible ? { value: true, hits: readings.visible.hits } : { value: 'unreachable', note: readings.visible.note })
     : { value: 'unreachable', note: readings.visible.note },
