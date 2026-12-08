@@ -388,20 +388,36 @@ check('二十四、心跳自愈', () => {
 })
 
 // 二十五、七项真机读数只从一个出口出 (2026-12-08 #11: 以前七项靠人一条条敲 adb, 取没取到全靠记忆)
+// 断言一律打在**去掉注释的代码**上: 只 grep 原文的话, 开头那段用法注释就能把十条断言凑绿 (轮内审查实测)
 check('二十五、七项读数一条命令取全', () => {
   const tool = read('tools/lw-alarm-readings.mjs')
-  must(tool.includes('fired '), '读数工具不看 fired 行')
-  must(/dumpsys alarm/u.test(tool) && /Alarm clock:/u.test(tool), '读数工具不取 AlarmClock 段')
-  must(/SCHEDULE_EXACT_ALARM/u.test(tool), '读数工具不读 appop 状态')
-  must(/am get-inactive/u.test(tool) && /deviceidle/u.test(tool), '读数工具不判冻结能不能造')
-  must(/reconcile after/u.test(tool), '读数工具不数五口')
-  must(/jobs\.json/u.test(tool), '读数工具不读账本')
-  // 读不到的两档必须如实标 unreachable: 拿空读数当"通过"是这条链上最贵的一种假绿
-  must(/unreachable/u.test(tool), '读不到的两档没如实标 unreachable')
-  must(/用法: /u.test(tool.split('\n').slice(0, 40).join('\n')), '开头 40 行没有用法段')
+  const code = tool
+    .replace(/\/\*[\s\S]*?\*\//gu, '')
+    .replace(/(^|\s)\/\/[^\n]*/gu, '$1')
+  must(/execFileSync\(ADB, \['-s', serial/u.test(code), '读数工具不走 adb (没有 execFileSync)')
+  must(/LW_ADB/u.test(code) && /platform-tools/u.test(code), 'adb 路径没有解析: 未激活环境时必 ENOENT')
+  must(/process\.exit\(3\)/u.test(code) && /process\.exit\(ok \? 0 : 2\)/u.test(code), '退出码恒 0: 读不到也报通过')
+  must(/unreachable/u.test(code), '读不到的项没如实标 unreachable')
+  // 七项判据的七把尺子都得在代码里, 不是只在注释里
+  for (const one of ['① 准点', '② 可见面', '③ AlarmClock 段', '④ 降级仍硬档', '⑤ 冻结可造', '⑥ 过期跳过', '⑦ 五口']) {
+    must(code.includes(`'${one}'`), `判据里没有 ${one}`)
+  }
+  // 只认时间窗内的 logcat: 整段缓冲区里几小时前、旧版本的行不算本次读数
+  must(/--since-min/u.test(code) && /at < floor/u.test(code), 'logcat 没有时间窗')
+  // ② 只认 systemui 的闹钟图标: 时钟容器与别的应用通知都不算
+  must(/clock_container/u.test(code) && /systemui/u.test(code), '② 会把时钟容器 / 别人通知里的 alarm 当闹钟图标')
+  // ④ 要与 appop 对账: 只有 deny 时才判"仍硬档"
+  must(/appopDeny/u.test(code) && /lastChannelArm/u.test(code), '④ 与 appop 脱钩 (缓冲区里出现过硬档就算过)')
+  // ⑤ 的 IDLE 要词边界, 不许命中 IDLE_PENDING / IDLE_MAINTENANCE
+  must(code.includes('mState=IDLE\\b'), '⑤ 的 /IDLE/ 过宽 (会命中 IDLE_PENDING)')
+  // ⑥ 只认「· 跳过」, 不许把任何含 skip 的行都算上
+  must(!/includes\('skip'\)/u.test(code), '⑥ 用 includes(skip) 会误收别的行')
   // 只读: 不许自己设闹钟 / 改 appop / 写账本, 否则"读数"就成了"造数"
-  must(!/appops set/u.test(tool), '读数工具会改 appop (读数不许造数)')
-  must(!/run-as [^']*> files\/dsh-home\/lw\/jobs\.json/u.test(tool), '读数工具会写账本')
+  must(!/appops set/u.test(code), '读数工具会改 appop (读数不许造数)')
+  must(!/run-as[^\n]*?>\s*files\/dsh-home\/lw\/jobs\.json/u.test(code)
+    && !/run-as[^\n]*?tee[^\n]*?jobs\.json/u.test(code), '读数工具会写账本')
+  // 落位不许跟着 CWD 跑 (在工作树里跑一次就多一个未跟踪目录)
+  must(/fileURLToPath\(import\.meta\.url\)/u.test(code) && !/log\(join\('logs', 'device'/u.test(code), '默认产出跟着 CWD 跑')
 })
 
 console.log(fails.length === 0 ? `check-jobs: ${passed} 节都过` : `check-jobs: ${fails.length} 节没过 (过了 ${passed})`)
