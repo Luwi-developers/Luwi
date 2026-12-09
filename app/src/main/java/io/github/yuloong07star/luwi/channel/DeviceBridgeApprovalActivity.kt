@@ -1,6 +1,7 @@
 package io.github.yuloong07star.luwi.channel
 
 import android.app.Activity
+import android.content.Intent
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Bundle
@@ -18,6 +19,7 @@ import io.github.yuloong07star.luwi.R
 class DeviceBridgeApprovalActivity : Activity() {
     private var requestId: String? = null
     private var authentication: CancellationSignal? = null
+    private var decided = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,6 +51,13 @@ class DeviceBridgeApprovalActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(controls) })
     }
 
+    /** 一个请求只结一次: 认证回调、onDestroy 与重复点通知可能同时到达 */
+    private fun decide(id: String, approved: Boolean) {
+        if (decided) return
+        decided = true
+        DeviceBridgeApproval.decide(id, approved)
+    }
+
     private fun authenticate(id: String) {
         if (authentication != null) return
         if (DeviceBridgeApproval.description(id) == null) {
@@ -67,7 +76,7 @@ class DeviceBridgeApprovalActivity : Activity() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         if (authentication !== signal) return
                         if (!isFinishing && !isDestroyed && !signal.isCanceled && display?.displayId == Display.DEFAULT_DISPLAY) {
-                            DeviceBridgeApproval.decide(id, true)
+                            decide(id, true)
                         }
                         finish()
                     }
@@ -83,19 +92,26 @@ class DeviceBridgeApprovalActivity : Activity() {
                             }
                             return
                         }
-                        DeviceBridgeApproval.decide(id, false)
+                        decide(id, false)
                         finish()
                     }
                 })
         } catch (_: RuntimeException) {
-            DeviceBridgeApproval.decide(id, false)
+            decide(id, false)
             finish()
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val id = intent.data?.schemeSpecificPart
+        if (id == null || id != requestId || DeviceBridgeApproval.description(id) == null) finish()
+    }
+
     override fun onDestroy() {
         authentication?.cancel()
-        if (!isChangingConfigurations) requestId?.let { DeviceBridgeApproval.decide(it, false) }
+        if (!decided && !isChangingConfigurations) requestId?.let { decide(it, false) }
         super.onDestroy()
     }
 }

@@ -21,7 +21,6 @@ internal object DeviceBridgeApproval {
     private const val NOTIFICATION_ID = 0x1104
     private const val TIMEOUT_MS = 120_000L
     private const val RETRY_COOLDOWN_MS = 30_000L
-    private const val MAX_RECENT_REQUESTS = 64
 
     private data class Request(
         val id: String,
@@ -30,6 +29,7 @@ internal object DeviceBridgeApproval {
     )
 
     private val pending = AtomicReference<Request?>(null)
+    // 冷却表只按时间过期, 不做容量淘汰: 洪水下的请求不能把上一条的冷却挤掉
     private val recent = LinkedHashMap<String, Long>()
 
     suspend fun await(context: Context, description: String): Boolean {
@@ -86,7 +86,6 @@ internal object DeviceBridgeApproval {
             } finally {
                 synchronized(recent) {
                     if (posted) {
-                        if (recent.size >= MAX_RECENT_REQUESTS) recent.remove(recent.keys.first())
                         recent[description] = SystemClock.elapsedRealtime() + RETRY_COOLDOWN_MS
                     }
                     pending.compareAndSet(request, null)

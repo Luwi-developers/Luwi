@@ -49,7 +49,7 @@ const tests = [
     for (const item of ['orientation', 'screenSize', 'screenLayout', 'keyboardHidden', 'uiMode', 'smallestScreenSize']) {
       assert.ok(config.includes(item), `missing activity config change: ${item}`)
     }
-    assert.match(activity, /if \(!isChangingConfigurations\) requestId\?\.let/u)
+    assert.match(activity, /if \(!decided && !isChangingConfigurations\) requestId\?\.let/u)
   },
   () => {
     const deviceTimeout = interval(approval, 'TIMEOUT_MS')
@@ -60,6 +60,12 @@ const tests = [
     assert.match(bridge, /client\.soTimeout = 0/u)
   },
   () => {
+    assert.match(activity, /override fun onNewIntent\(intent: Intent\)/u)
+    assert.match(activity, /private fun decide\(id: String, approved: Boolean\)/u)
+    assert.match(activity, /if \(!decided && !isChangingConfigurations\) requestId\?\.let/u)
+    assert.doesNotMatch(approval, /recent\.remove\(recent\.keys\.first\(\)\)/u)
+  },
+  () => {
     assert.match(gate, /LwSystemCommand\.intentOf\(request\)\.description\(\)/u)
     assert.doesNotMatch(gate, /\["(?:approved|confirmed)"\]/u)
     const confirmation = bridge.indexOf('if (!awaitDeviceApproval(')
@@ -68,6 +74,6 @@ const tests = [
     assert.match(bridge.slice(confirmation, dispatch), /return@runBlocking failure/u)
   },
 ]
-assert.ok(tests.length >= 5)
+assert.ok(tests.length >= 6)
 for (const check of tests) check()
 console.log(`ok - ${tests.length} device approval checks passed`)
