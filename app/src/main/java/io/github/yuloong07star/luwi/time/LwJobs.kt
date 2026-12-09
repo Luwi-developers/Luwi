@@ -128,6 +128,11 @@ internal object LwJobs {
      *
      * 写失败只回 false, 不抛错: 到点响不响现在还得看旧闹钟, 账本坏了不该把排期一起带坏
      */
+    /**
+     * 整本账一次写: 临时文件 + fsync + 改名
+     *
+     * 没有 renameTo 失败后的原地改写兜底, 改名失败就是没写进去, 由调用方如实上报
+     */
     fun write(context: Context, jobs: List<Job>): Boolean = runCatching {
         val file = fileOf(context)
         val dir = file.parentFile ?: return@runCatching false
