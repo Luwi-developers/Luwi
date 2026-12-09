@@ -23,6 +23,9 @@ const approval = read('channel/DeviceBridgeApproval.kt')
 const activity = read('channel/DeviceBridgeApprovalActivity.kt')
 const bridge = read('channel/PrivilegedBridge.kt')
 const systemCommand = read('tool/LwSystemCommand.kt')
+const table = read('channel/LwSystemCommandTable.kt')
+const stringsEn = readRoot('app/src/main/res/values/strings.xml')
+const stringsZh = readRoot('app/src/main/res/values-zh/strings.xml')
 const host = readRoot('host-plugin/index.mjs')
 const manifest = readRoot('app/src/main/AndroidManifest.xml')
 const activityTag = manifest.match(/<activity\s+android:name="\.channel\.DeviceBridgeApprovalActivity"[\s\S]*?\/>/u)?.[0] ?? ''
@@ -73,7 +76,14 @@ const tests = [
     assert.ok(confirmation >= 0 && dispatch > confirmation)
     assert.match(bridge.slice(confirmation, dispatch), /return@runBlocking failure/u)
   },
+  () => {
+    assert.match(table, /readable\(command\)/u)
+    assert.match(table, /<data>/u)
+    assert.doesNotMatch(table, /running \$operation as \$\{command\.joinToString/u)
+    assert.match(activity, /R\.string\.bridge_approval_default_screen/u)
+    for (const text of [stringsEn, stringsZh]) assert.match(text, /name="bridge_approval_default_screen"/u)
+  },
 ]
-assert.ok(tests.length >= 6)
+assert.ok(tests.length >= 7)
 for (const check of tests) check()
 console.log(`ok - ${tests.length} device approval checks passed`)

@@ -106,7 +106,7 @@ internal object LwSystemCommandTable {
         }
         if (!entry.staged) {
             command += bounded
-            Log.i(TAG, "running $operation as ${command.joinToString(" ")}")
+            Log.i(TAG, "running $operation as ${readable(command)}")
             return execute(command, timeoutMs)
         }
         val source = File(bounded.firstOrNull() ?: return SystemOutput(2, "the $operation operation needs a file to stage"))
@@ -118,7 +118,7 @@ internal object LwSystemCommandTable {
         return try {
             source.inputStream().use { input -> staged.outputStream().use { output -> input.copyTo(output) } }
             command += staged.absolutePath
-            Log.i(TAG, "running $operation as ${command.joinToString(" ")} (staged from ${source.absolutePath})")
+            Log.i(TAG, "running $operation as ${readable(command)} (staged from ${source.absolutePath})")
             execute(command, timeoutMs)
         } catch (error: Throwable) {
             SystemOutput(2, "could not stage ${source.absolutePath}: ${error.message}")
@@ -169,4 +169,9 @@ internal object LwSystemCommandTable {
      * 下 `pm install` 回 `avc: denied ... tcontext=u:object_r:fuse:s0`, 抄进这里就 `Success`
      */
     private const val STAGING_DIRECTORY = "/data/local/tmp"
+
+    /** 日志里把 intent 的 data 抹掉, 确认界面不回显原文, 日志也别回显 */
+    private fun readable(command: List<String>): String = command.mapIndexed { index, part ->
+        if (index > 0 && command[index - 1] == "-d") "<data>" else part
+    }.joinToString(" ")
 }

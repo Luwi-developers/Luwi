@@ -27,7 +27,11 @@ class DeviceBridgeApprovalActivity : Activity() {
         window.setHideOverlayWindows(true)
         val id = intent.data?.schemeSpecificPart
         val description = id?.let(DeviceBridgeApproval::description)
-        if (id == null || description == null || display?.displayId != Display.DEFAULT_DISPLAY) {
+        val screen = display
+        if (id == null || description == null || screen?.displayId != Display.DEFAULT_DISPLAY) {
+            if (screen != null && screen.displayId != Display.DEFAULT_DISPLAY) {
+                Toast.makeText(this, R.string.bridge_approval_default_screen, Toast.LENGTH_LONG).show()
+            }
             finish()
             return
         }

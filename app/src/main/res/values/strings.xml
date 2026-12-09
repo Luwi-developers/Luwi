@@ -3,6 +3,7 @@
     <string name="bridge_approval_title">Confirm this Luwi operation</string>
     <string name="bridge_approval_notification">Open to review and authenticate on this device.</string>
     <string name="bridge_approval_authenticate">Authenticate and allow once</string>
+    <string name="bridge_approval_default_screen">Confirm this operation on the main screen</string>
     <string name="a11y_description">Lets DSH read the text on a screen and exactly where it is, which means fewer on-device OCR calls</string>
     <string name="permission_plugin_label">Connect to a Luwi plugin</string>
     <string name="permission_plugin_description">Lets a companion app act as a Luwi plugin: Luwi binds its service and hands it the capabilities you allowed</string>

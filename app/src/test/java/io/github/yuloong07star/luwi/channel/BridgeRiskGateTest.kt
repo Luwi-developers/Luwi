@@ -91,4 +91,18 @@ class BridgeRiskGateTest {
             }
         }
     }
+    @Test
+    fun everyPackageOperationExplainsItselfBeforeDispatch() {
+        val operations = listOf("forceStop", "clearData", "uninstall", "disable", "setHome")
+        for (operation in operations) {
+            val target = if (operation == "setHome") "io.github.yuloong07star.luwi/.IconMaid" else "com.example.app"
+            val request = buildJsonObject {
+                put("op", operation)
+                put("package", target)
+            }
+            val description = BridgeRiskGate.approvalDescription("syscmd", request)
+            assertTrue(operation, description != null && description.isNotBlank())
+            assertTrue(operation, description!!.contains(target))
+        }
+    }
 }
