@@ -384,7 +384,8 @@ export function tools(kit) {
       + ' with a mailto: address), a settings page of another app, a specific class. The screen is'
       + ' named the same way every other acting tool names one, and the activity lands on it.'
       + ' Nothing here is a shell: the one command this reaches is `am start`, with an action, a'
-      + ' piece of data, a component and a display.',
+      + ' piece of data, a component and a display. The intent op is paused in this build: only'
+      + ' openUrl runs, so do not pick intent for anything else.',
     parameters: {
       op: {
         type: 'string',
