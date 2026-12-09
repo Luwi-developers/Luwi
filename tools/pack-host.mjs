@@ -931,7 +931,9 @@ console.log(
 // 那一版改动), 与 Luwi 的面板与补丁面都无关; 判据重跑仍 PASS (applied 3 / already 1 / failed 0)
 // **2026-12-01 升到 0.18.0** (18:30 轮): 四条补丁面都没动, 判据 `check-mneme-patches --version 0.18.0`
 // 仍 PASS (applied 3 / already 1 / failed 0), 真机 /api/dsh-mneme/list 回 200 {"items":[],"total":0}
-const mnemePlugin = { name: '@modusensus/dsh-mneme', version: '0.18.0' }
+// **2026-12-09 升到 0.18.1** (18:30 轮, 本轮落实表无待办行): 四条补丁面照旧各命中一次,
+// 判据 `check-mneme-patches --from npm --version 0.18.1` → PASS (applied 3 / already 1 / failed 0)
+const mnemePlugin = { name: '@modusensus/dsh-mneme', version: '0.18.1' }
 
 const mnemeStage = join(out, '.mneme-stage')
 mkdirSync(mnemeStage, { recursive: true })
