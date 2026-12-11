@@ -11,7 +11,7 @@ class BridgeRiskGateTest {
     fun highRiskBridgeOperationsRemainBlockedEvenWithAnApprovalClaim() {
         val blocked = listOf(
             "syscmd" to "forceStop", "syscmd" to "clearData", "syscmd" to "uninstall",
-            "syscmd" to "install", "syscmd" to "installStaged", "syscmd" to "disable",
+            "syscmd" to "install", "syscmd" to "installStaged", "syscmd" to "disable", "syscmd" to "intent",
             "forge" to "install", "forge" to "preview", "forge" to "back",
             "plugin" to "install", "plugin" to "uninstall",
         )
