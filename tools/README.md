@@ -52,6 +52,7 @@
 | `check-tools.mjs` | 扫本目录自己: 命名 / 用法段 / 根目录落位 (就是本文那三条约定) |
 | `check-clock.mjs` | 时间那一层的判据表: `LwClock` 纯函数 (七种 kind / 解析 / 月末) / `LwNtp` 真是一次 SNTP (elapsed 打点 / 四台 / min-RTT) / `LwTimeBase` 的锚点·频偏·回拨拒绝·健康度三档 / 排程基准的系统钟差快照 (`wallElapsedFor` / `lateOf`) / 可信时间与 DST 的单测在 |
 | `check-jobs.mjs` | 排程那一层的判据表: 一本账三个写者 / 常规档 `ELAPSED_REALTIME_WAKEUP` 且目标按系统钟差快照换算 / 硬档 `setAlarmClock` 且点图标回门户 / arm 幂等短路与 reconcile 单飞锁 / `defaultThenKind` 真值表 / 改时间两条 action / 到点 late 与 wake 两笔 (late 系统钟 / wake 单调钟) |
+| `check-device-bridge-approval.mjs` | 设备确认入口、内部调用白名单、Activity 配置变更处理和桥接超时预算 |
 | `clock-stats.mjs` | 读数: 读 `jobs.json` 与 `clock.json`, 出迟到 p50 / p95 / max、每条排期的 `lastLateMs`、时间跳变次数与 `health` (设备上先把 `$DSH_HOME/lw` 拉下来) |
 | `check-stickers.mjs` | "她自己攒表情"那一条的判据表 (2026-11-10, 方案 F): `lw_sticker op=fetch` 的类型按魔数判 / 名字只留 `[\w 汉字 -]` / 单张 2 MB 与目录 200 张·40 MB 两道上限 / https + 8 s 超时 / `.tmp` + rename 与写完读回 / 进 B 表 (`list`·`say` 三档都放, `fetch` 要 act 以上) / persona 教的是"攒下来仍用 `lw_say` 贴" |
 | `check-device-evidence.mjs` | 提交前置闸 (2.8.0 #30): 一份证据 Markdown (每个 `## <项名>` 一簇) 逐项核对测试环境四档与实测结果, 缺真机 / 模拟器读数就退出 3 并点名缺项, 齐了退出 0 报读数条数; 不带文件时跑两份夹具自测 (应分别给出 3 / 0), `lw-release-check.ps1` 的汇总里也调它 |

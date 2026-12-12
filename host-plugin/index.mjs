@@ -3168,7 +3168,9 @@ async function call(method, params = {}) {
   if (Object.hasOwn(params, 'method') || Object.hasOwn(params, 'token')) {
     throw new Error('bridge arguments cannot contain reserved request fields')
   }
-  const answer = await request(endpoint, JSON.stringify({ ...params, method, token }))
+  const timeout = method === 'syscmd' && DEVICE_APPROVAL_OPS.has(params.op)
+    ? APPROVAL_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+  const answer = await request(endpoint, JSON.stringify({ ...params, method, token }), timeout)
   let parsed
   try {
     parsed = JSON.parse(answer)
@@ -3188,6 +3190,9 @@ async function call(method, params = {}) {
  * 字都没有 (2026-10-25 静态审计: 发现 1 / K4)
  */
 const REQUEST_TIMEOUT_MS = 150_000
+// 120s for device confirmation, 30s for execution, plus a reply margin.
+const APPROVAL_REQUEST_TIMEOUT_MS = 165_000
+const DEVICE_APPROVAL_OPS = new Set(['intent', 'forceStop', 'clearData', 'uninstall', 'disable', 'setHome'])
 const UNKNOWN_BRIDGE_RESULT =
   ' The request may already have run. Check the device state before retrying any action that changes it.'
 
@@ -3199,7 +3204,7 @@ const UNKNOWN_BRIDGE_RESULT =
 const WAIT_TEXT_POLL_MS = 350
 
 /** Send one line and resolve with the first line that comes back */
-function request(endpoint, line) {
+function request(endpoint, line, timeout = REQUEST_TIMEOUT_MS) {
   const split = endpoint.lastIndexOf(':')
   const host = endpoint.slice(0, split)
   const port = Number(endpoint.slice(split + 1))
@@ -3216,8 +3221,8 @@ function request(endpoint, line) {
       reject(new Error(reason + (sent ? UNKNOWN_BRIDGE_RESULT : ' The request was not sent.')))
     }
     const timer = setTimeout(() => {
-      fail(`the app did not answer ${endpoint} within ${REQUEST_TIMEOUT_MS}ms.`)
-    }, REQUEST_TIMEOUT_MS)
+      fail(`the app did not answer ${endpoint} within ${timeout}ms.`)
+    }, timeout)
     socket.setEncoding('utf8')
     socket.on('connect', () => {
       if (settled) return

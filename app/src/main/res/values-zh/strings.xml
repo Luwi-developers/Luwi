@@ -1,5 +1,9 @@
 <resources>
     <string name="app_name">Luwi</string>
+    <string name="bridge_approval_title">确认本次 Luwi 操作</string>
+    <string name="bridge_approval_notification">点开查看详情，并在本机验证身份。</string>
+    <string name="bridge_approval_authenticate">验证身份并允许本次操作</string>
+    <string name="bridge_approval_default_screen">请在主屏上确认这次操作</string>
     <string name="a11y_description">允许 DSH 读取屏幕上文本及其精确位置以减少端侧 OCR 调用</string>
     <string name="permission_plugin_label">连接 Luwi 插件</string>
     <string name="permission_plugin_description">允许一个伴侣应用作为 Luwi 插件: 应用会绑定它的服务, 并把你在插件页勾过的那几条能力交给它</string>

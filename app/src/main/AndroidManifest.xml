@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- 通知越过锁屏弹成横幅 (lw_notify 的 banner)。Android 14 起这条对非闹钟/通话类的应用**默认
          不给**: 声明了系统也不一定给, 要人去 `设置 -> 应用 -> 特殊应用权限 -> 全屏通知` 手动开。
          所以 `lw_notify` 会去问 `canUseFullScreenIntent()` 并把真实答案说出来, 不假装横幅成了 -->
@@ -194,6 +196,13 @@
             android:launchMode="singleTop"
             android:theme="@style/Theme.Luwi"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".channel.DeviceBridgeApprovalActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <!-- 图标套的桌面入口 (2026-11-22, 设置 -> 外观 -> Luwi 图标): 启动器读的是 APK 里的资源,
              系统没有"运行时替换自己 launcher icon"的 API, 于是每套图标预置一个 activity-alias,

@@ -42,6 +42,13 @@ import io.github.yuloong07star.luwi.tool.text
 import io.github.yuloong07star.luwi.util.PermissionCatalog
 import io.github.yuloong07star.luwi.workspace.Workspace
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -61,6 +68,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
@@ -163,10 +171,11 @@ object PrivilegedBridge {
     /** Stop listening; the host's next tool call finds nothing and says so */
     fun stop() {
         running = false
+        current = null
+        DeviceBridgeApproval.cancel()
         runCatching { server?.close() }
         server = null
         worker = null
-        current = null
     }
 
     /** One accept loop for the process's lifetime, one request at a time on it */
@@ -191,8 +200,9 @@ object PrivilegedBridge {
     private fun serve(client: Socket) {
         try {
             client.soTimeout = SO_TIMEOUT_MS
-            val request = client.getInputStream().bufferedReader().readLine() ?: return
-            val response = respond(request)
+            val input = client.getInputStream().bufferedReader()
+            val request = input.readLine() ?: return
+            val response = respond(request, client, input)
             client.getOutputStream().write((response + "\n").toByteArray())
             client.getOutputStream().flush()
         } catch (error: Throwable) {
@@ -202,7 +212,7 @@ object PrivilegedBridge {
         }
     }
 
-    private fun respond(request: String): String = runBlocking {
+    private fun respond(request: String, client: Socket, input: BufferedReader): String = runBlocking {
         val parsed = try {
             Json.parseToJsonElement(request).jsonObject
         } catch (error: Throwable) {
@@ -223,6 +233,16 @@ object PrivilegedBridge {
                     "This operation is paused for the host bridge. Use the device's manual controls.",
                 )
             }
+            val description = BridgeRiskGate.approvalDescription(method, parsed)
+            if (description != null) {
+                val context = appContext { it }
+                if (!awaitDeviceApproval(context, description, client, input) || current?.token != presented) {
+                    return@runBlocking failure(
+                        "The device did not confirm this operation. No action was taken. " +
+                            "Do not retry immediately. Confirm the user is present before trying again.",
+                    )
+                }
+            }
             buildJsonObject {
                 put("ok", true)
                 put("result", dispatch(method, parsed))
@@ -230,6 +250,34 @@ object PrivilegedBridge {
         } catch (error: Throwable) {
             Log.w(TAG, "the $method request failed", error)
             failure(error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun awaitDeviceApproval(
+        context: Context,
+        description: String,
+        client: Socket,
+        input: BufferedReader,
+    ): Boolean = coroutineScope {
+        // The initial request line had its own read deadline. During review, wait for EOF until
+        // the approval deadline; shutdownInput releases this read when the decision comes first.
+        client.soTimeout = 0
+        val approval = async(start = CoroutineStart.LAZY) { DeviceBridgeApproval.await(context, description) }
+        val watch = launch(Dispatchers.IO) {
+            // One request per connection. Reuse the reader so a second message already buffered
+            // by readLine() also abandons this request.
+            runCatching { input.read() }
+            approval.cancel()
+        }
+        try {
+            approval.await()
+        } catch (_: CancellationException) {
+            coroutineContext.ensureActive()
+            false
+        } finally {
+            // Unblock the watcher after a decision while keeping the write side available for the reply.
+            runCatching { client.shutdownInput() }
+            watch.cancel()
         }
     }
 

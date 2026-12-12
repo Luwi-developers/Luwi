@@ -20,7 +20,7 @@ internal object LwSystemCommandTable {
 
     /** 参数最多几个, 每个多长。多出来的直接丢, 不报错 */
     private const val MAX_ARGUMENTS = 4
-    private const val MAX_ARGUMENT_CHARS = 512
+    const val MAX_ARGUMENT_CHARS = 512
 
     /**
      * 一条命令怎么拼
@@ -68,7 +68,7 @@ internal object LwSystemCommandTable {
         // `--user` 会插在 `-d` 与它的值中间, 把 url 顶成 am 自己的选项
         "openUrl" to Entry("am", listOf("start", "-a", "android.intent.action.VIEW")),
         // 通用 intent: 只放 `am start` 这一个动词, 参数最多 8 个
-        "intent" to Entry("am", listOf("start")),
+        "intent" to Entry("am", listOf("start"), userId = true, maxArguments = 8),
         // 组合键: `input keycombination KEYCODE_CTRL_LEFT KEYCODE_A`
         "keyCombo" to Entry("input", listOf("keycombination")),
     )
@@ -82,6 +82,9 @@ internal object LwSystemCommandTable {
         val entry = entries[operation]
             ?: return SystemOutput(2, "this device's privileged side does not know the operation \"$operation\"")
 
+        if (operation == "intent" && (arguments.size > entry.maxArguments || arguments.any { it.length > MAX_ARGUMENT_CHARS })) {
+            return SystemOutput(2, "intent arguments exceed the device limit")
+        }
         val bounded = arguments.take(entry.maxArguments).map { it.take(MAX_ARGUMENT_CHARS) }
         if (bounded.any { it.isEmpty() }) {
             return SystemOutput(2, "the $operation operation needs a non-empty argument")
@@ -103,7 +106,7 @@ internal object LwSystemCommandTable {
         }
         if (!entry.staged) {
             command += bounded
-            Log.i(TAG, "running $operation as ${command.joinToString(" ")}")
+            Log.i(TAG, "running $operation as ${readable(command)}")
             return execute(command, timeoutMs)
         }
         val source = File(bounded.firstOrNull() ?: return SystemOutput(2, "the $operation operation needs a file to stage"))
@@ -115,7 +118,7 @@ internal object LwSystemCommandTable {
         return try {
             source.inputStream().use { input -> staged.outputStream().use { output -> input.copyTo(output) } }
             command += staged.absolutePath
-            Log.i(TAG, "running $operation as ${command.joinToString(" ")} (staged from ${source.absolutePath})")
+            Log.i(TAG, "running $operation as ${readable(command)} (staged from ${source.absolutePath})")
             execute(command, timeoutMs)
         } catch (error: Throwable) {
             SystemOutput(2, "could not stage ${source.absolutePath}: ${error.message}")
@@ -166,4 +169,9 @@ internal object LwSystemCommandTable {
      * 下 `pm install` 回 `avc: denied ... tcontext=u:object_r:fuse:s0`, 抄进这里就 `Success`
      */
     private const val STAGING_DIRECTORY = "/data/local/tmp"
+
+    /** 日志里把 intent 的 data 抹掉, 确认界面不回显原文, 日志也别回显 */
+    private fun readable(command: List<String>): String = command.mapIndexed { index, part ->
+        if (index > 0 && command[index - 1] == "-d") "<data>" else part
+    }.joinToString(" ")
 }

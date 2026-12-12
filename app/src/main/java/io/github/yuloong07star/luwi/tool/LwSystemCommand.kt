@@ -2,6 +2,7 @@ package io.github.yuloong07star.luwi.tool
 
 import io.github.yuloong07star.luwi.channel.KeyCodes
 import io.github.yuloong07star.luwi.channel.LwServiceProtocol
+import io.github.yuloong07star.luwi.channel.LwSystemCommandTable
 import io.github.yuloong07star.luwi.channel.PrivilegedChannel
 import kotlinx.serialization.json.JsonObject
 
@@ -12,7 +13,7 @@ import kotlinx.serialization.json.JsonObject
  * 它们 (`am` 与 `pm` 对 app uid 直接拒绝), 所以一律转给特权进程。**白名单写在特权那一侧**
  * (`LwSystemCommandTable`): 这一层送过去的只是一个操作名与几个参数, 那边对不上就拒
  *
- * 设备桥在分派前暂停高风险的系统操作, 直到有逐次设备侧确认
+ * 设备桥在分派前要求对支持逐次确认的高风险操作进行设备认证。
  */
 internal object LwSystemCommand {
 
@@ -21,6 +22,7 @@ internal object LwSystemCommand {
 
     /** 组合键最多几个键: 三个修饰键加一个主键, 再长已经不是快捷键了 */
     private const val MAX_COMBO_KEYS = 4
+    private val internalOperations = setOf("wake", "installStaged")
 
     /** 一个包名 / 一个组件名 / 一个动作长什么样。这一层就是参数拼法的那道校验 */
     private val PACKAGE = Regex("""[\w.]+""")
@@ -39,12 +41,22 @@ internal object LwSystemCommand {
         userId: Int = 0,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     ): Result {
+        require(operation in internalOperations) { "$operation is unavailable through the internal system command entry point" }
+        return execute(operation, arguments, userId, timeoutMs)
+    }
+
+    private fun execute(
+        operation: String,
+        arguments: List<String> = emptyList(),
+        userId: Int = 0,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): Result {
         val service = PrivilegedChannel.ensure()
             ?: throw IllegalStateException(
                 "the privileged channel is not available, so ${operation} cannot be run:" +
                     " " + (PrivilegedChannel.state().error ?: "no reason reported"),
             )
-        val bounded = arguments.take(MAX_ARGS)
+        val bounded = if (operation == "intent") arguments else arguments.take(MAX_ARGS)
         val answer = service.systemCommand(operation, userId, bounded, timeoutMs)
         return Result(answer.code, answer.output)
     }
@@ -72,7 +84,7 @@ internal object LwSystemCommand {
             "disable" -> "disable $target, which takes it off the launcher until it is enabled again"
             else -> "$operation $target"
         }
-        val result = run(operation, arguments.ifEmpty { listOf(target) }, userId, timeoutMs)
+        val result = execute(operation, arguments.ifEmpty { listOf(target) }, userId, timeoutMs)
         return text(
             "$what: " + result.output.ifBlank { "the privileged side said nothing" } +
                 if (result.code == 0) "" else " (exit code ${result.code})",
@@ -110,7 +122,8 @@ internal object LwSystemCommand {
         val userId = request.int("user", 0)
         // **intent 那条不读 package**: 它的组件是可选的, 而 `string()` 在缺字段时会直接抛 —— 一个
         // "必须给包名" 的要求会把不带组件的 intent 整条堵死 (第一版就是这么写的)
-        val target = if (op == "intent") "" else request.string("package").trim()
+        val intent = if (op == "intent") intentOf(request) else null
+        val target = if (intent != null) "" else request.string("package").trim()
         val arguments = when (op) {
             "enable" -> listOf(require(target, PACKAGE, "a package name"))
             "setHome" -> listOf(require(target, COMPONENT, "a component, as package/class"))
@@ -122,19 +135,16 @@ internal object LwSystemCommand {
                 listOf("-d", target, "--display", request.int("displayId", 0).toString())
             }
 
-            else -> intentArguments(request)
+            else -> checkNotNull(intent).arguments()
         }
         // openUrl 的 --user 位置已经被 -d 占了, 所以那一条按主用户跑
-        val result = run(op, arguments, if (op == "openUrl") 0 else userId)
+        val result = execute(op, arguments, if (op == "openUrl") 0 else userId)
         val said = result.output.ifBlank { "the privileged side said nothing" }
         val what = when (op) {
             "enable" -> "enabled $target"
             "setHome" -> "made $target the home app"
             "openUrl" -> "opened $target"
-            else -> "started " + (
-                request.string("component", "").trim().ifEmpty { request.string("action", "").trim() }
-                    .ifEmpty { "the intent" }
-                )
+            else -> "started " + checkNotNull(intent).component.ifEmpty { intent.action }
         }
         return text(
             "$what: $said" + if (result.code == 0) "" else " (exit code ${result.code})",
@@ -147,23 +157,40 @@ internal object LwSystemCommand {
      * 每一样都占两个位置 (`-a <action>`), 所以这一条在特权那张表里有一个更宽的上限。**至少要有动作或
      * 组件**: 只给一块屏等于让 `am start` 去起一个空 intent, 那不是调用方想要的
      */
-    private fun intentArguments(request: JsonObject): List<String> {
-        val arguments = mutableListOf<String>()
+    fun intentOf(request: JsonObject): StartIntent {
         val action = request.string("action", "").trim()
-        if (action.isNotEmpty()) {
-            arguments += listOf("-a", require(action, ACTION, "an action, as android.intent.action.X"))
-        }
         val data = request.string("data", "").trim()
-        if (data.isNotEmpty()) arguments += listOf("-d", data)
         val component = request.string("component", "").trim()
-        if (component.isNotEmpty()) {
-            arguments += listOf("-n", require(component, COMPONENT, "a component, as package/class"))
+        require(action.isNotEmpty() || component.isNotEmpty()) { "an intent needs an action or a component" }
+        if (action.isNotEmpty()) require(action, ACTION, "an action, as android.intent.action.X")
+        if (component.isNotEmpty()) require(component, COMPONENT, "a component, as package/class")
+        require(listOf(action, data, component).all { field ->
+            field.length <= LwSystemCommandTable.MAX_ARGUMENT_CHARS &&
+                field.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
+        }) { "intent fields cannot contain control characters or exceed the device argument limit" }
+        val display = if ("displayId" in request) request.int("displayId") else 0
+        val user = if ("user" in request) request.int("user") else 0
+        require(display >= 0 && user >= 0) { "an intent needs a valid display and Android user" }
+        return StartIntent(action, data, component, display, user)
+    }
+
+    internal data class StartIntent(
+        val action: String, val data: String, val component: String, val display: Int, val user: Int,
+    ) {
+        fun arguments(): List<String> = buildList {
+            if (action.isNotEmpty()) addAll(listOf("-a", action))
+            if (data.isNotEmpty()) addAll(listOf("-d", data))
+            if (component.isNotEmpty()) addAll(listOf("-n", component))
+            addAll(listOf("--display", display.toString()))
         }
-        require(arguments.isNotEmpty()) {
-            "an intent needs an action or a component: on its own, a display is not something to start"
-        }
-        arguments += listOf("--display", request.int("displayId", 0).toString())
-        return arguments
+
+        fun description(): String = buildList {
+            add("Start Android activity")
+            if (action.isNotEmpty()) add("Action: $action")
+            if (data.isNotEmpty()) add("Data: $data")
+            if (component.isNotEmpty()) add("Component: $component")
+            add("Display: $display · Android user: $user")
+        }.joinToString("\n")
     }
 
     /**
@@ -188,7 +215,7 @@ internal object LwSystemCommand {
             val name = KeyCodes.nameOf(code)
             if (name.toIntOrNull() == null) "KEYCODE_$name" else name
         }
-        val result = run("keyCombo", keys)
+        val result = execute("keyCombo", keys)
         return text(
             "held ${keys.joinToString(" + ")}: " +
                 result.output.ifBlank { "the privileged side said nothing" } +
@@ -213,12 +240,13 @@ internal object LwSystemCommand {
             target = request.string("package"),
             arguments = listOf(request.string("package")),
             userId = request.int("user", 0),
+            timeoutMs = if (operation == "install" || operation == "installStaged") INSTALL_TIMEOUT_MS else DEFAULT_TIMEOUT_MS,
         )
 
     /** 开关类的: 先读现在什么样, 再改成相反的那个 */
     private fun toggle(request: JsonObject, what: String): String {
         val wanted = request.bool("on", true)
-        val result = run(what, listOf(if (wanted) "on" else "off"))
+        val result = execute(what, listOf(if (wanted) "on" else "off"))
         return "turned $what " + (if (wanted) "on" else "off") + ": " +
             result.output.ifBlank { "no output" } +
             if (result.code == 0) "" else " (exit code ${result.code})"
@@ -227,7 +255,7 @@ internal object LwSystemCommand {
     /** 熄屏 / 唤醒: 由 [LwPower] 调 */
     fun power(request: JsonObject): JsonObject {
         val on = request.string("op") == "on"
-        val result = run(if (on) "wake" else "sleep")
+        val result = execute(if (on) "wake" else "sleep")
         return text(
             (if (on) "woke" else "turned off") + " the screen through the privileged side: " +
                 result.output.ifBlank { "no output" } +
