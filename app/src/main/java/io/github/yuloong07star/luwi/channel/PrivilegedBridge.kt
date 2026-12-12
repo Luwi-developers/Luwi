@@ -218,6 +218,11 @@ object PrivilegedBridge {
         val method = parsed["method"]?.jsonPrimitive?.contentOrNull
             ?: return@runBlocking failure("the request names no method")
         try {
+            if (BridgeRiskGate.blocks(method, parsed)) {
+                return@runBlocking failure(
+                    "This operation is paused for the host bridge. Use the device's manual controls.",
+                )
+            }
             buildJsonObject {
                 put("ok", true)
                 put("result", dispatch(method, parsed))

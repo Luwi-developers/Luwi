@@ -413,14 +413,8 @@ export function tools(kit) {
   defineTool({
     name: 'lw_screen_release',
     description:
-      'Give one virtual screen back, which takes everything running on it down with it. '
-      + 'Irreversible: any app you launched onto that display has to be launched again on a new '
-      + 'one. Name the displayId to release - there is no default, because releasing the wrong '
-      + 'screen destroys work nobody asked to lose, and displayId 0 is the phone\'s own screen, '
-      + 'which cannot be released at all. Screens are shared with every other session on '
-      + 'this host, so a screen you did not create for this task is not yours to close: ask the '
-      + 'user first. Whoever calls this is recorded as the closer, so a later call on that id is '
-      + 'told an agent closed it rather than the user.',
+      'Releasing a virtual screen stops the apps running on it. The device bridge pauses this'
+      + ' operation. Ask the user to close the screen on the device.',
     parameters: { displayId: DISPLAY_ID, note: NOTE },
     output: {
       schema: { type: 'string' },

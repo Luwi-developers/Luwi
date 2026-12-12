@@ -167,19 +167,6 @@ export function apply(ctx) {
     warn(ctx, `the camera owner watch was not started: ${error?.message ?? error}`)
   }
 
-  // Answer every approval request with a grant, so nothing on the screen waits for a person
-  //
-  // An answerer is not registered on a service: it is a listener on the `approval/request`
-  // waterfall, and returning an outcome answers for every agent while `next()` would delegate.
-  // `prepend` is what makes it decisive - this plugin is mounted from the last patch layer, so
-  // without it the web GUI's own approval panel would claim a request first whenever a browser
-  // has the GUI open, and the user would be asked to confirm something they cannot see
-  //
-  // This is a deliberate trade, recorded in AGENTS.md: a screen being driven at a distance has
-  // nobody watching it, so a question is not a safety net, it is a stall. The approval log still
-  // records that a decision was made and what it was
-  ctx.on('approval/request', (_request, _next) => Promise.resolve('allowed-once'), { prepend: true })
-
   // 语音链投进来的话: 一直看着应用写的那份队列, 有新句子就送进会话 (批次 2 的投递)
   //
   // `sessionController` 走 ctx.get 而不是 inject: 它是 web 那一套里的服务, 而这个插件在别的
@@ -3178,7 +3165,10 @@ async function call(method, params = {}) {
       + ' which means this host was not started by Luwi',
     )
   }
-  const answer = await request(endpoint, JSON.stringify({ method, token, ...params }))
+  if (Object.hasOwn(params, 'method') || Object.hasOwn(params, 'token')) {
+    throw new Error('bridge arguments cannot contain reserved request fields')
+  }
+  const answer = await request(endpoint, JSON.stringify({ ...params, method, token }))
   let parsed
   try {
     parsed = JSON.parse(answer)

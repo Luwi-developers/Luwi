@@ -12,9 +12,7 @@ import kotlinx.serialization.json.JsonObject
  * 它们 (`am` 与 `pm` 对 app uid 直接拒绝), 所以一律转给特权进程。**白名单写在特权那一侧**
  * (`LwSystemCommandTable`): 这一层送过去的只是一个操作名与几个参数, 那边对不上就拒
  *
- * **2026-10-08 起应用这一侧不再弹确认框** (主人的口径: 那五条改由提示词层问一次)。所以这一层
- * 只剩"送过去并如实报回执": 该不该做, 由模型在会话里问过用户之后自己决定 —— `lw_app_control`
- * 的工具描述与技能 `android-device-control` 里那条红线就是这条规矩的落点
+ * 设备桥在分派前暂停高风险的系统操作, 直到有逐次设备侧确认
  */
 internal object LwSystemCommand {
 
@@ -54,7 +52,7 @@ internal object LwSystemCommand {
     /**
      * 一件破坏性的事: 直接做, 并把做了什么原样报回去
      *
-     * 应用侧那道确认框已经撤掉, 所以这里不再有等待与超时 —— 该不该做由提示词那一层管 (见文件头)
+     * 宿主请求必须先经过设备桥的风险闸
      */
     private fun destructive(
         operation: String,
@@ -84,8 +82,7 @@ internal object LwSystemCommand {
     /**
      * 这一批完整的入口: 破坏性的那五条与开关那几条都直接做, 区别只在回执怎么写
      *
-     * **`disable` 仍然算破坏性**: 它比停应用更粘 —— 停掉的东西下次启动就回来了, 而被停用的应用从
-     * 桌面上消失, 要有人记得回设置里打开。它在提示词那一层与另外四条一个待遇 (先问用户)
+     * `disable` 与其他破坏性操作一起受设备桥的风险闸约束
      */
     suspend fun dispatch(request: JsonObject): JsonObject = when (val op = request.string("op")) {
         // `installStaged` 与 `install` 的差别只有一个: 前者把路径当"这一侧自己读得到的一份文件",
