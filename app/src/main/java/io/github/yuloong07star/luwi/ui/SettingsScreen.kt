@@ -82,6 +82,7 @@ import io.github.yuloong07star.luwi.automation.AutomationEngine
 import io.github.yuloong07star.luwi.automation.AutomationRule
 import io.github.yuloong07star.luwi.automation.AutomationStore
 import io.github.yuloong07star.luwi.channel.AccessibilitySetting
+import io.github.yuloong07star.luwi.channel.ApprovalGate
 import io.github.yuloong07star.luwi.channel.CameraOwner
 import io.github.yuloong07star.luwi.channel.ChannelSetting
 import io.github.yuloong07star.luwi.channel.Funnel
@@ -1464,6 +1465,7 @@ private fun ChannelItems() {
         RefreshRow()
         AccessibilityRows()
         OcrRows()
+        ApprovalGateRow()
         ArrowPreference(
             title = stringResource(R.string.settings_channel_autostart),
             summary = stringResource(R.string.settings_channel_autostart_summary),
@@ -5255,6 +5257,30 @@ internal fun PermissionsItems() {
  * 2026-10-19 起住在「特权通道」那一张卡里 (第 7 条): 它要的那条设置只能由通道写, 所以两件事在同一段
  * 里看着最顺; 开关下面的跳转是"万一通道写不进去还有一个能手动开的地方"
  */
+/**
+ * 「破坏性操作要确认」那道闸 (2026-12-12 主人: 加在特权通道里)
+ *
+ * 关掉之后强停 / 清数据 / 卸载 / 停用 / 换桌面 / intent 都不再弹浮窗与身份验证, **直接执行** ——
+ * 这是主人自己点的开关, 桥那边每次仍会记一行 `gate off`, 事后能追
+ */
+@Composable
+private fun ApprovalGateRow() {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(ApprovalGate.required(context)) }
+    LaunchedEffect(Unit) { ApprovalGate.refresh(context) }
+    SwitchPreference(
+        title = stringResource(R.string.settings_channel_approval),
+        summary = stringResource(
+            if (on) R.string.settings_channel_approval_on else R.string.settings_channel_approval_off,
+        ),
+        checked = on,
+        onCheckedChange = {
+            on = it
+            ApprovalGate.set(context, it)
+        },
+    )
+}
+
 @Composable
 private fun AccessibilityRows() {
     val context = LocalContext.current
@@ -7390,6 +7416,5 @@ private fun OcrRows() {
         }
     }
 }
-
 
 

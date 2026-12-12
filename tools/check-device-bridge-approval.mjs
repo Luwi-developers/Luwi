@@ -59,7 +59,7 @@ const tests = [
     assert.ok(deviceTimeout >= 120_000)
     assert.ok(interval(approval, 'RETRY_COOLDOWN_MS') >= 30_000)
     assert.ok(interval(host, 'APPROVAL_REQUEST_TIMEOUT_MS') > deviceTimeout + interval(systemCommand, 'DEFAULT_TIMEOUT_MS'))
-    assert.deepEqual(quoted(host, 'DEVICE_APPROVAL_OPS').sort(), ['intent', ...quoted(gate, 'packageOperations')].sort())
+    assert.deepEqual(quoted(host, 'DEVICE_APPROVAL_OPS').sort(), quoted(gate, 'packageOperations').sort())
     assert.match(bridge, /client\.soTimeout = 0/u)
   },
   () => {
@@ -69,7 +69,9 @@ const tests = [
     assert.doesNotMatch(approval, /recent\.remove\(recent\.keys\.first\(\)\)/u)
   },
   () => {
-    assert.match(gate, /LwSystemCommand\.intentOf\(request\)\.description\(\)/u)
+    // 2026-12-12 主人: intent 能执行, 但**不需要确认** —— 表里要有它, 闸里不能有它
+    assert.match(table, /"intent" to Entry/u)
+    assert.doesNotMatch(gate, /intentOf/u)
     assert.doesNotMatch(gate, /\["(?:approved|confirmed)"\]/u)
     const confirmation = bridge.indexOf('if (!awaitDeviceApproval(')
     const dispatch = bridge.indexOf('put("result", dispatch(method, parsed))')

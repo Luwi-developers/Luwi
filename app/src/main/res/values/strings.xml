@@ -4,6 +4,12 @@
     <string name="bridge_approval_notification">Open to review and authenticate on this device.</string>
     <string name="bridge_approval_authenticate">Authenticate and allow once</string>
     <string name="bridge_approval_default_screen">Confirm this operation on the main screen</string>
+    <string name="bridge_approval_card_go">Go confirm</string>
+    <string name="bridge_approval_card_deny">Deny</string>
+    <string name="bridge_approval_card_left">%1$d s left</string>
+    <string name="settings_channel_approval">Confirm destructive operations</string>
+    <string name="settings_channel_approval_on">Force stop, clear data, uninstall, disable and switch home pop a card first; one tap plus your identity before anything runs</string>
+    <string name="settings_channel_approval_off">Off: these operations run directly, with no card and no identity check</string>
     <string name="a11y_description">Lets DSH read the text on a screen and exactly where it is, which means fewer on-device OCR calls</string>
     <string name="permission_plugin_label">Connect to a Luwi plugin</string>
     <string name="permission_plugin_description">Lets a companion app act as a Luwi plugin: Luwi binds its service and hands it the capabilities you allowed</string>

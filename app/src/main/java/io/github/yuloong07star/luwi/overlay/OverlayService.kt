@@ -12,9 +12,11 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -40,6 +42,8 @@ import java.io.File
 import io.github.yuloong07star.luwi.MainActivity
 import io.github.yuloong07star.luwi.R
 import io.github.yuloong07star.luwi.channel.CameraOwner
+import io.github.yuloong07star.luwi.channel.DeviceBridgeApproval
+import io.github.yuloong07star.luwi.channel.DeviceBridgeApprovalActivity
 import io.github.yuloong07star.luwi.channel.LwModes
 import io.github.yuloong07star.luwi.plugin.theme.BallTheme
 import io.github.yuloong07star.luwi.plugin.widget.WidgetHost
@@ -561,6 +565,15 @@ class OverlayService : Service() {
 
     private var ballView: BallView? = null
     private var ballParams: WindowManager.LayoutParams? = null
+
+    /**
+     * 设备确认那张浮窗卡 (2026-12-12): 桥在等这一下
+     *
+     * 卡片只做"让人看见", 点「去确认」直接把确认页叫起来并立刻弹指纹 —— 从用户角度就一次点击,
+     * 不再走"点通知 -> 点验证"两下. 拒掉或者到点都由 [DeviceBridgeApproval] 收尾
+     */
+    private var approvalView: ApprovalCard? = null
+    private var approvalParams: WindowManager.LayoutParams? = null
 
     /**
      * 球外那一圈圈涟漪那块窗 (2026-10-09): **只在"正在说 / 正在听"两档挂着**, 落下就摘
@@ -1187,6 +1200,17 @@ class OverlayService : Service() {
             // 球上那一下「说话」: 直接调常驻语音链, **不碰页面自己的麦克风**
             ACTION_LISTEN -> {
                 listenNow()
+                return START_STICKY
+            }
+
+            // 设备确认卡: 桥在等这一下 (见 DeviceBridgeApproval)
+            ACTION_APPROVAL_SHOW -> {
+                showApproval(intent)
+                return START_STICKY
+            }
+
+            ACTION_APPROVAL_HIDE -> {
+                hideApproval()
                 return START_STICKY
             }
         }
@@ -4309,6 +4333,75 @@ class OverlayService : Service() {
 
     private fun Int?.orZero(): Int = this ?: 0
 
+    /* ── 设备确认卡 ──────────────────────────────────────────────────────── */
+
+    /**
+     * 画那张确认卡. 悬浮窗被系统拒 (后台 / 锁屏) 就什么都不做 —— 通知还在, 行为与 2.8.2 一致
+     *
+     * 卡片寿命与工具等待超时同一个 `deadline`, 不另起一个常量, 免得两处数字漂开
+     */
+    private fun showApproval(intent: Intent?) {
+        val id = intent?.getStringExtra(EXTRA_APPROVAL_ID)?.takeIf { it.isNotEmpty() } ?: return
+        val description = intent.getStringExtra(EXTRA_TEXT).orEmpty()
+        val deadline = intent.getLongExtra(EXTRA_APPROVAL_DEADLINE, 0L)
+        val manager = getSystemService(WindowManager::class.java) ?: return
+        if (window == null) window = manager
+        hideApproval()
+        val now = SystemClock.elapsedRealtime()
+        val card = ApprovalCard(
+            context = this,
+            id = id,
+            description = description,
+            deadlineElapsedMs = if (deadline > 0L) deadline else now + APPROVAL_FALLBACK_MS,
+            onConfirm = {
+                val open = Intent(this, DeviceBridgeApprovalActivity::class.java)
+                    .setData(Uri.fromParts("luwi-bridge-approval", id, null))
+                    .putExtra(DeviceBridgeApprovalActivity.EXTRA_AUTO_AUTH, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+                hideApproval()
+                runCatching { startActivity(open) }
+            },
+            onDeny = {
+                DeviceBridgeApproval.decide(id, false)
+                hideApproval()
+            },
+            onDrag = { dx, dy ->
+                val params = approvalParams
+                val view = approvalView
+                if (params != null && view != null) {
+                    params.x += dx
+                    params.y += dy
+                    runCatching { window?.updateViewLayout(view, params) }
+                }
+            },
+        )
+        val params = ApprovalCard.params(this)
+        try {
+            manager.addView(card, params)
+        } catch (_: Throwable) {
+            return
+        }
+        approvalView = card
+        approvalParams = params
+        val leftMs = ((if (deadline > 0L) deadline else now + APPROVAL_FALLBACK_MS) - now).coerceAtLeast(0L)
+        handler.postDelayed({
+            if (approvalView === card) {
+                DeviceBridgeApproval.decide(id, false)
+                hideApproval()
+            }
+        }, leftMs)
+    }
+
+    private fun hideApproval() {
+        val view = approvalView
+        approvalView = null
+        approvalParams = null
+        if (view != null) {
+            view.release()
+            runCatching { window?.removeView(view) }
+        }
+    }
+
     companion object {
         const val ACTION_SHOW = "io.github.yuloong07star.luwi.overlay.SHOW"
         const val ACTION_HIDE = "io.github.yuloong07star.luwi.overlay.HIDE"
@@ -4344,6 +4437,36 @@ class OverlayService : Service() {
          * 参数是文件名 (`EXTRA_TEXT` 里), 素材在 `$DSH_HOME/lw/stickers/`
          */
         const val ACTION_STICKER = "io.github.yuloong07star.luwi.overlay.STICKER"
+
+        /** 设备确认卡: 与 [io.github.yuloong07star.luwi.channel.DeviceBridgeApproval] 的等待超时同刻收 */
+        const val ACTION_APPROVAL_SHOW = "io.github.yuloong07star.luwi.overlay.APPROVAL_SHOW"
+        const val ACTION_APPROVAL_HIDE = "io.github.yuloong07star.luwi.overlay.APPROVAL_HIDE"
+        const val EXTRA_APPROVAL_ID = "approval-id"
+        const val EXTRA_APPROVAL_DEADLINE = "approval-deadline"
+
+        /** 没拿到 deadline 时的兜底: 只有调用点写坏了才会走到 */
+        private const val APPROVAL_FALLBACK_MS = 120_000L
+
+        /** 桥那边投一张确认卡 (没有悬浮窗权限时静默失败, 通知照旧) */
+        fun postApproval(context: Context, id: String, description: String, deadlineElapsedMs: Long) {
+            runCatching {
+                context.startService(
+                    Intent(context, OverlayService::class.java)
+                        .setAction(ACTION_APPROVAL_SHOW)
+                        .putExtra(EXTRA_APPROVAL_ID, id)
+                        .putExtra(EXTRA_TEXT, description)
+                        .putExtra(EXTRA_APPROVAL_DEADLINE, deadlineElapsedMs),
+                )
+            }
+        }
+
+        fun dropApproval(context: Context) {
+            runCatching {
+                context.startService(
+                    Intent(context, OverlayService::class.java).setAction(ACTION_APPROVAL_HIDE),
+                )
+            }
+        }
 
         /**
          * 她连发几条 (2026-11-07)
