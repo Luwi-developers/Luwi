@@ -28,7 +28,7 @@ class BridgeRiskGateTest {
     @Test
     fun otherBridgeOperationsKeepTheirExistingRoutes() {
         for ((method, operation) in listOf(
-            "syscmd" to "enable", "forge" to "build", "plugin" to "list", "ui" to "read",
+            "syscmd" to "enable", "syscmd" to "openUrl", "forge" to "build", "plugin" to "list", "ui" to "read",
         )) {
             val request = buildJsonObject { put("op", operation) }
             assertFalse("$method/$operation", BridgeRiskGate.blocks(method, request))

@@ -1063,7 +1063,12 @@ object VirtualScreen {
      */
     fun capture(screen: ScreenState): Bitmap? {
         return try {
-            if (screen.displayId == MAIN_DISPLAY) {
+            val power = displayPower(screen.displayId)
+            if (power != "on") {
+                lastError = "cannot read the screen while its display state is $power"
+                return null
+            }
+            val bitmap = if (screen.displayId == MAIN_DISPLAY) {
                 val stage = stagedOf(RAW_SUFFIX) ?: run {
                     lastError = "no directory to write a picture into"
                     return null
@@ -1082,13 +1087,19 @@ object VirtualScreen {
                 } finally {
                     stage.delete()
                 }
-                lastError = if (bitmap == null) NOTHING_DRAWN else null
                 bitmap
             } else {
-                frames[screen.displayId]?.latest().also { bitmap ->
-                    lastError = if (bitmap == null) NOTHING_DRAWN else null
-                }
+                val frame = synchronized(lock) { frames[screen.displayId] }
+                frame?.latest()
             }
+            val after = displayPower(screen.displayId)
+            if (after != "on") {
+                bitmap?.recycle()
+                lastError = "the display state changed to $after during capture"
+                return null
+            }
+            lastError = if (bitmap == null) "no current frame was available for OCR" else null
+            bitmap
         } catch (problem: Throwable) {
             report("capture", problem)
             null

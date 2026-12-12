@@ -371,40 +371,31 @@ export function tools(kit) {
     },
   ),
 
-  // 1.0.3: 打开一个链接, 或者起一个具体的 intent
-  //
-  // 这两条与 lw_launch 是同一件事的两个层次: lw_launch 认应用名, 而这里认动作与地址。**只有 am 的
-  // start 那一个动词进得了白名单**, 所以它能做的仍然只是"起一个 activity", 不是一条命令
+  // 保留已保存调用的参数形状，通用 Intent 暂停。
   defineTool({
     name: 'lw_intent',
     description:
-      'Open a link, or start an activity by its action or component, on one screen. Use openUrl for'
-      + ' a plain http/https address - a browser, a shop page, a map link. Use action or component'
-      + ' when the user named something more specific: a mail composer (android.intent.action.SENDTO'
-      + ' with a mailto: address), a settings page of another app, a specific class. The screen is'
-      + ' named the same way every other acting tool names one, and the activity lands on it.'
-      + ' Nothing here is a shell: the one command this reaches is `am start`, with an action, a'
-      + ' piece of data, a component and a display. The intent op is paused in this build: only'
-      + ' openUrl runs, so do not pick intent for anything else.',
+      'Open an HTTP or HTTPS link on the selected screen using openUrl.'
+      + ' Starting an activity by raw Android action or component is paused.',
     parameters: {
       op: {
         type: 'string',
         required: true,
-        description: 'openUrl for an http(s) address, intent for anything else',
+        description: 'Use openUrl. The legacy intent option is paused.',
         enum: ['openUrl', 'intent'],
       },
       url: { type: 'string', description: 'The http or https address, for openUrl' },
       action: {
         type: 'string',
-        description: 'An intent action such as android.intent.action.SENDTO, for intent',
+        description: 'Legacy intent action. Paused.',
       },
       data: {
         type: 'string',
-        description: 'What the action is about - a mailto: address, a content:// uri, for intent',
+        description: 'Legacy intent data. Paused.',
       },
       component: {
         type: 'string',
-        description: 'A class to start, as package/class, for intent',
+        description: 'Legacy intent component. Paused.',
       },
       displayId: DISPLAY_ID,
     },
@@ -413,20 +404,14 @@ export function tools(kit) {
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args) {
-      const op = args?.op === 'openUrl' ? 'openUrl' : 'intent'
-      const target = op === 'openUrl' ? args?.url : args?.component || args?.action
+      if (args?.op !== 'openUrl') return 'Raw Android intents are paused. Use openUrl for an HTTP or HTTPS link.'
+      const target = args?.url
       if (typeof target !== 'string' || target.length === 0) {
-        return op === 'openUrl'
-          ? 'openUrl needs a url: give the http or https address to open'
-          : 'intent needs an action or a component: on its own, a display is not something to start'
+        return 'openUrl needs a url: give the http or https address to open'
       }
       return answerOf(await call('syscmd', {
-        op,
-        // openUrl 把地址放在 package 上 (那一侧的 `-d` 就是它), intent 认的是 action / data / component
-        package: op === 'openUrl' ? args?.url : undefined,
-        component: op === 'intent' ? args?.component : undefined,
-        action: args?.action,
-        data: args?.data,
+        op: 'openUrl',
+        package: target,
         displayId: args?.displayId,
         note: args?.note,
       }))
