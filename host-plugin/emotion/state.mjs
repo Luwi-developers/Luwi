@@ -604,6 +604,22 @@ export function softBoundaryBlock(items) {
 }
 
 /**
+ * 情绪与关系那五格 → 一句提示词 (2026-12-13: 「今天的分寸」只此一处实现)
+ *
+ * 早先这一句只长在 [affectBlockOf] 里, 于是只有"对话场 / 主动场那一段"读得到; 门户外壳要单独
+ * 拿它 (2026-12-13 主人: 两种情况都加), 抽出来两边共用一份字面量, 判据比 `affectBlockOf` 的输出
+ *
+ * 五格的来源是 `sim.json` 的 `affect` 段 (判断面板那五格), 不是 `affect.json` 里的即时状态
+ *
+ * @param {{baseline?:number, empathy?:number, boundary?:number, recall?:number, honesty?:number}} settings 五格
+ * @returns {string} `今天的分寸: …`; 一格都没有时也回这一句 (五格有缺省值, 不会空)
+ */
+export function affectSettingsLine(settings) {
+  const mood = affectMoodLines(settings)
+  return `今天的分寸: ${mood.base}; ${mood.lead}; ${mood.edge.join(' / ')}`
+}
+
+/**
  * 一次主动场/一步对话要注入的那一整段 (状态 + 关系 + 策略 + 记着的事)
  *
  * 任何一格读不到就整句不出现; 一条都没有时回空串 —— 于是"什么都没有"与"有东西"在提示词里
@@ -620,8 +636,7 @@ export function affectBlockOf({ affect, facts, relation, plan, episodes, setting
   }
   if (plan) parts.push(planLine(plan, affect))
   if (settings) {
-    const mood = affectMoodLines(settings)
-    parts.push(`今天的分寸: ${mood.base}; ${mood.lead}; ${mood.edge.join(' / ')}`)
+    parts.push(affectSettingsLine(settings))
   }
   const episodesText = episodeBlock(episodes)
   if (episodesText !== '') {

@@ -148,11 +148,12 @@ check('浮标: 读数记到 voiceDelivery.recall (与 opened 分开)', [
   hostClean.includes('recall: null,'),
   hostClean.includes('voiceDelivery.recall = {'),
 ], [true, true])
-check('门户: 发送前问一句, 拿到就垫在最前面',
-  [clientClean.includes("RECALL_ROUTE + '?fresh=1&exclude='"), clientClean.includes('blocks.unshift({ type: \'text\', text: recall })')],
+// 2026-12-13: 回顾改成**追加在原话之后** (会话表标题要显示他说的话), 与附注同一条 append 纪律
+check('门户: 发送前问一句, 拿到就追加在原话之后',
+  [clientClean.includes("RECALL_ROUTE + '?fresh=1&exclude='"), clientClean.includes("if (recall !== '') blocks.push({ type: 'text', text: recall })")],
   [true, true])
 check('门户: 气泡里按记号剥掉那一段',
-  clientClean.includes('splitAttach(stripRecall(textOf(node.content)))'), true)
+  clientClean.includes('splitAttach(stripTurnNote(stripRecall(textOf(node.content))))'), true)
 check('门户: 终端那一场不问 (电脑那头没有 lw/out)',
   /function recallFor\(id, from\) \{\n\s+if \(terminalMode === true\) return Promise\.resolve\(''\)/.test(client), true)
 check('门户: "刚才那一场"取自 portalBind 之前 (账本一写就变成本场)',
@@ -186,7 +187,7 @@ check('注入的上下文也不进回顾 (source.kind 非 user, 以及那几个�
   [hostClean.includes("if (kind !== '' && kind !== 'user') continue"),
     hostClean.includes('RECALL_INJECTED_HEADINGS.some((head) => body.startsWith(head))')], [true, true])
 check('历史消息先切记号再压行截断 (否则回顾里会再套一层)',
-  hostClean.includes('snapshotText(stripRecall(snapshotMessageText(message, { truncate: false })))'), true)
+  hostClean.includes('snapshotText(stripTurnNote(stripRecall(snapshotMessageText(message, { truncate: false }))))'), true)
 
 const appendClean = withoutComments(
   host.slice(host.indexOf('async function lwOutAppend'), host.indexOf('async function lwOutAppend') + 1200),

@@ -16,9 +16,14 @@
 ## 门户前端（`presets/luwi-portal`）
 
 - `client.js` 的 `send` **每一句都 `portalBind`**（`bound` 那道闸已拆）—— 只在第一句写的话, 门户里聊久了回浮标就换场
-- **新开一场的第一句先垫一段「上次会话」**: `send()` 先 `fetch('/lw-recall?fresh=1&exclude=<id>')`（宿主按
-  `blank` 判这是不是第一句）, 拿到就 `blocks.unshift` 一段; 气泡里按 `RECALL_HEAD` / `RECALL_TAIL`
-  **整段剥掉**（与宿主那两句逐字相同）—— 判据 `..\tools\check-recall.mjs` / `check-luwi-portal.mjs`
+- **门户每发一句, 后面追加一段「附注」**: `send()` 先 `fetch('/lw-turn?session=<id>')`（时间 / 启动顺序 /
+  摘要 / 情绪与关系那五格 / 要求只用 `lw_say`）, 拿到就 `blocks.push` 一段; 气泡里按
+  `TURN_NOTE_HEAD` / `TURN_NOTE_TAIL` **整段剥掉**（与宿主那两句逐字相同）
+- **他原话必须是第一条文本块**（图片与附注/回顾都往后追加, `unshift` 已不许再用）—— 会话表的标题显示
+  的就是他说的话
+- **新开一场的第一句再追加一段「上次会话」**: `fetch('/lw-recall?fresh=1&exclude=<id>')`（宿主按 `blank` 判
+  这是不是第一句）, 同样 `push` 在最后; 气泡里按 `RECALL_HEAD` / `RECALL_TAIL` 整段剥掉 ——
+  判据 `..\tools\check-recall.mjs` / `check-luwi-portal.mjs` / `check-proactive.mjs`
 - 换的模型 = 新会话的模型: `select()` 成功后 `catalog.refresh()`; 空白场才补默认模型, **非空白场永远不拨**
 - 发送钮三个监听器走 `sendGesture`（轻点 queue / 按住 550 ms steer, 一次按下只投一次）; 草稿只在失败那一刻还回去
 - 语音输入: 录音在页面（16 kHz 单声道 PCM16, 上限 60 s）, 转写在应用; 条 `pointer-events:none`, 抬手挂 `window` 上

@@ -37,6 +37,9 @@
   （`..\host-plugins\luwi-dsh-sync\lib\loopback.mjs` 的 `isLocalRequest`, 挡 DNS rebinding 与同机反代）
 - `/lw-recall`（上次会话回顾）与 `/lw-out` 同一套回环判据, 只读、不写盘; 取数是
   `recallTargetSession`（账本优先 → 会话表最近一场）+ `sessionRecallBlock`, 判据 `..\tools\check-recall.mjs`
+- `/lw-turn`（门户那一句的附注）同一套回环判据, 只读: `portalTurnLine` 拼「时间 / 启动顺序 / 摘要 /
+  情绪与关系那五格 / 只用 lw_say」, 五格与软边界由 `affectSettingsLine` + `softBoundaryBlock` 出,
+  判据 `..\tools\check-proactive.mjs`（`portalTurnLine` / `stripTurnNote` 真值表）
 - 侧边栏**不许无声消失**: 左座位先装、先摘旧注册（HMR 重复 apply 会 `duplicate id`）、身体失败回滚图标
 - 判据: `check-host-plugin.mjs`（工具条数下限）/ `check-sync-setting.mjs` / `check-terminal.mjs`。
   改工具面后至少跑 `check-host-plugin`, 红的不许提交。

@@ -8849,7 +8849,11 @@ window.__ModuleLoader__.load({
           // 它们原先一个 unshift 一个没有, 现在统一 push —— 原话排第一, 会话表的标题才是他说的那句;
           // 画气泡时分别按 [TURN_NOTE_HEAD]/[TURN_NOTE_TAIL] 与 [RECALL_HEAD]/[RECALL_TAIL] 整段切掉,
           // 本机那一行乐观回显 ([pendingEcho]) 用的仍是 `full`, 屏上不闪这两段
-          started = Promise.all([recallFor(sessionId, prevSession), turnNoteFor(sessionId)])
+          // 空原话 (只发图) 那一趟不要附注: 附注排第一会把时间行顶成标题, 还会被当成主动场的开场
+          started = Promise.all([
+            recallFor(sessionId, prevSession),
+            full === '' ? Promise.resolve('') : turnNoteFor(sessionId),
+          ])
             .then(function (got) {
               var recall = got && typeof got[0] === 'string' ? got[0] : ''
               var note = got && typeof got[1] === 'string' ? got[1] : ''

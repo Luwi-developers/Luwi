@@ -13580,17 +13580,17 @@ function proactiveClockLine(now = Date.now()) {
 }
 
 /**
- * 这段正文是不是"我们自己替她写的开场说明" (纯函数)
+ * 这段正文是不是"我们自己替她写的主动场开场说明" (纯函数)
  *
- * 三处共用: 门户认出整条不画、快照里不当成"他说的话"、探索场那一路的兜底
+ * 两处共用: 门户认出整条不画、快照里不当成"他说的话"。探索场那一句不在这一条里 (那里的
+ * `EXPLORE_START_MARK` 定义在探索段, 调用方自己多判一次)
  *
  * @param {string} text 一段正文
- * @returns {boolean} 第一行是时间行 / 老的固定那一句 / 探索场的开工说明
+ * @returns {boolean} 第一行是时间行 / 老的固定那一句
  */
 function isOwnStartText(text) {
   const said = String(text ?? '').replace(/^\s+/u, '')
   if (said === '') return false
-  if (said.startsWith(EXPLORE_START_MARK)) return true
   if (said.startsWith(PROACTIVE_START_MARK_LEGACY)) return true
   return PROACTIVE_START_CLOCK_RX.test(said)
 }
@@ -13905,7 +13905,7 @@ async function portalSnapshotHisRows(ctx, sessionId) {
     // 2026-12-13: 门户外壳 (附注那一段) 也在同一条消息里, 先切掉再压行 —— 与回顾同一条顺序
     const body = snapshotText(stripTurnNote(stripRecall(snapshotMessageText(message, { truncate: false }))))
     if (body === '') continue
-    if (isOwnStartText(body)) continue
+    if (isOwnStartText(body) || body.startsWith(EXPLORE_START_MARK)) continue
     if (RECALL_INJECTED_HEADINGS.some((head) => body.startsWith(head))) continue
     rows.push({ at: Number(event?.time ?? 0) || 0, who: 'he', text: body })
   }
@@ -14212,7 +14212,7 @@ function portalTurnLine(options = {}) {
     // 门户这一侧自己读一次, 于是"两种情况都加"不用两套字面量
     ...(manners === '' ? [] : [manners]),
     ...(boundaries === '' ? [] : [boundaries]),
-    '回复只用 lw_say: 一次调用一条消息, 一条只说一件事; 正文不写回答, 也不复述这一段.',
+    '回复只用 lw_say: 一次调用一条消息, 一条消息只说一件事; 正文不写回答, 也不复述这一段.',
     TURN_NOTE_TAIL,
   ].join('\n')
 }
@@ -17362,6 +17362,9 @@ const TOOL_KIT = {
   displayWhere,
   drop,
   emptyScreenNote,
+  // `lw/media.mjs` 的 `lw_say` 硬边界那一行要用它 (2026-12-13: T7 拆分时漏传, 真机上
+  // `lw_say` 每次都抛 `emotion is not defined`, 她只能绕路用 bash 自己写 `lw/out`)
+  emotion,
   ensureVideoRoute,
   exploreFinishText,
   exploreMemoryDelivered,
