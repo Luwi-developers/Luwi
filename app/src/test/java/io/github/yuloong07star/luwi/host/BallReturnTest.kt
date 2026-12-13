@@ -72,4 +72,21 @@ class BallReturnTest {
         BallReturn.done(before?.seq ?: 0L)
         assertNull(BallReturn.request)
     }
+
+    /**
+     * **空闲的时候, 空串与空白也造不出请求** (2026-12-13 补)
+     *
+     * 上面那一条钉的是"不盖掉在办的那一次", 这里钉的是另一半: 一笔账都没有的时候也不许凭空开一场。
+     * 它正是被删掉的那四条断言 (`空会话进请求就是去新会话界面`) 的等价物 —— **改动前这两条会红**:
+     * 那时 `ask("")` 就是 `BallReturn.NEW_SESSION`, 请求会被造出来
+     */
+    @Test
+    fun `空闲时空白也造不出请求`() {
+        BallReturn.ask("session-e")
+        BallReturn.done(BallReturn.request?.seq ?: 0L)
+        BallReturn.ask("")
+        assertNull("收尾之后, 空串不该造出新请求", BallReturn.request)
+        BallReturn.ask("   ")
+        assertNull("纯空白同样不造", BallReturn.request)
+    }
 }
