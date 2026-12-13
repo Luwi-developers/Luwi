@@ -197,6 +197,35 @@ check('lw/out 的行格式一个字没动 (回顾不进 jsonl)', [
   appendClean.includes('...fields'),
 ], [true, true])
 
+/* ── 6. 附注那条 (`GET /lw-turn`) 同一套契约 (2026-12-13) ─────────────────── */
+
+// 附注与回顾是同一类东西: 回的是"今天的分寸"与他划过的线, 一份都不许递到非回环来源上去。
+// 上面第 5 节把 `/lw-recall` 的六条钉住了, 这一节给 `/lw-turn` 同一份 (少一处就等于少一道闸)
+const turnHead = (host.match(/const TURN_NOTE_HEAD = '([^']*)'/u) ?? [])[1] ?? ''
+const turnTail = (host.match(/const TURN_NOTE_TAIL = '([^']*)'/u) ?? [])[1] ?? ''
+check('附注头尾两句在宿主里各有一份字面量', [turnHead !== '', turnTail !== ''], [true, true])
+check('附注头尾两句两侧逐字相同', [
+  clientClean.includes(`var TURN_NOTE_HEAD = '${turnHead}'`),
+  clientClean.includes(`var TURN_NOTE_TAIL = '${turnTail}'`),
+], [true, true])
+const turnRouteHost = (host.match(/const LW_TURN_ROUTE = '([^']+)'/u) ?? [])[1] ?? ''
+const turnRoutePage = (client.match(/var TURN_ROUTE = '([^']+)'/u) ?? [])[1] ?? ''
+check('附注路由名两侧逐字相同', [turnRouteHost, turnRoutePage], ['/lw-turn', '/lw-turn'])
+
+const turnStart = host.indexOf('async function serveLwTurn')
+const turnEnd = host.indexOf('\nasync function ', turnStart + 1)
+const turnServeClean = withoutComments(
+  host.slice(turnStart, turnEnd > turnStart ? turnEnd : turnStart + 6000),
+)
+check('附注路由只认 GET / HEAD', turnServeClean.includes("req.method !== 'GET' && req.method !== 'HEAD'"), true)
+check('附注路由的三道回环判据都在', [
+  turnServeClean.includes('lwLoopback(req.socket?.remoteAddress)'),
+  turnServeClean.includes('lwLoopback(req.socket?.localAddress)'),
+  turnServeClean.includes('lwLocalHost(req)'),
+], [true, true, true])
+check('附注路由不写盘', /(writeFile|appendFile|mkdir|copyFile|rm\()/u.test(turnServeClean), false)
+check('附注路由失败一律回空段 (不抛到页面)', turnServeClean.includes("reply(200, { block: '' })"), true)
+
 check('tools/README 列了这个判据', readme.includes('check-recall.mjs'), true)
 
 if (failures > 0) {
