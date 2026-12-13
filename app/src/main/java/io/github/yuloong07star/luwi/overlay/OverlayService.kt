@@ -1241,6 +1241,10 @@ class OverlayService : Service() {
         if (!detachBall()) Log.w(TAG, "the service is going down with the ball window still on screen")
         // 涟漪那块窗同理: 它比球大, 留下来是一圈没人管得了的光晕 —— 而它必须在 `window` 置空之前摘
         runCatching { detachRipple() }
+        // 设备确认卡同理 (2026-12-13 审查): 它是一块独立的悬浮窗, 服务停掉不会自己消失 ——
+        // 而那张卡点「去确认」已经叫不醒谁了, 留着就是一张点不动的死卡。桥那侧仍按自己的 120 s
+        // 超时 fail-closed, 这里只管把窗摘干净 (与 `detachBall` 同一条理由)
+        runCatching { hideApproval() }
         web?.let { runCatching { it.destroy() } }
         web = null
         ballView = null
