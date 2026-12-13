@@ -53,6 +53,10 @@ class DeviceBridgeApprovalActivity : Activity() {
             })
         }
         setContentView(ScrollView(this).apply { addView(controls) })
+        // 浮窗上「去确认」那一下进来的人**只点过一次**: 到这里直接把指纹弹出来, 不再要他点第二下
+        if (intent.getBooleanExtra(EXTRA_AUTO_AUTH, false)) {
+            window.decorView.post { authenticate(id) }
+        }
     }
 
     /** 一个请求只结一次: 认证回调、onDestroy 与重复点通知可能同时到达 */
@@ -117,5 +121,10 @@ class DeviceBridgeApprovalActivity : Activity() {
         authentication?.cancel()
         if (!decided && !isChangingConfigurations) requestId?.let { decide(it, false) }
         super.onDestroy()
+    }
+
+    companion object {
+        /** 由浮窗投递时置 true: 进页面立刻认证, 省掉「验证身份并允许本次操作」那一下 */
+        const val EXTRA_AUTO_AUTH = "auto-auth"
     }
 }

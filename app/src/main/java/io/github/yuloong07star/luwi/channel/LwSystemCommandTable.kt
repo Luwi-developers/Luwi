@@ -68,6 +68,9 @@ internal object LwSystemCommandTable {
         // `--user` 会插在 `-d` 与它的值中间, 把 url 顶成 am 自己的选项
         "openUrl" to Entry("am", listOf("start", "-a", "android.intent.action.VIEW")),
         // 通用 intent: 只放 `am start` 这一个动词, 参数最多 8 个
+        //
+        // **这一条不需要设备确认** (2026-12-12 主人定): 它跟 openUrl / enable 同一档, 直接做; 所以
+        // 它既不在 BridgeRiskGate 的 `packageOperations` 里, 也不在 host 的 `DEVICE_APPROVAL_OPS` 里
         "intent" to Entry("am", listOf("start"), userId = true, maxArguments = 8),
         // 组合键: `input keycombination KEYCODE_CTRL_LEFT KEYCODE_A`
         "keyCombo" to Entry("input", listOf("keycombination")),
@@ -85,6 +88,7 @@ internal object LwSystemCommandTable {
         if (operation == "intent" && (arguments.size > entry.maxArguments || arguments.any { it.length > MAX_ARGUMENT_CHARS })) {
             return SystemOutput(2, "intent arguments exceed the device limit")
         }
+
         val bounded = arguments.take(entry.maxArguments).map { it.take(MAX_ARGUMENT_CHARS) }
         if (bounded.any { it.isEmpty() }) {
             return SystemOutput(2, "the $operation operation needs a non-empty argument")

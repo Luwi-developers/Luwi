@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonObject
  */
 internal object LwSystemCommand {
 
-    /** 一次调用送过去的参数上限, 与特权那边的表对齐 (通用 intent 那条更宽, 由那张表自己说) */
+/** 一次调用送过去的参数上限, 与特权那边的表对齐 */
     private const val MAX_ARGS = 4
 
     /** 组合键最多几个键: 三个修饰键加一个主键, 再长已经不是快捷键了 */
@@ -121,7 +121,7 @@ internal object LwSystemCommand {
     private fun appControl(op: String, request: JsonObject): JsonObject {
         val userId = request.int("user", 0)
         // **intent 那条不读 package**: 它的组件是可选的, 而 `string()` 在缺字段时会直接抛 —— 一个
-        // "必须给包名" 的要求会把不带组件的 intent 整条堵死 (第一版就是这么写的)
+        // "必须给包名" 的要求会把不带组件的 intent 整条堵死
         val intent = if (op == "intent") intentOf(request) else null
         val target = if (intent != null) "" else request.string("package").trim()
         val arguments = when (op) {
@@ -156,6 +156,8 @@ internal object LwSystemCommand {
      *
      * 每一样都占两个位置 (`-a <action>`), 所以这一条在特权那张表里有一个更宽的上限。**至少要有动作或
      * 组件**: 只给一块屏等于让 `am start` 去起一个空 intent, 那不是调用方想要的
+     *
+     * 2026-12-12 主人定: 这一条**不需要设备确认**, 与 openUrl / enable 同一档直接做
      */
     fun intentOf(request: JsonObject): StartIntent {
         val action = request.string("action", "").trim()

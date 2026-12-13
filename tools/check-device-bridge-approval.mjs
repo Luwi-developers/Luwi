@@ -59,7 +59,7 @@ const tests = [
     assert.ok(deviceTimeout >= 120_000)
     assert.ok(interval(approval, 'RETRY_COOLDOWN_MS') >= 30_000)
     assert.ok(interval(host, 'APPROVAL_REQUEST_TIMEOUT_MS') > deviceTimeout + interval(systemCommand, 'DEFAULT_TIMEOUT_MS'))
-    assert.deepEqual(quoted(host, 'DEVICE_APPROVAL_OPS').sort(), ['intent', ...quoted(gate, 'packageOperations')].sort())
+    assert.deepEqual(quoted(host, 'DEVICE_APPROVAL_OPS').sort(), quoted(gate, 'packageOperations').sort())
     assert.match(bridge, /client\.soTimeout = 0/u)
   },
   () => {
@@ -69,7 +69,9 @@ const tests = [
     assert.doesNotMatch(approval, /recent\.remove\(recent\.keys\.first\(\)\)/u)
   },
   () => {
-    assert.match(gate, /LwSystemCommand\.intentOf\(request\)\.description\(\)/u)
+    // 2026-12-12 主人: intent 能执行, 但**不需要确认** —— 表里要有它, 闸里不能有它
+    assert.match(table, /"intent" to Entry/u)
+    assert.doesNotMatch(gate, /intentOf/u)
     assert.doesNotMatch(gate, /\["(?:approved|confirmed)"\]/u)
     const confirmation = bridge.indexOf('if (!awaitDeviceApproval(')
     const dispatch = bridge.indexOf('put("result", dispatch(method, parsed))')
@@ -82,6 +84,34 @@ const tests = [
     assert.doesNotMatch(table, /running \$operation as \$\{command\.joinToString/u)
     assert.match(activity, /R\.string\.bridge_approval_default_screen/u)
     for (const text of [stringsEn, stringsZh]) assert.match(text, /name="bridge_approval_default_screen"/u)
+  },
+  () => {
+    // 破坏性操作那道闸的开关 (2026-12-12): **缺省必须是要确认** —— 偏好缺省 true、开关开着就不放行、
+    // 放行必须留一行日志; 桥那一侧先问闸再问设备锁 (顺序反了会在没设锁屏的机器上先抛错)
+    const switchGate = read('channel/ApprovalGate.kt')
+    assert.match(switchGate, /getBoolean\(KEY, true\)/u)
+    assert.match(switchGate, /if \(required\(context\)\) return false/u)
+    assert.match(switchGate, /gate off: this request runs without device confirmation/u)
+    const asked = approval.indexOf('ApprovalGate.waived(context)')
+    assert.ok(asked >= 0, 'the bridge must ask the switch before anything else')
+    assert.ok(asked < approval.indexOf('isDeviceSecure'), 'the switch comes before the screen-lock check')
+  },
+  () => {
+    // 浮窗确认卡 (2026-12-12): 卡片与工具等待同一个 deadline; 服务停掉必须把卡摘掉 (否则是一张点不动的
+    // 死卡); 「去确认」只叫起确认页并立刻弹指纹 —— 卡片自己不许直接放行
+    const overlay = read('overlay/OverlayService.kt')
+    const card = read('overlay/ApprovalCard.kt')
+    assert.match(approval, /OverlayService\.postApproval\(context, request\.id, description, deadline\)/u)
+    assert.match(approval, /OverlayService\.dropApproval\(context\)/u)
+    const destroyAt = overlay.indexOf('override fun onDestroy()')
+    assert.ok(destroyAt >= 0, 'the overlay service must have an onDestroy')
+    assert.match(overlay.slice(destroyAt, destroyAt + 4000), /hideApproval\(\)/u)
+    assert.match(card, /SEMI_TRANSPARENT_AFTER_MS = 8_000L/u)
+    assert.match(card, /alpha = 0\.75f/u)
+    assert.match(card, /TYPE_APPLICATION_OVERLAY/u)
+    assert.match(card, /y = \(140 \* context\.resources\.displayMetrics\.density\)\.toInt\(\)/u)
+    assert.doesNotMatch(card, /DeviceBridgeApproval\.decide\([^)]*true/u)
+    assert.match(activity, /EXTRA_AUTO_AUTH/u)
   },
 ]
 assert.ok(tests.length >= 7)
