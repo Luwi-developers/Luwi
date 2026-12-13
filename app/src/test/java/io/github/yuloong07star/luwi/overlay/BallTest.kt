@@ -1236,6 +1236,21 @@ class BallTest {
     }
 
     /**
+     * **框那三笔里的空白一律跳过** (2026-12-13 补)
+     *
+     * `ReturnTarget.menu` 与它的四条断言随"没有就开新对话"那一档一起删掉之后, 这扇门成了唯一会切场
+     * 的入口, 于是"空白与 null 同样算没点名"要有同样强度的钉子: 优先级仍是 投出去的那一场 → 最新回复
+     * 的来源 → 框上次跟谁打过交道, 而每一档里空白都不许占位
+     */
+    @Test
+    fun `双击回复框跳过空白那几笔`() {
+        assertEquals("session-b", ReturnTarget.replyBox("", "session-b", "session-c"))
+        assertEquals("session-c", ReturnTarget.replyBox("   ", null, "session-c"))
+        assertEquals("session-a", ReturnTarget.replyBox("session-a", "", "   "))
+        assertNull(ReturnTarget.replyBox("\t", "  ", ""))
+    }
+
+    /**
      * **这一条就是"半隐藏又失效"的钉子**
      *
      * 报上来的那条病根是"每一拍都把空闲计时推到当下", 于是 `idleDue` 永远为假。判据是这三笔账:
