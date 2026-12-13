@@ -40,7 +40,9 @@ class BridgeRiskGateTest {
     }
 
     @Test
-    fun approvalIdentifiesTheExactIntentBeforeDispatch() {
+    fun intentRunsWithoutConfirmationButKeepsItsArguments() {
+        // 2026-12-12 主人: 通用 intent 与 openUrl / enable 同一档 —— **不再要设备确认**。于是风险闸
+        // 不给它确认文案 (旧的 `approvalDescription` 分支删掉了), 参数拼装一个字不动
         val request = buildJsonObject {
             put("op", "intent")
             put("action", "android.intent.action.SENDTO")
@@ -51,11 +53,7 @@ class BridgeRiskGateTest {
             put("confirmed", true)
         }
         assertFalse(BridgeRiskGate.blocks("syscmd", request))
-        assertEquals(
-            "Start Android activity\nAction: android.intent.action.SENDTO\nData: mailto:example@example.invalid" +
-                "\nComponent: example.mail/.Compose\nDisplay: 7 · Android user: 10",
-            BridgeRiskGate.approvalDescription("syscmd", request),
-        )
+        assertNull("intent 不再有确认文案", BridgeRiskGate.approvalDescription("syscmd", request))
         val intent = LwSystemCommand.intentOf(request)
         assertEquals(10, intent.user)
         assertEquals(
@@ -84,10 +82,12 @@ class BridgeRiskGateTest {
 
     @Test
     fun intentMustBeDisplayableWithoutChangingItsMeaning() {
+        // 确认页不再经手 intent, 但**参数的显示安全要求没有跟着走**: 控制字符 / 双向覆盖 / 超长数据
+        // 仍由 `LwSystemCommand.intentOf` 自己拒 (那条 `require` 一组三条都在)
         for (data in listOf("x".repeat(513), "mailto:name\u202e@example.invalid", "one\ntwo")) {
             val request = buildJsonObject { put("op", "intent"); put("action", "example.OPEN"); put("data", data) }
             assertThrows(IllegalArgumentException::class.java) {
-                BridgeRiskGate.approvalDescription("syscmd", request)
+                LwSystemCommand.intentOf(request)
             }
         }
     }

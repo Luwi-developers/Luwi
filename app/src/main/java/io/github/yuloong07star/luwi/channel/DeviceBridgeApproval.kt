@@ -10,6 +10,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import io.github.yuloong07star.luwi.R
+import io.github.yuloong07star.luwi.overlay.OverlayService
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
@@ -33,6 +34,8 @@ internal object DeviceBridgeApproval {
     private val recent = LinkedHashMap<String, Long>()
 
     suspend fun await(context: Context, description: String): Boolean {
+        // 主人自己在 设置 → 特权通道 里关掉这道闸时直接放行 (2026-12-12), 每次仍记一行
+        if (ApprovalGate.waived(context)) return true
         check(context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true) {
             "Set a device screen lock before using Luwi device confirmation."
         }
@@ -56,6 +59,7 @@ internal object DeviceBridgeApproval {
         }
         var open: PendingIntent? = null
         var posted = false
+        val deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS
         try {
             open = PendingIntent.getActivity(
                 context,
@@ -78,11 +82,14 @@ internal object DeviceBridgeApproval {
                     .build(),
             )
             posted = true
+            // 通知之外再投一张浮窗卡: 应用前台时不用拉通知栏就看得见 (2026-12-12)
+            OverlayService.postApproval(context, request.id, description, deadline)
             return withTimeoutOrNull(TIMEOUT_MS) { request.answer.await() } == true
         } finally {
             try {
                 manager.cancel(NOTIFICATION_ID)
                 open?.cancel()
+                OverlayService.dropApproval(context)
             } finally {
                 synchronized(recent) {
                     if (posted) {
