@@ -548,6 +548,17 @@ check('她的话点通知只把应用推到前台 (intent 不带会话 extra)',
 const ballNotification = bodyOf(overlay, 'private fun notification(')
 check('球常驻通知也只推前台 (content intent 不带会话 / LIVE)',
   ballNotification !== '' && !/EXTRA_OPEN_SESSION|EXTRA_OPEN_LIVE/.test(ballNotification))
+// 2026-12-13 补: 上面两条钉的是通知那一侧, 球菜单那扇门与 openApp 的闸还空着 —— 而"点了返回应用
+// 却开了新对话"正是这次改掉的病根, 它得有一条钉子在
+const returnToAppBody = bodyOf(overlay, 'private fun returnToApp()')
+check('球菜单「返回应用」只推前台 (不写 BallReturn 请求)',
+  returnToAppBody !== '' && !/BallReturn\./.test(returnToAppBody), returnToAppBody.slice(0, 200))
+const openAppBody = bodyOf(overlay, 'private fun openApp(session: String? = null)')
+check('openApp: 点了名才写 BallReturn (ask 落在 target != null 之内)',
+  openAppBody !== ''
+    && openAppBody.indexOf('if (target != null)') >= 0
+    && openAppBody.indexOf('if (target != null)') < openAppBody.indexOf('BallReturn.ask(target)'),
+  openAppBody.slice(0, 200))
 check('她的话与工具通知两条渠道分开 (一个开关不该连带另一个)',
   /const val SPEECH_CHANNEL_ID = "lw-say"/.test(lwNotify)
     && /NotificationChannel\(\s*\n\s*SPEECH_CHANNEL_ID/.test(lwNotify))
