@@ -24,6 +24,7 @@
 | `check-host-plugin.mjs` | 装进 host 树之前先问一句: 这个插件到底能注册出几个工具 (schema 在模块求值时编译, 一张不合规的就整包一起死) |
 | `check-overlay-yaml.mjs` | 把 app 会写出来的那两份 YAML (命令行覆盖层 + profile patch 里 `PluginRows` 补的那一行) 解析一遍 (拼错了的代价是整台 host 起不来, 而 profile patch 里那一行的 `name:` 写成裸路径的代价是**设置面板永远存不进去**) |
 | `check-read-aloud.mjs` | 念之前那次清洗: 直接拿 `host-plugin/index.mjs` 里的源码跑, 不复制一份出来 |
+| `check-recall.mjs` | 上次会话回顾那一档: 取数 (账本优先 / 子代理与空白场不算) + 拼装 (头尾换掉、条数预算) + 剥除幂等 + 三个注入点 (主动场 / 浮标首句 / 门户 `GET /lw-recall`) + 宿主与门户那两对常量逐字相同 |
 | `check-voice-commands.mjs` | 命令句词表的**两份实现不许漂开** (宿主插件那张表 vs `voice/VoiceCommands.kt`) |
 | `check-auto-shot.mjs` | 自动识屏那一张图的判据表: 词表 (正例 / 反例) + 视频模式与设置那两道闸 + 图要进用户消息 + **两张词表不许漂 ("上一句里的东西"那四条两边都要有)** |
 | `check-lock-steps.mjs` | 锁屏那一条的判据表: 坐标一律比例 / 密码与图案不落明文也不进日志 / 失败三次停 / 点亮三条路都在 / 插件与应用的 op 名单一致 / **脚本动词表与 `docs/lock-script.md` 不许漂** |

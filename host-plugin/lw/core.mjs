@@ -31,6 +31,9 @@ export function tools(kit) {
     defineTool,
     deleteScript,
     drop,
+    // `lw_memory` 的召回那一段要用它 (2026-12-13: 与 media.mjs 同一次拆分漏传, 真机上
+    // `lw_memory op=list` 会抛 `emotion is not defined`)
+    emotion,
     ensureVideoRoute,
     exploreFinishText,
     exploreStatusText,

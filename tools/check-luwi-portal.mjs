@@ -1410,12 +1410,20 @@ if (defaultSource === '' || landSource === '' || ensureSource === '') {
 // ④ 开场提示词整条不画 (`isProactiveStart`), 会话自己那一份历史一个字不动
 // ⑤ 回前台 / `lw/out` 变了一下都要把那一场的 jsonl 重取一遍
 
-const hostMark = grab(hostPlugin, /const PROACTIVE_START_MARK = '([^']+)'/)
-const clientMark = grab(client, /var PROACTIVE_START_MARK = '([^']+)'/)
-if (hostMark !== null && hostMark === clientMark) {
-  notes.push(`ok   开场那一句的头一段两侧逐字相同 (${hostMark})`)
+// 2026-12-13: 开场第一行改成当前时间, 两侧各自有一份模板与一条正则 —— 比的是这两样, 不是某一刻渲染出来的串
+const hostClockTemplate = grab(hostPlugin, /const PROACTIVE_CLOCK_TEMPLATE = '([^']+)'/)
+const clientClockTemplate = grab(client, /var PROACTIVE_CLOCK_TEMPLATE = '([^']+)'/)
+const hostClockRe = grab(hostPlugin, /const PROACTIVE_START_CLOCK_RE = '([^']+)'/)
+const clientClockRe = grab(client, /var PROACTIVE_START_CLOCK_RE = '([^']+)'/)
+const hostMark = grab(hostPlugin, /const PROACTIVE_START_MARK_LEGACY = '([^']+)'/)
+const clientMark = grab(client, /var PROACTIVE_START_MARK_LEGACY = '([^']+)'/)
+if (hostClockTemplate !== null && hostClockTemplate === clientClockTemplate
+  && hostClockRe !== null && hostClockRe === clientClockRe
+  && hostMark !== null && hostMark === clientMark) {
+  notes.push(`ok   开场第一行的模板与那条正则两侧逐字相同 (${hostClockTemplate} / ${hostClockRe})`)
 } else {
-  failures.push(`开场记号对不上: host-plugin ${String(hostMark)} / client.js ${String(clientMark)}`)
+  failures.push(`开场记号对不上: host-plugin ${String(hostClockTemplate)} ${String(hostClockRe)}`
+    + ` / client.js ${String(clientClockTemplate)} ${String(clientClockRe)}`)
 }
 // 2026-11-28 (R6): 探索场也要有自己那一行, 两侧逐字相同; 摘要只留文件名, 不许把沙盒绝对路径画进气泡
 const hostExploreMark = grab(hostPlugin, /const EXPLORE_START_MARK = '([^']+)'/)
@@ -1491,20 +1499,28 @@ if (startSource === '') {
   }
   const mark = clientMark === null ? '' : clientMark
   const exploreMark = clientExploreMark === null ? '' : clientExploreMark
+  // 源码里那串带 `\\d` (两个字面反斜杠), 先按 JS 字符串解一次再编正则
+  const clockRx = clientClockRe === null ? /$^/u : new RegExp(clientClockRe.replace(/\\(.)/gu, '$1'), 'u')
   const isProactiveStart = new Function(
-    'textOf', 'PROACTIVE_START_MARK', 'EXPLORE_START_MARK', `${startSource}\nreturn isProactiveStart`,
-  )(textOfBlocks, mark, exploreMark)
-  const startText = `${mark}, 不是主人刚说的话.\n\n启动顺序: 最新探索摘要 -> 记着的事 -> 决定要不要开口.`
+    'textOf', 'PROACTIVE_START_MARK_LEGACY', 'EXPLORE_START_MARK', 'PROACTIVE_START_CLOCK_RX',
+    `${startSource}\nreturn isProactiveStart`,
+  )(textOfBlocks, mark, exploreMark, clockRx)
+  const startText = `现在是 2026-12-13 12:24 周日.\n\n启动顺序: 最新探索摘要 -> 记着的事 -> 决定要不要开口.`
+  const legacyText = `${mark}, 不是主人刚说的话.\n\n启动顺序: 最新探索摘要 -> 记着的事 -> 决定要不要开口.`
   const exploreText = `${exploreMark}\n先看屏再查课: 开场 lw_screen\n\n预算: 30 分钟 / 60 步`
   const cases = [
     ['带 via: proactive 的那一条', { kind: 'user', source: { kind: 'user', via: 'proactive' }, content: [{ type: 'text', text: '看看今天' }] }, true],
-    ['老会话 (没有那个记号, 只有开场白本身)', { kind: 'user', source: { kind: 'user', via: 'voice' }, content: [{ type: 'text', text: startText }] }, true],
+    // 2026-12-13: 新开场第一行是时间行, 老会话第一行是那句固定的话 —— 两种都要认得出
+    ['新开场 (没有 via, 只有时间行)', { kind: 'user', source: { kind: 'user', via: 'voice' }, content: [{ type: 'text', text: startText }] }, true],
+    ['老会话 (没有 via, 只有那句旧开场白)', { kind: 'user', source: { kind: 'user', via: 'voice' }, content: [{ type: 'text', text: legacyText }] }, true],
     // 2026-11-28 (R6): 探索场的开工说明也不是主人说的
     ['探索场那一整段开工说明', { kind: 'user', source: { kind: 'user', via: 'explore' }, content: [{ type: 'text', text: exploreText }] }, true],
     ['老探索场 (没有 via, 只有那一行)', { kind: 'user', source: { kind: 'user', via: 'voice' }, content: [{ type: 'text', text: exploreText }] }, true],
     ['主人自己发的一句', { kind: 'user', source: { kind: 'user', rpcId: 'rpc-1' }, content: [{ type: 'text', text: '在吗' }] }, false],
     ['球上转进来的一句 (via: voice)', { kind: 'user', source: { kind: 'user', via: 'voice' }, content: [{ type: 'text', text: '帮我看看今天的日程' }] }, false],
     ['开场白只是被引用在句子中间', { kind: 'user', content: [{ type: 'text', text: `他说 ${startText}` }] }, false],
+    // 2026-12-13: 门户那一句带着"附注", 头一句是"以上是他刚说的那句…" —— 不许被当成主动场丢掉
+    ['门户那一句 (原话 + 附注)', { kind: 'user', source: { kind: 'user', rpcId: 'rpc-2' }, content: [{ type: 'text', text: '今晚吃啥' }, { type: 'text', text: '以上是他刚说的那句, 以下是附注 (不是他说的):\n现在是 2026-12-13 12:24 周日.\n以上是附注.' }] }, false],
   ]
   let ok = true
   for (const [label, node, want] of cases) {
@@ -1515,6 +1531,56 @@ if (startSource === '') {
     }
   }
   if (ok) notes.push('ok   开场提示词整条不画 (via: proactive 与那句开场白都认, 主人自己的话照画)')
+}
+
+// ⑤' 门户那一句的附注 (2026-12-13): 头尾两句两侧逐字相同, 画气泡时按它整段切掉
+const hostNoteHead = grab(hostPlugin, /const TURN_NOTE_HEAD = '([^']+)'/)
+const clientNoteHead = grab(client, /var TURN_NOTE_HEAD = '([^']+)'/)
+const hostNoteTail = grab(hostPlugin, /const TURN_NOTE_TAIL = '([^']+)'/)
+const clientNoteTail = grab(client, /var TURN_NOTE_TAIL = '([^']+)'/)
+if (hostNoteHead !== null && hostNoteHead === clientNoteHead
+  && hostNoteTail !== null && hostNoteTail === clientNoteTail) {
+  notes.push(`ok   附注的头尾两句两侧逐字相同 (${hostNoteHead} / ${hostNoteTail})`)
+} else {
+  failures.push(`附注记号对不上: host-plugin ${String(hostNoteHead)} ${String(hostNoteTail)}`
+    + ` / client.js ${String(clientNoteHead)} ${String(clientNoteTail)}`)
+}
+
+const noteStripSource = takeFunction('stripTurnNote')
+if (noteStripSource === '') {
+  failures.push('client.js: 抽不出 stripTurnNote (名字或缩进改过?)')
+} else {
+  const stripTurnNote = new Function(
+    'TURN_NOTE_HEAD', 'TURN_NOTE_TAIL', `${noteStripSource}\nreturn stripTurnNote`,
+  )(clientNoteHead === null ? '' : clientNoteHead, clientNoteTail === null ? '' : clientNoteTail)
+  const head = clientNoteHead === null ? '' : clientNoteHead
+  const tail = clientNoteTail === null ? '' : clientNoteTail
+  const note = `${head}\n现在是 2026-12-13 12:24 周日.\n今天的分寸: 温和; 看情况; 不追\n回复只用 lw_say: 一条消息只说一件事.\n${tail}`
+  const table = [
+    ['原话 + 附注', `今晚吃啥\n\n${note}`, '今晚吃啥'],
+    ['没有附注', '今晚吃啥', '今晚吃啥'],
+    ['附注后面还有别的 (回顾接在后面)', `今晚吃啥\n\n${note}\n\n上次会话: …`, '今晚吃啥\n\n上次会话: …'],
+    ['只有附注 (空原话时不该走到这一步)', note, ''],
+  ]
+  let ok = true
+  for (const [label, input, want] of table) {
+    const got = stripTurnNote(input)
+    if (got !== want) {
+      failures.push(`stripTurnNote 判错了: ${label} (got ${JSON.stringify(got)})`)
+      ok = false
+    }
+  }
+  if (ok) notes.push('ok   stripTurnNote: 只切附注, 他原话与后面的回顾一个字不动')
+}
+
+// 块顺序 (标题靠它): 他原话必须排第一, 图片与两段附料都往后面追加
+if (client.includes("if (full !== '') blocks.push({ type: 'text', text: full })")
+  && client.includes('blocks = blocks.concat(imageBlocks())')
+  && client.includes('turnNoteFor(sessionId)')
+  && !client.includes('blocks.unshift(')) {
+  notes.push('ok   他原话排第一段, 附注与回顾都往后追加 (会话表标题显示他说的话)')
+} else {
+  failures.push('client.js: send 的块顺序不对 (原话排第一 / 附注与回顾用 push / 不许再 unshift)')
 }
 
 const proactiveNewSource = takeFunction('proactiveNew')
@@ -5416,6 +5482,39 @@ if (minHeight >= 48 && thumbCss && classOnRows && retryCapped && refreshInPlace)
 } else {
   failures.push(`client.js: 行高 ${String(minHeight)} / 缩略 32 / class / 补拍方式 有一处没接上`)
 }
+
+// ── 上次会话回顾 (2026-12-13) ────────────────────────────────────────────────
+//
+// 新开一场的第一句前面垫着上一场的最近几条 (宿主 `sessionRecallBlock` 拼的), 门户要做两件:
+// 发之前问一句 (宿主按 `blank` 判"这是不是第一句"), 画的时候把那段整段切掉 —— 剥除是纯函数, 这里
+// 抽出来真跑 (与宿主那侧同名函数同一套规则)
+const recallHead = grab(client, /var RECALL_HEAD = '([^']+)'/u)
+const recallTail = grab(client, /var RECALL_TAIL = '([^']+)'/u)
+const stripSource = sliceFunction('stripRecall')
+if (recallHead === null || recallTail === null || stripSource === '') {
+  failures.push('client.js: 缺 RECALL_HEAD / RECALL_TAIL / stripRecall (回顾那两处记号或剥除被删了)')
+} else {
+  let strip = null
+  try {
+    strip = new Function('RECALL_HEAD', 'RECALL_TAIL', `${stripSource}\nreturn stripRecall`)(recallHead, recallTail)
+  } catch (error) {
+    failures.push(`client.js: stripRecall 抽不出来 (${String(error?.message ?? error)})`)
+  }
+  const block = `${recallHead}\n1. [21:04] 他: 今天想早点睡\n${recallTail}`
+  if (strip !== null
+    && strip(`${block}\n\n帮我看着点`) === '帮我看着点'
+    && strip(strip(`${block}\n\n帮我看着点`)) === '帮我看着点'
+    && strip('今天想早点睡') === '今天想早点睡') {
+    notes.push('ok   回顾那一段被整段切掉 (没命中原样回, 剥两遍一样)')
+  } else {
+    failures.push('client.js: stripRecall 切不干净, 或把没有回顾的那句改坏了')
+  }
+}
+expect('回顾: 发送前问宿主一句 (新开一场才有)', client, "'?fresh=1&exclude='")
+// 2026-12-13: 回顾改成**追加在原话之后** (标题要显示他说的话), 与附注同一条 append 纪律
+expect('回顾: 拿到就追加在原话之后 (单独一个 text 块)', client, "if (recall !== '') blocks.push({ type: 'text', text: recall })")
+expect('回顾: 气泡按记号剥 (user 节点那一支)', client, 'splitAttach(stripTurnNote(stripRecall(textOf(node.content))))')
+expect('回顾: 电脑那一场不问 (手机上的私话不跟过去)', client, 'if (zoneRow && inPeerWorkspaces(zoneRow.cwd)) return Promise.resolve(\'\')')
 
 // ── 读数 ──────────────────────────────────────────────────────────────────────
 

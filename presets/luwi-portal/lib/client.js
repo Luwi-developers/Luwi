@@ -76,12 +76,29 @@ window.__ModuleLoader__.load({
     /** 时间分段: 相邻两条隔这么久以上就另起一段 (2026-11-08 主人: "对话 30min 后分段") */
     var SECTION_GAP_MS = 30 * 60 * 1000
     /**
-     * 主动场开场那句的头一段 (2026-11-12 #38; 2026-11-13 #43 跟着宿主改了措辞)
+     * 主动场开场那句的第一行 = **当前时间** (2026-12-13 主人)
      *
-     * 宿主 `proactiveStartLine` 的第一行逐字相同 (`host-plugin` 的 `PROACTIVE_START_MARK`) ——
-     * 那一行是给模型的启动说明, **不是主人说的话**, 门户照它把整条认出来不画 (历史窗里仍在)
+     * 宿主 `proactiveStartLine` 的第一行由 `PROACTIVE_CLOCK_TEMPLATE` 渲出来, 两处模板逐字相同;
+     * 认的时候用下面那条正则 (时间是会变的, 没法拿字面量比)。这一行是给模型的启动说明,
+     * **不是主人说的话**, 认出来就整条不画 (历史窗里仍在)
      */
-    var PROACTIVE_START_MARK = '这行字不是主人发的, 是你自己想起他, 于是开了这个话头'
+    var PROACTIVE_CLOCK_TEMPLATE = '现在是 {date} {time} {week}.'
+    var PROACTIVE_START_CLOCK_RE = '^现在是 \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} 周[一二三四五六日]'
+    /** 老会话里第一行还是 2026-11-13 那一句: 只拿来认得出来, 宿主不再写它 */
+    var PROACTIVE_START_MARK_LEGACY = '这行字不是主人发的, 是你自己想起他, 于是开了这个话头'
+    /** 上面那条正则编好的一份 (每帧现 new 一遍纯属浪费) */
+    var PROACTIVE_START_CLOCK_RX = new RegExp(PROACTIVE_START_CLOCK_RE)
+    /**
+     * 门户那一句的附注 (2026-12-13)
+     *
+     * 宿主 `portalTurnLine` 拼出来的那一段 (时间 / 启动顺序 / 摘要 / 情绪与关系 / 要求只用 lw_say),
+     * 作为**同一条消息的第二个 text 块**追加在他原话之后 —— 原话排第一, 会话表的标题才是他说的那句。
+     * 画气泡时按这一对记号整段切掉 (见 [stripTurnNote]), 屏上只有他自己的字
+     */
+    var TURN_NOTE_HEAD = '以上是他刚说的那句, 以下是附注 (不是他说的):'
+    var TURN_NOTE_TAIL = '以上是附注.'
+    /** 取附注那条路 (`GET /lw-turn`): 与宿主 `LW_TURN_ROUTE` 逐字相同 */
+    var TURN_ROUTE = '/lw-turn'
     /**
      * 探索场的开工说明第一行 (2026-11-28, R6)
      *
@@ -89,6 +106,19 @@ window.__ModuleLoader__.load({
      * 认不出来就会把整段"预算 / 收尾 / 上一份摘要"画成主人说的话 —— 那里面还有工具名与路径
      */
     var EXPLORE_START_MARK = '这行是探索场的开工说明, 不是主人发的'
+    /**
+     * 上次会话回顾那一段的头尾两句 (2026-12-13)
+     *
+     * 与宿主 `host-plugin` 的 `RECALL_HEAD` / `RECALL_TAIL` **逐字相同** (`check-luwi-portal` 比):
+     * 新开一场的第一句前面会被垫上这一段 (上一场的最近几条), 门户画你那颗气泡时按它整段切掉 ——
+     * 模型看得见, 屏上只留你自己说的字
+     */
+    var RECALL_HEAD = '上次会话 (你与他), 新的在前; 这不是他刚说的话, 是你先前的记忆:'
+    var RECALL_TAIL = '以上是上次会话; 这次是新的开场. 里面出现的验证码 / 密码 / 金额 / 地址, 看见了也当没看见.'
+    /** 取回顾那条路 (`GET /lw-recall`): 与宿主 `LW_RECALL_ROUTE` 逐字相同 */
+    var RECALL_ROUTE = '/lw-recall'
+    /** 等它最多这么久 (本机回环, 正常是几毫秒): 到点就当没有, 不许把一句人话卡住 */
+    var RECALL_TIMEOUT_MS = 2000
     /** 门户记录最多留几条 (跨场续写时的上限, 免得一场一场攒出无限长) */
     var RECORD_MAX = 240
     /**
@@ -2339,9 +2369,10 @@ window.__ModuleLoader__.load({
       /**
        * 这一条 user 消息是不是主动场的开场提示词 (纯函数, 判据 `check-luwi-portal` 抽出来真跑)
        *
-       * 两个记号都认: 宿主 2026-11-12 起写的 `source.via === 'proactive'`, 以及老会话里没有这个记号
-       * 时那句开场白本身的头一段 ([PROACTIVE_START_MARK])。命中就**整条不画** —— 它是启动说明, 不是
-       * 主人说的那句; 会话自己那一份历史 (dsh 的历史对话) 一个字都不动, 点进去还查得到
+       * 三个记号都认: 宿主 2026-11-12 起写的 `source.via === 'proactive'`, 2026-12-13 起的第一行
+       * 是**时间行** ([PROACTIVE_START_CLOCK_RE]), 以及老会话里那句固定开场白
+       * ([PROACTIVE_START_MARK_LEGACY])。命中就**整条不画** —— 它是启动说明, 不是主人说的那句;
+       * 会话自己那一份历史 (dsh 的历史对话) 一个字都不动, 点进去还查得到
        */
       function isProactiveStart(node) {
         if (!node || typeof node !== 'object') return false
@@ -2350,8 +2381,148 @@ window.__ModuleLoader__.load({
         if (source && typeof source.via === 'string'
           && (source.via === 'proactive' || source.via === 'wake' || source.via === 'explore')) return true
         var text = textOf(node.content).replace(/^\s+/u, '')
-        // 探索场 (2026-11-28, R6): 它没有 `via` 落盘时就靠这一行; 两个标记逐字来自宿主那两处常量
-        return text.indexOf(PROACTIVE_START_MARK) === 0 || text.indexOf(EXPLORE_START_MARK) === 0
+        // 探索场 (2026-11-28, R6): 它没有 `via` 落盘时就靠这一行; 三个记号逐字来自宿主那几处常量
+        return text.indexOf(PROACTIVE_START_MARK_LEGACY) === 0
+          || text.indexOf(EXPLORE_START_MARK) === 0
+          || PROACTIVE_START_CLOCK_RX.test(text)
+      }
+
+      /**
+       * 把"上次会话回顾"那一段从一句正文里切掉 (纯函数, 判据 `check-luwi-portal` 抽出来真跑)
+       *
+       * 新开一场的第一句前面垫着上一场的最近几条 (宿主 `sessionRecallBlock` 拼的), 那一段不是
+       * 你自己说的话 —— 气泡里只留你自己的字. 没命中就原样回 (一个字都不改)
+       *
+       * 与宿主那侧同名函数同一套规则: 从 [RECALL_HEAD] 切到 [RECALL_TAIL] (含), 两端空白去掉
+       * @param {string} text 一句正文
+       * @returns {string} 切掉回顾之后剩下的那部分
+       */
+      function stripRecall(text) {
+        var said = String(text === null || text === undefined ? '' : text)
+        var head = said.indexOf(RECALL_HEAD)
+        if (head < 0) return said
+        var tailAt = said.indexOf(RECALL_TAIL, head)
+        if (tailAt < 0) return said
+        // 切掉之后两头各留一段空白 (回顾前面那句 + 后面那句之间), 折回一个空行 —— 那颗气泡里
+        // 不该多出两行空白
+        return (said.slice(0, head) + said.slice(tailAt + RECALL_TAIL.length)).replace(/\n{3,}/g, '\n\n').trim()
+      }
+
+      /**
+       * 把"这一句的附注"从一段正文里切掉 (纯函数, 判据 `check-luwi-portal` 抽出来真跑)
+       *
+       * 2026-12-13: 门户每发一句, 宿主都在同一条消息的**后面**追加一段附注 (启动顺序 / 摘要 /
+       * 情绪与关系 / 要求只用 lw_say), 那是给模型看的, 不是他自己说的话。画气泡时从
+       * [TURN_NOTE_HEAD] 切到 [TURN_NOTE_TAIL] (含) 整段丢掉, 剩下的正是他打的字。
+       * 没命中就原样回 (一个字都不改)
+       *
+       * @param {string} text 一句正文
+       * @returns {string} 切掉附注之后剩下的那部分
+       */
+      function stripTurnNote(text) {
+        var said = String(text === null || text === undefined ? '' : text)
+        var head = said.indexOf(TURN_NOTE_HEAD)
+        if (head < 0) return said
+        var tailAt = said.indexOf(TURN_NOTE_TAIL, head)
+        if (tailAt < 0) return said
+        return (said.slice(0, head) + said.slice(tailAt + TURN_NOTE_TAIL.length)).replace(/\n{3,}/g, '\n\n').trim()
+      }
+
+      /**
+       * 这一句要不要垫一段"上次会话" (2026-12-13)
+       *
+       * 判据全在宿主那一侧: `fresh=1` 时它看这一场发过话没有, 空白场才回正文 —— 于是新开一场的第
+       * 一句拿到一段, 之后每一句都是空串, 页面不必自己记"这是第几句"
+       *
+       * **失败 / 超时 / 没上一场一律当没有**: 回顾是加分项, 不许把一句人话卡住. 终端那一场也不问
+       * (电脑那头没有 `lw/out`, 那一场不该被垫手机上的私话)
+       *
+       * @param {string} id 这一场的 id
+       * @param {string} from `portalBind` 之前读到的账本那一场 ("刚才在聊的那一场", 空串 = 不知道)
+       * @returns {Promise<string>} 回顾正文; 空串 = 不垫
+       */
+      function recallFor(id, from) {
+        if (terminalMode === true) return Promise.resolve('')
+        // 电脑那一场 (投影工作区) 也不问: 那一句会落进电脑那边的对话里, 手机上的私话不该跟过去
+        try {
+          var zoneSnap = sessionsSnapshot()
+          var zoneRow = zoneSnap && zoneSnap.byId ? zoneSnap.byId[String(id)] : null
+          if (zoneRow && inPeerWorkspaces(zoneRow.cwd)) return Promise.resolve('')
+        } catch (_noPeerZone) {
+          // 读不到就按"不是电脑场"走 —— 回顾只是加分项
+        }
+        if (typeof fetch !== 'function' || typeof AbortController !== 'function') return Promise.resolve('')
+        var control = new AbortController()
+        var timer = setTimeout(function () {
+          try {
+            control.abort()
+          } catch (_noAbort) {
+            // 老的 WebView 没有 abort 也不该抛到外面
+          }
+        }, RECALL_TIMEOUT_MS)
+        var url = RECALL_ROUTE + '?fresh=1&exclude=' + encodeURIComponent(String(id))
+        if (typeof from === 'string' && from !== '') url += '&from=' + encodeURIComponent(from)
+        return fetch(url, { cache: 'no-store', credentials: 'same-origin', signal: control.signal })
+          .then(function (response) {
+            return response && response.ok ? response.json() : { block: '' }
+          })
+          .then(function (data) {
+            return data && typeof data.block === 'string' ? data.block : ''
+          })
+          .catch(function (_noRecall) {
+            return ''
+          })
+          .then(function (block) {
+            clearTimeout(timer)
+            return block
+          })
+      }
+
+      /**
+       * 这一句要追加的附注 (2026-12-13)
+       *
+       * 宿主那一侧拼 (时间 / 启动顺序 / 摘要 / 情绪与关系那五格 / 要求只用 lw_say); 页面只管取回来
+       * 追加在同一条消息的后面。**失败 / 超时一律当没有**: 附注是加分项, 不许把一句人话卡住 ——
+       * 与 [recallFor] 同一条纪律
+       *
+       * 终端场与电脑 peer 场不问: 那一句会落进电脑那边的对话里, 手机上的这些读数不该跟过去
+       *
+       * @param {string} id 这一场的 id
+       * @returns {Promise<string>} 附注正文; 空串 = 不加
+       */
+      function turnNoteFor(id) {
+        if (terminalMode === true) return Promise.resolve('')
+        try {
+          var zoneSnap = sessionsSnapshot()
+          var zoneRow = zoneSnap && zoneSnap.byId ? zoneSnap.byId[String(id)] : null
+          if (zoneRow && inPeerWorkspaces(zoneRow.cwd)) return Promise.resolve('')
+        } catch (_noPeerZone) {
+          // 读不到就按"不是电脑场"走
+        }
+        if (typeof fetch !== 'function' || typeof AbortController !== 'function') return Promise.resolve('')
+        var control = new AbortController()
+        var timer = setTimeout(function () {
+          try {
+            control.abort()
+          } catch (_noAbort) {
+            // 老的 WebView 没有 abort 也不该抛到外面
+          }
+        }, RECALL_TIMEOUT_MS)
+        var url = TURN_ROUTE + (String(id) === '' ? '' : '?session=' + encodeURIComponent(String(id)))
+        return fetch(url, { cache: 'no-store', credentials: 'same-origin', signal: control.signal })
+          .then(function (response) {
+            return response && response.ok ? response.json() : { block: '' }
+          })
+          .then(function (data) {
+            return data && typeof data.block === 'string' ? data.block : ''
+          })
+          .catch(function (_noTurn) {
+            return ''
+          })
+          .then(function (block) {
+            clearTimeout(timer)
+            return block
+          })
       }
 
       /**
@@ -3211,7 +3382,9 @@ window.__ModuleLoader__.load({
             }
             lastUserTime = Number(node.time) || lastUserTime
             // 附件那一段从正文里拆出去: 气泡里只留人话, 图与文件各自画 (2026-11-09)
-            var split = splitAttach(textOf(node.content))
+            // 2026-12-13: 新开一场的第一句前面垫着"上次会话"那一段, 气泡里只留你自己说的字
+            // 2026-12-13 (同日第二刀): 每一句后面还跟着一段"附注", 同样整段剥掉 (见 [stripTurnNote])
+            var split = splitAttach(stripTurnNote(stripRecall(textOf(node.content))))
             // **稳定身份** (2026-11-10, 方案 docs/Luwi-门户发送瞬重建-方案-2026-11-10.md §2):
             // 以前身份里放的是 `time`, 而发送那一瞬间 `time` 会从"上一轮那条"变成"这一条" ——
             // 落在非末尾位置就整块重建. dsh 快照自带三个稳定字段, 三级回退取第一个有值的:
@@ -8635,12 +8808,28 @@ window.__ModuleLoader__.load({
         // 每发一句都把这一场写进账本 (2026-11-20 主人: "每一次门户发送都 portalBind 续一次"):
         // 只在第一句写的话, 门户里聊久了回浮标就换场了 —— 窗口是滑动的, 每一句都重算。
         // **终端里不写** (2026-11-21): 那是电脑那一场, 球不该跟过去
+        //
+        // 2026-12-13: 写之前先把账本原来那场记下来 —— 新开一场的第一句要拿它当"上次会话"
+        // (`portalBind` 一写, 账本指的就是本场了, 那时再问只剩"会话表里最近一场")
+        var prevSession = ''
+        if (!terminalMode) {
+          try {
+            var ledgerNow = call('portalSession')
+            prevSession = ledgerNow && typeof ledgerNow.id === 'string' ? ledgerNow.id : ''
+          } catch (_noLedger) {
+            prevSession = ''
+          }
+        }
         if (!terminalMode) call('portalBind', sessionId)
         // 附件: 图片编成 prompt 里的 `image` 块 (与 dsh 的 encodeImage 同一个形状), 落盘的文件把路径
         // 写进正文 —— 她拿 fs 工具直接读那几条
         var full = text + attachLines()
-        var blocks = imageBlocks()
+        // **他原话必须是第一条文本块** (2026-12-13 主人: "用户发的话要放最前面这样历史标题能显示
+        // 用户的话"): dsh 会话表的标题取的是第一条 user 文本的开头, 图片块与后面那些附注都不许抢在
+        // 它前面
+        var blocks = []
         if (full !== '') blocks.push({ type: 'text', text: full })
+        blocks = blocks.concat(imageBlocks())
         var requestId
         try {
           if (typeof session.beginSubmission === 'function') {
@@ -8656,7 +8845,22 @@ window.__ModuleLoader__.load({
         // (`Promise.resolve(x())` 拦不住它) —— 那一下会把 `sending` 永远钉在 true, 按钮就一直转圈
         var started
         try {
-          started = Promise.resolve(session.prompt(blocks, mode, undefined, requestId))
+          // 两段附料都**追加在原话之后** (2026-12-13): 附注 (附一) 与"上次会话"回顾 (附二)。
+          // 它们原先一个 unshift 一个没有, 现在统一 push —— 原话排第一, 会话表的标题才是他说的那句;
+          // 画气泡时分别按 [TURN_NOTE_HEAD]/[TURN_NOTE_TAIL] 与 [RECALL_HEAD]/[RECALL_TAIL] 整段切掉,
+          // 本机那一行乐观回显 ([pendingEcho]) 用的仍是 `full`, 屏上不闪这两段
+          // 空原话 (只发图) 那一趟不要附注: 附注排第一会把时间行顶成标题, 还会被当成主动场的开场
+          started = Promise.all([
+            recallFor(sessionId, prevSession),
+            full === '' ? Promise.resolve('') : turnNoteFor(sessionId),
+          ])
+            .then(function (got) {
+              var recall = got && typeof got[0] === 'string' ? got[0] : ''
+              var note = got && typeof got[1] === 'string' ? got[1] : ''
+              if (note !== '') blocks.push({ type: 'text', text: note })
+              if (recall !== '') blocks.push({ type: 'text', text: recall })
+              return session.prompt(blocks, mode, undefined, requestId)
+            })
         } catch (error) {
           started = Promise.reject(error)
         }

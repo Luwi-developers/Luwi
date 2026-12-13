@@ -59,9 +59,9 @@
       "path": "Luwi/docs/rules/真机测试.md",
       "title": "测试设备与真机测试",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 测试设备 + ## 真机测试",
-      "sha256": "43a5069b8306e800998abc5bbea56d1bb0514588ca9c0ba1b13d024d14807ac7",
-      "bytes": 3027,
-      "lines": 36,
+      "sha256": "cb324f09b41d56fc3bb0e14c83837522b8e88120595bf10650c5e34221ecf3ad",
+      "bytes": 3891,
+      "lines": 46,
       "parts": [
         {
           "label": "## 测试设备",
@@ -87,9 +87,9 @@
       "path": "Luwi/docs/rules/界面.md",
       "title": "界面（门户 / 引导 / 设置 / 浮球 / 通知 / 终端 / 图标 / 媒体）",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 界面",
-      "sha256": "5e498c2638282820ff673c5ae2f85cb6ca2fccfab6aa8ff3d6404da01a182c9c",
-      "bytes": 57403,
-      "lines": 444,
+      "sha256": "7fc0cf0c999c1dd0981cf30a5dceb23d0f82e50c1d037d1c1c43790fa0e47a90",
+      "bytes": 59553,
+      "lines": 462,
       "parts": [
         {
           "label": "## 界面",
@@ -210,9 +210,9 @@
       "path": "Luwi/docs/rules/权限与审批.md",
       "title": "权限与审批",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 权限与审批",
-      "sha256": "d12c0a6aa810e3d6181efc6e889df0a9955837966fe4719b2723cb4ce3ab437d",
-      "bytes": 828,
-      "lines": 9,
+      "sha256": "fe0a17a82a3f3d8b23654698f3da1a9e81f6546103d151bf383e5fcdc3d3f57d",
+      "bytes": 1281,
+      "lines": 13,
       "parts": [
         {
           "label": "## 权限与审批",
@@ -320,5 +320,5 @@
       ]
     }
   ],
-  "refreshedAt": "2026-12-13T03:40:46.751Z"
+  "refreshedAt": "2026-12-13T06:32:03.261Z"
 }

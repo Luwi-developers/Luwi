@@ -43,6 +43,7 @@ function check(name, got, want) {
 }
 
 const host = await read('host-plugin/index.mjs')
+const client = await read('presets/luwi-portal/lib/client.js')
 const preset = await read('presets/agent/cordis.patch.yml')
 const schedule = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/ProactiveSchedule.kt')
 const gateKotlin = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/ProactiveGate.kt')
@@ -73,7 +74,10 @@ const api = new Function(
     + ' PROACTIVE_SCREEN_DENIED, PROACTIVE_ACT_TABLE, PROACTIVE_COMMAND_DENIED,'
     + ' PROACTIVE_ACTING_REMIND, PROACTIVE_ACTING_ACT, PROACTIVE_ACTING_FULL,'
     + ' PROACTIVE_ACTING_TIERS, PROACTIVE_ACTING_CACHE_MS, PROACTIVE_AUDIT_FILE,'
-    + ' PROACTIVE_STATE_FILE, PROACTIVE_WORKSPACE_NAME, PROACTIVE_START_MARK,'
+    + ' PROACTIVE_STATE_FILE, PROACTIVE_WORKSPACE_NAME,'
+    + ' PROACTIVE_CLOCK_TEMPLATE, PROACTIVE_START_CLOCK_RE, PROACTIVE_START_MARK_LEGACY,'
+    + ' PROACTIVE_WEEKDAYS, proactiveClockLine, isOwnStartText,'
+    + ' TURN_NOTE_HEAD, TURN_NOTE_TAIL, stripTurnNote, portalTurnLine,'
     + ' PROACTIVE_ASK_DEFAULT, PROACTIVE_BANNED_OPENERS, PROACTIVE_START_VOICE,'
     + ' proactiveSnapshotBlock, snapshotText, snapshotClock, snapshotMessageText,'
     + ' PROACTIVE_SNAPSHOT_ROWS, PROACTIVE_SNAPSHOT_MAX_CHARS, PROACTIVE_SNAPSHOT_HEAD,'
@@ -368,10 +372,12 @@ check('开场正文: 快照排在权限那一段前面 (先看对话再读档位
 })(), [true])
 check('startProactive 里真的接上了快照 (buildPortalSnapshot -> 开场正文)', [
   /await buildPortalSnapshot\(ctx, workspace\?\.path/u.test(startBody),
-  // 2026-11-20 (方案 §7.3): 第 5 参是那一场的状态 / 策略 / 记着的事 —— 空串时整块不出现
-  /proactiveStartLine\(options\?\.text, summaryPath, acting, snapshot, mood\?\.block \?\? ''\)/u.test(startBody),
+  // 2026-11-20 (方案 §7.3): 第 5 参是那一场的状态 / 策略 / 记着的事 —— 空串时整块不出现.
+  // 2026-12-13: 那个值改从 `mood.opener` 取 (五格那一句也在里面), `block` 只是历史名
+  /proactiveStartLine\(options\?\.text, summaryPath, acting, snapshot, moodText\)/u.test(startBody),
+  /mood\?\.opener === 'string' \? mood\.opener/u.test(startBody),
   /the portal snapshot was not built/u.test(startBody),
-], [true, true, true])
+], [true, true, true, true])
 check('startProactive 里那一场先算状态, 再把整段交给开场正文 (方案 §7.3)', [
   /await affectSnapshotNow\(\{ cue: String\(options\?\.text \?\? ''\)\.trim\(\) \}\)/u.test(startBody),
   /the affect block was not built/u.test(startBody),
@@ -558,15 +564,33 @@ check('档位的中文名与设置页那三行同一套字', [
  *
  * 主人原话: "让 agent 更有人味, 语言更加自然流畅; 例如去掉句首的「到点醒一下」, 让人感觉是 agent
  * 自然主动发出的, 而不是背后有指令要求". 那句"到点醒一下"是模型照抄开场正文第一行来的, 所以这里
- * 钉三件: ① 第一行只说"她自己想起他" ② 「到点」只在禁令那一句里露面 ③ 最后一段讲怎么说 */
+ * 钉三件: ① 第一行是当前时间 (2026-12-13 主人改的) ② 「到点」只在禁令那一句里露面 ③ 最后一段讲怎么说 */
 
 const voiceLine = api.proactiveStartLine('看看今天', '/x.md', 'remind')
 
-check('开场第一行只说"她自己想起他", 不再写"到点开的一场"', [
-  voiceLine.startsWith(api.PROACTIVE_START_MARK),
-  api.PROACTIVE_START_MARK.includes('想起他'),
-  api.PROACTIVE_START_MARK.includes('到点'),
+check('开场第一行是当前时间 (2026-12-13 主人: 那一行改成当前时间)', [
+  new RegExp(api.PROACTIVE_START_CLOCK_RE, 'u').test(voiceLine.split('\n')[0]),
+  voiceLine.split('\n')[0].includes('现在是'),
+  voiceLine.split('\n')[0].includes('到点'),
 ], [true, true, false])
+check('时间是纯函数: 固定毫秒得到固定那一行', api.proactiveClockLine(
+  new Date(2026, 11, 13, 12, 24).getTime(),
+), '现在是 2026-12-13 12:24 周日.')
+check('时间行按本地时区: 凌晨也写 09:05, 不写成 UTC 的那一刻',
+  api.proactiveClockLine(new Date(2026, 11, 7, 9, 5).getTime()), '现在是 2026-12-07 09:05 周一.')
+check('老会话那句仍认得出, 但新正文一个字都不写', [
+  api.isOwnStartText(`${api.PROACTIVE_START_MARK_LEGACY}. 别的`),
+  api.isOwnStartText('现在是 2026-12-13 12:24 周日. 别的'),
+  voiceLine.includes(api.PROACTIVE_START_MARK_LEGACY),
+  api.isOwnStartText('今晚吃什么'),
+], [true, true, false, false])
+check('首行模板与门户那份逐字相同 (client.js 里同名字面量)', (() => {
+  const escaped = api.PROACTIVE_START_CLOCK_RE.replace(/\\/gu, '\\\\')
+  return [
+    client.includes(`var PROACTIVE_CLOCK_TEMPLATE = '${api.PROACTIVE_CLOCK_TEMPLATE}'`),
+    client.includes(`var PROACTIVE_START_CLOCK_RE = '${escaped}'`),
+  ]
+})(), [true, true])
 check('「到点」在开场正文里只在禁令那一句里露面', (() => {
   const lines = voiceLine.split('\n')
   const ban = lines.filter((line) => line.includes('句首不要写'))
@@ -600,6 +624,57 @@ check('卡空时的缺省开场与应用那一侧逐字相同', (() => {
     api.PROACTIVE_ASK_DEFAULT.includes('->'),
   ]
 })(), [true, true, true, false])
+
+/* ── 四·七、门户那一句的附注 (2026-12-13) ─────────────────────────────────
+ *
+ * 主人两条: ① 门户发出去的那一句在后台也按多段铺开 (时间 / 启动顺序 / 摘要 / 情绪与关系);
+ * ② 结尾强调只用 `lw_say` 回. 另外他原话必须排第一段 (会话表的标题取那一行的开头) ——
+ * 那一条在 `check-luwi-portal` 里钉 send 的块顺序
+ */
+
+const noteLine = api.portalTurnLine({
+  clock: '现在是 2026-12-13 12:24 周日.',
+  summaryPath: '/x/sum.md',
+  manners: '今天的分寸: 温和; 看情况; 不没有回应也不追',
+  boundaries: '〔他划过的线〕\n- 别提工作\n这些别提, 也别绕着问.',
+})
+
+check('附注: 第一句就是"以上是他刚说的那句"', noteLine.startsWith(api.TURN_NOTE_HEAD), true)
+check('附注: 结尾强调只用 lw_say 回答', [
+  noteLine.endsWith(api.TURN_NOTE_TAIL),
+  noteLine.includes('回复只用 lw_say'),
+  noteLine.includes('一条消息只说一件事'),
+], [true, true, true])
+check('附注: 时间 / 启动顺序 / 摘要 / 五格 / 软边界 各占一段', [
+  noteLine.includes('现在是 2026-12-13 12:24 周日.'),
+  noteLine.includes('启动顺序'),
+  noteLine.includes('/x/sum.md'),
+  noteLine.includes('今天的分寸'),
+  noteLine.includes('〔他划过的线〕'),
+], [true, true, true, true, true])
+check('附注: 五格 / 软边界没有时那两段整块不出现', [
+  api.portalTurnLine({ manners: '' }).includes('今天的分寸'),
+  api.portalTurnLine({ boundaries: '' }).includes('他划过的线'),
+], [false, false])
+check('附注: 摘要路径空时写"还没有 (这是第一次)"',
+  api.portalTurnLine({}).includes('还没有 (这是第一次)'), true)
+check('五格与软边界真由那条路由读 (不是写死的)', [
+  /emotion\.affectSettingsLine\(await readSimAffect\(\)\)/u.test(host),
+  /emotion\.softBoundaryBlock\(await readBoundaries\(\)\)/u.test(host),
+], [true, true])
+check('stripTurnNote 只切附注, 他原话一个字不动', [
+  api.stripTurnNote('今晚吃啥\n\n以上是他刚说的那句, 以下是附注 (不是他说的):\n现在是 …\n以上是附注.'),
+  api.stripTurnNote('今晚吃啥'),
+  api.stripTurnNote('以上是他刚说的那句, 以下是附注 (不是他说的):\n以上是附注.'),
+], ['今晚吃啥', '今晚吃啥', ''])
+check('主动场正文把"今天的分寸"原样带进去 (两种场都加那五格)', (() => {
+  const line = api.proactiveStartLine('看看今天', '/x.md', 'remind', '', '今天的分寸: 温和; 看情况; 不追')
+  return [
+    line.includes('今天的分寸'),
+    line.includes('温和'),
+    line.split('\n')[0].includes('现在是'),
+  ]
+})(), [true, true, true])
 
 /* ── 五、预设那一段 ───────────────────────────────────────────────────── */
 

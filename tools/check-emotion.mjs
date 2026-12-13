@@ -266,22 +266,24 @@ check('人格卡认主动档 (方案 §4.1)', [
   /function personaCoreOf\(card\)/u.test(host),
 ], [true, true, true, true])
 check('开场正文接第 5 个可选参 (方案 §7.3)', [
-  /function proactiveStartLine\(text, summaryPath, acting, snapshot, memory\)/u.test(host),
+  // 2026-12-13: 第 6 个可选参 `now` (第一行改成当前时间), 前五个位次不动
+  /function proactiveStartLine\(text, summaryPath, acting, snapshot, memory, now\)/u.test(host),
   /\.\.\.\(mood === '' \? \[\] : \[mood\]\)/u.test(host),
-  /proactiveStartLine\(options\?\.text, summaryPath, acting, snapshot, mood\?\.block \?\? ''\)/u.test(host),
+  /proactiveStartLine\(options\?\.text, summaryPath, acting, snapshot, moodText\)/u.test(host),
 ], [true, true, true])
 check('第 5 参为空时开场正文逐字不变 (2 / 3 / 4 参回归)', (() => {
   const source = host.slice(
     host.indexOf('function proactiveStartLine('),
     host.indexOf('/** 那份状态文件在哪: `$DSH_HOME/lw/proactive.json`'),
   )
+  // 第一行是时间行 (2026-12-13): 抽出来的这一段要靠外面这两样才跑得动, 判据给一个固定的
   const run = new Function(
     'PROACTIVE_ASK_DEFAULT', 'PROACTIVE_ACTING_TIERS', 'PROACTIVE_ACTING_DEFAULT', 'PROACTIVE_ACTING_FULL',
-    'PROACTIVE_ACTING_ACT', 'PROACTIVE_START_MARK', 'PROACTIVE_START_VOICE',
+    'PROACTIVE_ACTING_ACT', 'PROACTIVE_START_VOICE', 'proactiveClockLine',
     `${source}\nreturn proactiveStartLine`,
   )(
     '缺省那句', new Set(['remind', 'act', 'full']), 'remind', 'full', 'act',
-    '主动开场', '语气那一段',
+    '语气那一段', () => '现在是 2026-12-13 12:24 周日.',
   )
   const two = run('看看今天', '/x/a.md')
   const three = run('看看今天', '/x/a.md', 'act')
@@ -319,6 +321,18 @@ check('lw_say 接上了硬边界闸', [
   /emotion\.hardBoundaryHit\(one, drawn\)/u.test(host),
   /not said: 他划过这条线/u.test(host),
 ], [true, true, true])
+// **T7 拆分留下的那类静默坏法** (2026-12-13 真机): 模块里写 `emotion.xxx`, 但 `index.mjs` 的
+// `TOOL_KIT` 没传它 / 模块的 `} = kit` 里没解构 —— 编译期一点事没有, 真机上那个工具每次都抛
+// `emotion is not defined`, 模型只能绕路 (实测 `lw_say` / `lw_memory` 都中过)
+const usesEmotion = (name) => /[^.\w]emotion\./u.test(readFileSync(join(root, 'host-plugin', 'lw', `${name}.mjs`), 'utf8'))
+const destructuredEmotion = (name) => /\n\s+emotion,\s*\n/u.test(readFileSync(join(root, 'host-plugin', 'lw', `${name}.mjs`), 'utf8'))
+check('拆分出去的模块用到 emotion 的, 都在 kit 解构里拿了它', ['core', 'media'].map((name) => ({
+  name, uses: usesEmotion(name), took: destructuredEmotion(name),
+})), [
+  { name: 'core', uses: true, took: true },
+  { name: 'media', uses: true, took: true },
+])
+check('TOOL_KIT 把 emotion 递给拆分模块', /\n\s+emotion,\s*\n/u.test(host), true)
 check('宿主把状态读数打进日志 (方案 §14.2)', /luwi-channel: affect: v=/u.test(host), true)
 check('透明引用: 唤醒那一行带 memoryRef, 门户透成 data-ref', [
   /memoryRef: mood\.memoryRef/u.test(host),
@@ -456,7 +470,9 @@ check('留白那一档只说一条, 且带原因', (() => {
   const line = emotion.planLine({ lead: 'space', avoid: 'advise', budget: 1, why: 'two in a row unanswered' }, { valence: 1 })
   return [line.includes('只说一条'), line.includes('不问第二句'), line.includes(emotion.AVOID_WORDS.advise)]
 })(), [true, true, true])
-check('宿主每一场把这一段的字数与主调打进日志 (真机读数看它)', /proactive mood \$\{Array\.from\(mood\.block\)\.length\} chars/u.test(host), true)
+check('宿主每一场把这一段的字数与主调打进日志 (真机读数看它)',
+  /proactive mood \$\{Array\.from\(moodText\)\.length\} chars/u.test(host)
+  && /const moodText = typeof mood\?\.opener === 'string'/u.test(host), true)
 
 /* ── 十一、五格最后那一格 (透明程度) 与两本账 (2026-11-21 P2/P3 补) ──────────
  *
