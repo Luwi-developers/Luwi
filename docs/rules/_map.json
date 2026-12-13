@@ -210,9 +210,9 @@
       "path": "Luwi/docs/rules/权限与审批.md",
       "title": "权限与审批",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 权限与审批",
-      "sha256": "d12c0a6aa810e3d6181efc6e889df0a9955837966fe4719b2723cb4ce3ab437d",
-      "bytes": 828,
-      "lines": 9,
+      "sha256": "fe0a17a82a3f3d8b23654698f3da1a9e81f6546103d151bf383e5fcdc3d3f57d",
+      "bytes": 1281,
+      "lines": 13,
       "parts": [
         {
           "label": "## 权限与审批",
@@ -320,5 +320,5 @@
       ]
     }
   ],
-  "refreshedAt": "2026-12-13T04:49:57.448Z"
+  "refreshedAt": "2026-12-13T06:32:03.261Z"
 }
