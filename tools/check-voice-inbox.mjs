@@ -241,6 +241,20 @@ check('候选清单为空就开新的一场 (判据是 outcome === null)', [
   /for \(const candidate of candidates\) \{/u.test(source),
 ], [true, true])
 
+// 12b. 新开那一场的第一句垫一段"上次会话" (2026-12-13)
+//
+// 这一场是空的, 她看不到上一场说过什么. 回顾与主动场开场、门户首句是同一段 (宿主
+// `sessionRecallBlock`), 自动指令那一档不带 —— 它是一次到点提醒, 不是接着聊
+check('新开一场的第一句垫上回顾 (自动指令那一档不垫)', [
+  /if \(!automated\) \{\n\s+const recall = await sessionRecallBlock\(ctx, \{ exclude: sessionId, stageAssets: false \}\)/u.test(source),
+  /openedLine = \{ \.\.\.line, text: `\$\{recall\}\\n\\n\$\{line\.text\}` \}/u.test(source),
+  /deliverToBall\(ctx, controller, sessionId, openedLine, auto\)/u.test(source),
+], [true, true, true])
+check('回顾的读数与"开了新场"分开记', [
+  /recall: null,/u.test(source),
+  /voiceDelivery\.recall = \{/u.test(source),
+], [true, true])
+
 // 13. 投不动的那一行: 试满就跳过 (只重试不跳过的写法 = 一行必败的句子把整条队列永久停摆)
 check('第一次失败还要试', api.voiceAfterFailure(1), { retry: true, skip: false })
 check('差一次还要试', api.voiceAfterFailure(api.VOICE_DELIVER_TRIES - 1), { retry: true, skip: false })

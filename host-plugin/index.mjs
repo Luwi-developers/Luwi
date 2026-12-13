@@ -382,6 +382,62 @@ export function apply(ctx) {
     warn(ctx, `the lw/out route was not registered: ${error?.message ?? error}`)
   }
 
+  // 上次会话回顾 (2026-12-13): 门户新开一场的第一句先问这一条 (`GET /lw-recall?exclude=<场次>`)
+  //
+  // **为什么是一条返回正文的路, 而不是让页面自己拼**: "上次会话"要读 dsh 的会话表与会话历史, 那是
+  // 宿主手里的东西 —— 页面 (WebView) 拿不到, Kotlin 那一侧也没有解析 dsh 存储的理由. 这条路只读、
+  // 只回环、`POST` 一律 405, 与 `/lw-out` 同一套判据 (它回的是私人对话, 让别人拉到就等于泄了那一场)
+  try {
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['webServer'], (webCtx) => {
+        if (!webCtx.webServer || typeof webCtx.webServer.register !== 'function') return
+        webCtx.effect(() => {
+          const off = webCtx.webServer.register({
+            kind: 'prefix',
+            path: LW_RECALL_ROUTE,
+            handler: (req, res) => serveLwRecall(ctx, req, res),
+          })
+          return () => {
+            try {
+              off()
+            } catch {
+              // 已经摘掉了
+            }
+          }
+        }, 'lw-recall.route')
+      })
+    }
+  } catch (error) {
+    warn(ctx, `the lw/recall route was not registered: ${error?.message ?? error}`)
+  }
+
+  // 门户那一句的附注 (2026-12-13): 页面每发一句都先问这一条 (`GET /lw-turn?session=<场次>`), 拿到
+  // 就把它当成同一条消息的第二个 text 块追加在原话之后 —— 原话仍排第一, 会话表标题显示的就是他说的
+  // 那句; 屏上按 [TURN_NOTE_HEAD] / [TURN_NOTE_TAIL] 整段剥掉
+  try {
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['webServer'], (webCtx) => {
+        if (!webCtx.webServer || typeof webCtx.webServer.register !== 'function') return
+        webCtx.effect(() => {
+          const off = webCtx.webServer.register({
+            kind: 'prefix',
+            path: LW_TURN_ROUTE,
+            handler: (req, res) => serveLwTurn(ctx, req, res),
+          })
+          return () => {
+            try {
+              off()
+            } catch {
+              // 已经摘掉了
+            }
+          }
+        }, 'lw-turn.route')
+      })
+    }
+  } catch (error) {
+    warn(ctx, `the lw/turn route was not registered: ${error?.message ?? error}`)
+  }
+
   // 2.8.1 #F7: 「问这一屏」那条路 (`GET /lw-ask-screen?displayId=0`)
   try {
     if (typeof ctx.inject === 'function') {
@@ -6260,6 +6316,21 @@ async function lwSpeakLine(script, waitMs) {
  */
 const LW_OUT_ROUTE = '/lw-out'
 
+/**
+ * 上次会话回顾那条路由 (`GET /lw-recall?exclude=<场次>`)
+ *
+ * 门户新开一场的第一句先问它一句, 拿到就用它垫在正文前面 ([RECALL_HEAD] / [RECALL_TAIL] 之间),
+ * 画气泡时再按同一对记号剥掉. **页面拼的也是这一串**, 两处必须逐字相同
+ */
+const LW_RECALL_ROUTE = '/lw-recall'
+
+/**
+ * 门户那一句的附注路由 (`GET /lw-turn?session=<场次>`, 2026-12-13)
+ *
+ * 与 `/lw-recall` 同一套判据, 页面拼的也是这一串, 两处必须逐字相同
+ */
+const LW_TURN_ROUTE = '/lw-turn'
+
 /* ── 账号 (2026-11-14): 原生引导那一行借这条路走 dsh 自己的登录 / 凭据接口 ───────────── */
 
 /**
@@ -7591,6 +7662,128 @@ async function serveLwOut(req, res) {
     return
   }
   serveFile(type, body)
+}
+
+/**
+ * `/lw-recall` 的处理: 只读、只回环, 回一段「上次会话回顾」的正文
+ *
+ * 判据与 [serveLwOut] 同一套 (两头都得是回环 + `Host` 得是本机), 理由更硬: 这一条回的是**整段私人对话**
+ * 而不是几张图. 只认 `GET` / `HEAD`, 一个字节都不写盘 (附件只留一句「（图）」)
+ *
+ * 参数:
+ *   - `exclude` 刚开的那一场 (回顾不能是它自己)
+ *   - `fresh`   `1` = 只有那边"还没发过话"才回正文 (这一场已经在聊了, 就不用再垫一段历史)
+ *
+ * **失败一律回空段**: 门户那一侧拿不到就照发, 不许因为回顾把一句人话卡住
+ */
+async function serveLwRecall(ctx, req, res) {
+  const reply = (status, payload, headers) => {
+    const body = JSON.stringify(payload)
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...(headers ?? {}),
+    })
+    res.end(req.method === 'HEAD' ? '' : body)
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    reply(405, { block: '' }, { Allow: 'GET, HEAD' })
+    return
+  }
+  if (!lwLoopback(req.socket?.remoteAddress) || !lwLoopback(req.socket?.localAddress) || !lwLocalHost(req)) {
+    // 对局域网上的人来说这条前缀就是不存在 (一个字都不解释)
+    reply(404, { block: '' })
+    return
+  }
+  let query = null
+  try {
+    query = new URL(String(req.url ?? '/'), 'http://127.0.0.1').searchParams
+  } catch {
+    reply(400, { block: '' })
+    return
+  }
+  const exclude = String(query.get('exclude') ?? '').trim()
+  const fresh = String(query.get('fresh') ?? '') === '1'
+  // `from` 是页面在 `portalBind` **之前**读到的账本那一场: 那一场才是"刚才在聊的那一场",
+  // 比"会话表里最近一场"更准 (portalBind 会把账本改成本场)
+  const from = String(query.get('from') ?? '').trim()
+  try {
+    const items = await sessionSummaries(ctx)
+    // `fresh=1` 时先问一句"这一场发过话没有": 发过就不带 (老对话里的第二条不该再垫一段历史)
+    if (fresh && exclude !== '') {
+      if (summarySaid(items, exclude)) {
+        // 读数 (真机验收要看得出"为什么这次没垫"): 这一场已经在聊了, 不再垫一段历史
+        console.log(`luwi-channel: recall skipped for ${exclude} (that conversation already has words)`)
+        reply(200, { block: '', rows: 0 })
+        return
+      }
+    }
+    const target = from !== '' && from !== exclude && summarySaid(items, from) ? from : ''
+    const block = await sessionRecallBlock(ctx, { exclude, target, stageAssets: false })
+    reply(200, { block, rows: block === '' ? 0 : Math.max(0, block.split('\n').length - 2) })
+  } catch (error) {
+    console.warn(`luwi-channel: the recall route failed: ${error?.message ?? error}`)
+    reply(200, { block: '', rows: 0 })
+  }
+}
+
+/**
+ * `/lw-turn` 的处理: 只读、只回环, 回"这一句的附注"那一段 (2026-12-13)
+ *
+ * 与 [serveLwRecall] 同一套判据, 理由也一样: 这一段里有他不日记下的情绪与关系读数, 上了局域网
+ * 就等于把那些读数递出去。参数只要一个 `session` (这一句落在哪一场), 拿不到也不影响回一段
+ *
+ * **失败一律回空段**: 门户那侧拿不到就只发原话, 不许因为附注把一句人话卡住
+ */
+async function serveLwTurn(ctx, req, res) {
+  const reply = (status, payload, headers) => {
+    const body = JSON.stringify(payload)
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...(headers ?? {}),
+    })
+    res.end(req.method === 'HEAD' ? '' : body)
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    reply(405, { block: '' }, { Allow: 'GET, HEAD' })
+    return
+  }
+  if (!lwLoopback(req.socket?.remoteAddress) || !lwLoopback(req.socket?.localAddress) || !lwLocalHost(req)) {
+    // 对局域网上的人来说这条前缀就是不存在 (一个字都不解释)
+    reply(404, { block: '' })
+    return
+  }
+  const session = (() => {
+    try {
+      return String(new URL(String(req.url ?? '/'), 'http://127.0.0.1').searchParams.get('session') ?? '').trim()
+    } catch {
+      return ''
+    }
+  })()
+  try {
+    // 情绪与关系那五格 (判断面板): 主动场那一侧是从 [affectBlockOf] 里带出来的, 门户这一条
+    // 单独读一份 —— 主人 2026-12-13: 两种情况都要有
+    let manners = ''
+    try {
+      manners = emotion.affectSettingsLine(await readSimAffect())
+    } catch (error) {
+      console.warn(`luwi-channel: the affect settings line was not built: ${error?.message ?? error}`)
+    }
+    let boundaries = ''
+    try {
+      boundaries = emotion.softBoundaryBlock(await readBoundaries())
+    } catch (error) {
+      console.warn(`luwi-channel: the soft boundary block was not built: ${error?.message ?? error}`)
+    }
+    const summaryPath = await exploreLatestSummary().catch(() => '')
+    const block = portalTurnLine({ summaryPath, manners, boundaries })
+    reply(200, { block, chars: Array.from(block).length })
+    console.log(`luwi-channel: the portal note ${Array.from(block).length} chars into ${session || '(unknown)'}`)
+  } catch (error) {
+    console.warn(`luwi-channel: the turn note route failed: ${error?.message ?? error}`)
+    reply(200, { block: '' })
+  }
 }
 
 /* ── 她会占多少地方: 按场封顶 + 总字节兜底 (方案 §4.5) ────────────────────── */
@@ -10363,6 +10556,12 @@ const voiceDelivery = {
   queued: 0,
   /** 其中几条真的**新开了一场** (那笔账过了 / 那一场不在了, 见 [voiceTargetCandidates]) */
   opened: 0,
+  /**
+   * 新开那一场垫上的"上次会话回顾" (2026-12-13): `{chars, rows}`, 没垫就是 null
+   *
+   * 与 `opened` 分开记: "开了新场"与"垫上了回顾"是两件事 —— 没有上一场时后者为空
+   */
+  recall: null,
   /** 试满 [VOICE_DELIVER_TRIES] 次也没投出去、被跳过的句子有几条 */
   skipped: 0,
   /** 最近一条被跳过的 (序号 / 正文 / 为什么) —— 它必须答得出来, 跳过不等于静默丢掉 */
@@ -10410,7 +10609,7 @@ async function createVoiceMessage(text, images = [], via = 'voice') {
       ...images.map((attachment) => ({ type: 'image', attachment })),
     ],
     // `via` 是"这句话是谁送进来的"那个记号 (kind 必须留 `user`, 见 [voiceDeliver] 那段): 门户按它
-    // 认出**主动场的开场提示词**, 那一条不进门户正文 (2026-11-12 #38, 见 [PROACTIVE_START_MARK])
+    // 认出**主动场的开场提示词**, 那一条不进门户正文 (2026-11-12 #38, 见 [isOwnStartText])
     source: { kind: 'user', via },
   })
 }
@@ -10568,13 +10767,29 @@ async function voiceDeliver(ctx, line) {
   }
   beat('candidates')
   const opened = outcome === null
+  // 读数按"最近一次投递"算: 没新开一场就没有回顾 (留着上一次的会读出假话)
+  voiceDelivery.recall = null
   if (opened) {
     const created = await openBallConversation(ctx, controller, workspace)
     sessionId = created.sessionId
     voiceDelivery.preset = created.preset
     voiceDelivery.presetWhy = created.presetWhy
     beat('open')
-    outcome = await deliverToBall(ctx, controller, sessionId, line, auto)
+    // **新开一场的第一句先垫一段"上次会话"** (2026-12-13): 这一场是空的, 她看不到上一场说过什么;
+    // 回顾与主动场开场、门户首句是同一段 ([sessionRecallBlock]), 门户画气泡时按同一对记号剥掉
+    // 自动指令那一档不带 —— 它不是接着聊, 是一次到点提醒
+    let openedLine = line
+    if (!automated) {
+      const recall = await sessionRecallBlock(ctx, { exclude: sessionId, stageAssets: false })
+      if (recall !== '') {
+        openedLine = { ...line, text: `${recall}\n\n${line.text}` }
+        voiceDelivery.recall = {
+          chars: Array.from(recall).length,
+          rows: Math.max(0, recall.split('\n').length - 2),
+        }
+      }
+    }
+    outcome = await deliverToBall(ctx, controller, sessionId, openedLine, auto)
   }
   beat('agent')
   // 投出去了才记"当前对话": 这一笔是从**这一句**起算的 30 分钟 (需求: 每次发送完成后, 窗口之内接着一场)
@@ -12922,7 +13137,19 @@ async function affectSnapshotNow(options = {}) {
       + ` plan=${plan.lead}/${plan.avoid} why=${plan.why} recalls=${recalled.rows.length}`
       + `${memoryRef === '' ? '' : ` ref=${memoryRef}`}`,
   )
-  return { block: openerText, state: stateText, memoryRef, affect, plan, settings, relation, episodes: recalled.rows }
+  // `block` / `opener` 两个名字都是 openerText (历史上先叫 block): 主动场与门户外壳都读它,
+  // 落盘那份 `affect.json` 里 `block` 才是"只状态"的那一小段 —— 两处名字不同, 别混
+  return {
+    block: openerText,
+    opener: openerText,
+    state: stateText,
+    memoryRef,
+    affect,
+    plan,
+    settings,
+    relation,
+    episodes: recalled.rows,
+  }
 }
 
 /**
@@ -13313,17 +13540,60 @@ function proactiveScreenRefusal(name) {
 }
 
 /**
- * 开场那一句的头一段 (2026-11-12 #38; 2026-11-13 #43 改措辞)
+ * 开场那一句的头一段 = **当前时间** (2026-12-13 主人: 这一行改成当前时间)
  *
- * 门户按它把**整条**开场提示词认出来不画 (那是给模型的启动说明, 主人没说过)。客户端
- * `presets/luwi-portal/lib/client.js` 的 `PROACTIVE_START_MARK` 逐字相同, `check-luwi-portal` 比对
- * 这两个字面量; 消息本身还带 `via: 'proactive'`, 两个记号任一个命中就够
+ * 门户仍要认得出"整条开场提示词", 但第一行已经是一个会变的时间串, 没法再拿字面量比对 —— 于是
+ * 判据换成这两样:
+ *   · `PROACTIVE_CLOCK_TEMPLATE` 与 `presets/luwi-portal/lib/client.js` 的同名常量逐字相同
+ *     (写法是 `{date} {time} {week}`, 判据比的是模板本身, 不是某一次渲染出来的串)
+ *   · `PROACTIVE_START_CLOCK_RE` 两侧同一条正则源码, 门户拿它判"这一行是时间行"
+ * 消息本身还带 `via: 'proactive'`, 两个记号任一个命中就够
  *
- * 2026-11-13 改的是**措辞**: 原来写作"这是到点自己开的一场主动对话", 模型把这几个字照抄进自己
- * 开口的第一句 ("到点醒一下…"), 主人一看就知道背后有人在发指令。现在只说她是自己想起来的,
- * 一个字都不提时刻 —— 排期是后台的事, 不该出现在她嘴里
+ * 老会话里第一行还是 2026-11-13 那一句 ("这行字不是主人发的…"), 识别要连它一起认, 否则历史里
+ * 那条启动说明会被画成主人说的话 —— [PROACTIVE_START_MARK_LEGACY] 只读不写
  */
-const PROACTIVE_START_MARK = '这行字不是主人发的, 是你自己想起他, 于是开了这个话头'
+const PROACTIVE_CLOCK_TEMPLATE = '现在是 {date} {time} {week}.'
+const PROACTIVE_START_CLOCK_RE = '^现在是 \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} 周[一二三四五六日]'
+const PROACTIVE_START_MARK_LEGACY = '这行字不是主人发的, 是你自己想起他, 于是开了这个话头'
+const PROACTIVE_WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
+/** 上面那条正则编好的一份 (每次现 new 一遍纯属浪费; 判据比的是它的 `source`) */
+const PROACTIVE_START_CLOCK_RX = new RegExp(PROACTIVE_START_CLOCK_RE, 'u')
+
+/**
+ * 开场第一行那串时间 (`2026-12-13 12:24 周六`)
+ *
+ * 纯函数, 取**宿主本地时区**: 她嘴里说的时间得与主人手机屏幕上的一致, 不能是 UTC
+ *
+ * @param {number} now 毫秒时间戳 (判据传固定值真跑)
+ * @returns {string} `现在是 …` 这一整行 (不含结尾那段说明)
+ */
+function proactiveClockLine(now = Date.now()) {
+  const ms = Number(now)
+  const date = new Date(Number.isFinite(ms) && ms > 0 ? ms : Date.now())
+  const pad = (one) => String(one).padStart(2, '0')
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return PROACTIVE_CLOCK_TEMPLATE
+    .replace('{date}', day)
+    .replace('{time}', clock)
+    .replace('{week}', `周${PROACTIVE_WEEKDAYS[date.getDay()]}`)
+}
+
+/**
+ * 这段正文是不是"我们自己替她写的开场说明" (纯函数)
+ *
+ * 三处共用: 门户认出整条不画、快照里不当成"他说的话"、探索场那一路的兜底
+ *
+ * @param {string} text 一段正文
+ * @returns {boolean} 第一行是时间行 / 老的固定那一句 / 探索场的开工说明
+ */
+function isOwnStartText(text) {
+  const said = String(text ?? '').replace(/^\s+/u, '')
+  if (said === '') return false
+  if (said.startsWith(EXPLORE_START_MARK)) return true
+  if (said.startsWith(PROACTIVE_START_MARK_LEGACY)) return true
+  return PROACTIVE_START_CLOCK_RX.test(said)
+}
 
 /**
  * 卡是空 (或那一行没带正文) 时的缺省问题
@@ -13400,14 +13670,21 @@ function snapshotClock(at) {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-/** 一段正文压成一行 (换行折成空格), 超过 [PROACTIVE_SNAPSHOT_ROW_CHARS] 截断 */
-function snapshotText(text) {
+/**
+ * 一段正文压成一行 (换行折成空格), 超过 [PROACTIVE_SNAPSHOT_ROW_CHARS] 截断
+ *
+ * [limit] 给 0 = 先不截: 回顾要先把上次那段记号切掉再截, 否则一条 1500 字的历史消息被截成
+ * 200 字之后, 记号就找不全了 (见 [portalSnapshotHisRows])
+ */
+function snapshotText(text, limit = PROACTIVE_SNAPSHOT_ROW_CHARS) {
   const one = String(text ?? '').replace(/\s+/gu, ' ').trim()
   if (one === '') return ''
+  const cap = Number(limit)
+  if (!(cap > 0)) return one
   const chars = Array.from(one)
-  return chars.length <= PROACTIVE_SNAPSHOT_ROW_CHARS
+  return chars.length <= cap
     ? one
-    : `${chars.slice(0, PROACTIVE_SNAPSHOT_ROW_CHARS).join('')}…`
+    : `${chars.slice(0, cap).join('')}…`
 }
 
 /**
@@ -13416,9 +13693,11 @@ function snapshotText(text) {
  * content 可以是字符串或 parts 数组; 图那几种 part 不取字节, 只留一句「[图 N 张]」—— 快照是给
  * 她**看对话**用的, 不是给她搬一份附件
  */
-function snapshotMessageText(message) {
+function snapshotMessageText(message, options = {}) {
+  // `truncate: false` = 整段原样交回 (调用方要先切记号, 见 [portalSnapshotHisRows])
+  const limit = options?.truncate === false ? 0 : PROACTIVE_SNAPSHOT_ROW_CHARS
   const content = message?.content
-  if (typeof content === 'string') return snapshotText(content)
+  if (typeof content === 'string') return snapshotText(content, limit)
   if (!Array.isArray(content)) return ''
   const parts = []
   let images = 0
@@ -13428,8 +13707,8 @@ function snapshotMessageText(message) {
     else if (part.type === 'image' || part.type === 'image_url') images += 1
   }
   const body = parts.join('\n').trim()
-  if (images === 0) return snapshotText(body)
-  return snapshotText(`${body}${body === '' ? '' : ' '}[图 ${images} 张]`)
+  if (images === 0) return snapshotText(body, limit)
+  return snapshotText(`${body}${body === '' ? '' : ' '}[图 ${images} 张]`, limit)
 }
 
 /**
@@ -13445,6 +13724,10 @@ function snapshotMessageText(message) {
 function proactiveSnapshotBlock(rows, options = {}) {
   const limit = Number(options.rows) > 0 ? Math.floor(Number(options.rows)) : PROACTIVE_SNAPSHOT_ROWS
   const budget = Number(options.maxChars) > 0 ? Math.floor(Number(options.maxChars)) : PROACTIVE_SNAPSHOT_MAX_CHARS
+  // 头尾两句可换 (2026-12-13): 同一条回顾有三个听众, 主动场用 [PROACTIVE_SNAPSHOT_HEAD] 那一套,
+  // "新场第一句"那一档用 [RECALL_HEAD] 那一套 —— 正文拼装只写一份, 措辞各带各的
+  const head = typeof options.head === 'string' && options.head !== '' ? options.head : PROACTIVE_SNAPSHOT_HEAD
+  const tail = typeof options.tail === 'string' ? options.tail : PROACTIVE_SNAPSHOT_TAIL
   const all = (Array.isArray(rows) ? rows : [])
     .filter((one) => one !== null && typeof one === 'object')
     .map((one, index) => ({
@@ -13475,7 +13758,7 @@ function proactiveSnapshotBlock(rows, options = {}) {
   if (lines.length === 0) return ''
   // 从最旧的往前丢时序号会重排: 输出的第 1 条必须是那一段里最新的一条
   const numbered = lines.map((line, index) => line.replace(/^\d+\. /u, `${index + 1}. `))
-  return [PROACTIVE_SNAPSHOT_HEAD, ...numbered, PROACTIVE_SNAPSHOT_TAIL].join('\n')
+  return [head, ...numbered, tail].filter((one) => one !== '').join('\n')
 }
 
 /** 现在门户显示的那一场: 账本窗口内 -> 账本原文 (过期也认一次) -> null */
@@ -13493,10 +13776,16 @@ async function portalSnapshotTarget() {
   }
 }
 
-/** 她那一场说过的话 (lw/out 那几行): 正文原样, 附件换成工作区里的可读路径 */
-async function portalSnapshotHerRows(sessionId, workspacePath) {
+/**
+ * 她那一场说过的话 (lw/out 那几行): 正文原样, 附件换成工作区里的可读路径
+ *
+ * [options.stageAssets] 为 false 时**不复制**附件, 只留一句「（图）」/「（文件）」——
+ * 门户首句那一条是 HTTP 只读路由拼的 (`/lw-recall`), 那条路不往任何工作区里写东西
+ */
+async function portalSnapshotHerRows(sessionId, workspacePath, options = {}) {
   const path = lwOutPath(sessionId)
   if (path === null) return []
+  const stageAssets = options.stageAssets !== false
   let text = ''
   try {
     text = await readFile(path, 'utf8')
@@ -13526,8 +13815,12 @@ async function portalSnapshotHerRows(sessionId, workspacePath) {
     }
     if (kind !== 'image' && kind !== 'file') continue
     const rel = typeof row?.rel === 'string' ? row.rel : ''
-    const staged = await snapshotStageAsset(rel, workspacePath, sessionId)
     const label = kind === 'image' ? '图' : '文件'
+    if (!stageAssets) {
+      rows.push({ at, who: 'her', text: `（${label}）`, marks: [] })
+      continue
+    }
+    const staged = await snapshotStageAsset(rel, workspacePath, sessionId)
     rows.push({
       at,
       who: 'her',
@@ -13598,40 +13891,206 @@ async function portalSnapshotHisRows(ctx, sessionId) {
       continue
     }
     if (!message || message.role !== 'user') continue
-    const body = snapshotMessageText(message)
+    // **不是他说的那几条不进回顾** (2026-12-13): 主动场 / 探索场的开场提示词是我们自己替她写进去的
+    // (`source.via`), 回放给下一场看只会让她把"启动说明"当成他刚讲过的话
+    const via = typeof message?.source?.via === 'string' ? message.source.via : ''
+    if (via === 'proactive' || via === 'wake' || via === 'explore') continue
+    // 宿主 / 插件注进来的上下文也不是他说的 (2026-12-13 真机读数: 回顾里混进过"运行时快照"与
+    // "审批策略改成不问我"这种系统行, 12 条预算被它们吃掉一半). dsh 给自家注入行一个非 `user` 的
+    // `source.kind`, 认得出就跳过; 没有 `source` 的老消息仍是"人说的"
+    const kind = typeof message?.source?.kind === 'string' ? message.source.kind : ''
+    if (kind !== '' && kind !== 'user') continue
+    // 他自己那句话里可能就带着上一场的回顾 (新场第一句): 先整段拿回来切掉记号, 再压行截断 ——
+    // 反过来做的话, 一段 1500 字的历史消息先被截成 200 字, 记号就断了, 于是"回顾里套回顾"
+    // 2026-12-13: 门户外壳 (附注那一段) 也在同一条消息里, 先切掉再压行 —— 与回顾同一条顺序
+    const body = snapshotText(stripTurnNote(stripRecall(snapshotMessageText(message, { truncate: false }))))
     if (body === '') continue
+    if (isOwnStartText(body)) continue
+    if (RECALL_INJECTED_HEADINGS.some((head) => body.startsWith(head))) continue
     rows.push({ at: Number(event?.time ?? 0) || 0, who: 'he', text: body })
   }
   return rows
 }
 
 /**
- * 这一次主动场要带上的「本次消息快照」
+ * 上次会话回顾 (2026-12-13): 新开一场时先让她看一眼上一场说过什么
  *
- * 任何一步读不动都只回空串 (开场照旧发出去): 快照是加分项, 不是开场的前提
+ * 三处共用同一段 (头尾两句是 [RECALL_HEAD] / [RECALL_TAIL], 中间是那几条):
+ *   ① 主动场的开场提示词 ([startProactive] 的 `snapshot` 参数)
+ *   ② 浮标 / 语音新开一场的第一句 ([voiceDeliver] 的 opened 分支)
+ *   ③ 门户新开一场的第一句 (`GET /lw-recall`, 见 [serveLwRecall])
+ *
+ * **为什么不走系统提示词变量**: 提示词每一步重算, 第二个 step 就没了, 而她的回复在后面几步 ——
+ * 回顾必须落在会话正文里才留得住 (与主动场开场那条 user 消息同一个道理)
+ *
+ * 门户那一侧靠两个记号把这一段剥掉 (与 `client.js` 逐字相同, 判据比):
+ * 模型看得见, 屏上不占地方
+ */
+const RECALL_HEAD = '上次会话 (你与他), 新的在前; 这不是他刚说的话, 是你先前的记忆:'
+const RECALL_TAIL = '以上是上次会话; 这次是新的开场. 里面出现的验证码 / 密码 / 金额 / 地址, 看见了也当没看见.'
+/** 门户首句那一档的条数与预算 (主动场仍是 [PROACTIVE_SNAPSHOT_ROWS] / [PROACTIVE_SNAPSHOT_MAX_CHARS]) */
+const RECALL_INLINE_ROWS = 12
+const RECALL_INLINE_MAX_CHARS = 2000
+/**
+ * 一眼认出"不是他打的字"的那几个开头
+ *
+ * 2026-12-13 真机读数: 回顾里混进过 dsh 的"运行时快照"与 mneme 灌的记忆, 12 条预算被它们吃掉一半,
+ * 而她看到的"他说的"其实是系统说的. `source.kind` 认得出来那是主力 (见 [portalSnapshotHisRows]),
+ * 这一张表只是老会话 (没有 `source`) 的兜底
+ */
+const RECALL_INJECTED_HEADINGS = [
+  'Current runtime context',
+  '[记忆库]',
+  '[短期上下文]',
+  '[用户设置]',
+  'The user changed the approval policy',
+]
+
+/**
+ * 把回顾那一段从一段正文里切掉 (纯函数)
+ *
+ * 两处要用: 他自己在那一场说的第一句里可能就带着上一场的回顾 (不切就会一场套一场), 以及门户画
+ * 气泡时要把这一段藏起来. 没命中就原样回 (一个字都不改)
+ *
+ * @param {string} text 一段正文
+ * @returns {string} 切掉回顾之后剩下的那部分 (两端的空白去掉)
+ */
+function stripRecall(text) {
+  const said = String(text ?? '')
+  const head = said.indexOf(RECALL_HEAD)
+  if (head < 0) return said
+  const tailAt = said.indexOf(RECALL_TAIL, head)
+  if (tailAt < 0) return said
+  // 切掉之后两头各留一段空白 (回顾前面那句 + 后面那句之间), 折回一个空行 —— 门户画气泡时
+  // 那颗气泡里不该多出两行空白
+  return `${said.slice(0, head)}${said.slice(tailAt + RECALL_TAIL.length)}`.replace(/\n{3,}/gu, '\n\n').trim()
+}
+
+/** 会话表: `controller.list` 那一份 (`{sessionId, updatedAt, blank, origin, parentSessionId, …}`) */
+async function sessionSummaries(ctx) {
+  const controller = ctx?.get?.('sessionController')
+  if (!controller || typeof controller.list !== 'function') return []
+  try {
+    const listed = await controller.list({}, new AbortController().signal)
+    return Array.isArray(listed?.items) ? listed.items : []
+  } catch (error) {
+    console.warn(`luwi-channel: the session list was not readable: ${error?.message ?? error}`)
+    return []
+  }
+}
+
+/**
+ * 这一场发过话了吗
+ *
+ * 读不到那一条 (`blank` 缺省) 时**按发过算**: 宁可少带一段回顾, 也不往一场老对话里塞
+ */
+function summarySaid(items, id) {
+  const one = (Array.isArray(items) ? items : []).find((item) => item && String(item.sessionId ?? '') === id)
+  return one === undefined ? true : one.blank !== true
+}
+
+/**
+ * "上次会话"是哪一场
+ *
+ * 顺序: 账本那一场 (主人正在用的那一场, 过期也认一次) -> 会话表里最近发过话的一场 (`updatedAt` 最大).
+ * 子代理与空白场 (开了没说) 都不算 —— 回顾要的是"他与人说过的那一场"
+ *
+ * @param {object} ctx 插件上下文 (要 `sessionController`)
+ * @param {{exclude?: string}} options 要排除的那一场 (刚开的新场自己)
+ * @returns {Promise<string|null>} 会话 id; 一场都没有就是 null
+ */
+async function recallTargetSession(ctx, options = {}) {
+  const exclude = String(options?.exclude ?? '').trim()
+  const items = await sessionSummaries(ctx)
+  const ledger = await portalSnapshotTarget().catch(() => null)
+  return pickRecallTarget(items, { exclude, ledger })
+}
+
+/**
+ * "上次会话"挑哪一场 (纯函数, 判据 `check-recall` 用夹具真跑)
+ *
+ * 顺序与 [recallTargetSession] 写的一致: 账本那一场优先 (`ledger`), 否则会话表里 `updatedAt` 最大的
+ * 那一场. 子代理 / 空白场 (开了没说话) / `exclude` 自己都不算
+ *
+ * @param {{sessionId:string, updatedAt?:number, blank?:boolean, origin?:string, parentSessionId?:string}[]} items 会话表
+ * @param {{exclude?:string, ledger?:string|null}} options
+ * @returns {string|null} 会话 id; 一场可用都没有就是 null
+ */
+function pickRecallTarget(items, options = {}) {
+  const exclude = String(options?.exclude ?? '').trim()
+  const list = Array.isArray(items) ? items : []
+  const usable = list.filter((one) => one && typeof one.sessionId === 'string'
+    && one.sessionId !== exclude && one.blank !== true
+    && one.origin !== 'subagent' && !one.parentSessionId)
+  const ledger = typeof options?.ledger === 'string' ? options.ledger.trim() : ''
+  if (ledger !== '' && ledger !== exclude && summarySaid(list, ledger)) {
+    return ledger
+  }
+  if (usable.length === 0) return null
+  usable.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+  return usable[0].sessionId
+}
+
+/**
+ * 上一次会话的最后几条 (她的话 + 他的话)
+ *
+ * 任何一步读不动都只回空串 (要说的话照旧发出去): 回顾是加分项, 不是开场的前提
  *
  * @param {object} ctx 插件上下文 (要 `sessionController` 与 `agents`)
- * @param {string} workspacePath 主动场的工作区 (附件要落到它下面)
- * @returns {Promise<string>} 空串 = 没有可说的 / 读不到
+ * @param {{exclude?:string, workspacePath?:string, stageAssets?:boolean, rows?:number, maxChars?:number}} options
+ * @returns {Promise<string>} 整段 (含头尾两句); 没有上一场 / 读不到就回空串
  */
-async function buildPortalSnapshot(ctx, workspacePath) {
-  const target = await portalSnapshotTarget()
-  if (target === null || target === '') return ''
-  const rows = []
-  const hers = await portalSnapshotHerRows(target, workspacePath).catch(() => [])
-  rows.push(...hers)
+async function sessionRecallBlock(ctx, options = {}) {
+  // `target` 是调用方点名的一场 (门户那边点名"上一句落在哪一场", 见 [serveLwRecall]); 不点名才自己挑
+  const asked = typeof options.target === 'string' ? options.target.trim() : ''
+  const target = asked !== '' && asked !== String(options.exclude ?? '').trim()
+    ? asked
+    : await recallTargetSession(ctx, { exclude: options.exclude })
+  if (target === null) return ''
+  const hers = await portalSnapshotHerRows(target, String(options.workspacePath ?? ''), {
+    stageAssets: options.stageAssets !== false,
+  }).catch(() => [])
   const his = await portalSnapshotHisRows(ctx, target).catch(() => [])
-  rows.push(...his)
-  // 读数 (验收就看这一行): 哪一场、两条来源各几条。快照为空时也要留痕 —— 否则"没出现"与
-  // "读不到"在日志里长得一样
-  console.log(`luwi-channel: portal snapshot source her=${hers.length} his=${his.length} of ${target}`)
-  if (rows.length === 0) return ''
+  const rows = [...hers, ...his]
   // 只往回翻这么多条 (两端各自截): 一场几百轮的老对话不该整份读进来
   const cap = Math.max(PROACTIVE_SNAPSHOT_CANDIDATES, PROACTIVE_SNAPSHOT_ROWS)
   const trimmed = rows.length > cap
     ? [...rows].sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0)).slice(-cap)
     : rows
-  return proactiveSnapshotBlock(trimmed)
+  const block = proactiveSnapshotBlock(trimmed, {
+    rows: Number(options.rows) > 0 ? options.rows : RECALL_INLINE_ROWS,
+    maxChars: Number(options.maxChars) > 0 ? options.maxChars : RECALL_INLINE_MAX_CHARS,
+    head: RECALL_HEAD,
+    tail: RECALL_TAIL,
+  })
+  // 读数 (验收就看这一行): 哪一场、两条来源各几条、这一趟带上了多少字; 空的时候也要留痕 ——
+  // 否则"没出现"与"读不到"在日志里长得一样
+  console.log(
+    `luwi-channel: recall source her=${hers.length} his=${his.length} of ${target}`
+      + `${block === '' ? ' (nothing to recall)' : `, ${Array.from(block).length} chars`}`,
+  )
+  return block
+}
+
+/**
+ * 这一次主动场要带上的「上次会话回顾」
+ *
+ * 保留这个名字与调用形状 (判据 `check-proactive` 钉着 `buildPortalSnapshot(ctx, workspace?.path)`),
+ * 里面换成与"新场第一句"同一份取数
+ *
+ * @param {object} ctx 插件上下文 (要 `sessionController` 与 `agents`)
+ * @param {string} workspacePath 主动场的工作区 (附件要落到它下面)
+ * @param {{exclude?:string}} options 要排除的那一场 (当天复用的主动场自己)
+ * @returns {Promise<string>} 空串 = 没有可说的 / 读不到
+ */
+async function buildPortalSnapshot(ctx, workspacePath, options = {}) {
+  return sessionRecallBlock(ctx, {
+    exclude: options.exclude,
+    workspacePath,
+    stageAssets: true,
+    rows: PROACTIVE_SNAPSHOT_ROWS,
+    maxChars: PROACTIVE_SNAPSHOT_MAX_CHARS,
+  })
 }
 
 /**
@@ -13654,14 +14113,18 @@ async function buildPortalSnapshot(ctx, workspacePath) {
  * 记着的事, 由 [affectSnapshotNow] 出。**排在"可以沉默"之后、"语气"之前**: 先读"该不该说", 再读
  * "怎么陪", 最后读"什么口气"。空串时整块不出现, 于是 2 / 3 / 4 参调用的输出仍逐字不变
  *
+ * 2026-12-13 (主人): 第一行改成**当前时间** ([proactiveClockLine]), 多第 6 个可选参数 `now` ——
+ * 判据传固定毫秒, 线上不传就是这一刻
+ *
  * @param {string} text 卡里的正文 (空 = 缺省那句)
  * @param {string} summaryPath 最新那份探索摘要的绝对路径
  * @param {string} acting 档位 (`remind` / `act` / `full`)
  * @param {string} snapshot 「本次消息快照」整段 (空串 = 不带)
  * @param {string} memory 状态 + 关系 + 策略 + 记着的事 (空串 = 不带)
+ * @param {number} now 这一刻的毫秒时间戳 (判据用; 缺省取 Date.now())
  * @returns {string} 这一场的开场正文
  */
-function proactiveStartLine(text, summaryPath, acting, snapshot, memory) {
+function proactiveStartLine(text, summaryPath, acting, snapshot, memory, now) {
   const asked = String(text ?? '').trim() || PROACTIVE_ASK_DEFAULT
   const snap = String(snapshot ?? '').trim()
   const mood = String(memory ?? '').trim()
@@ -13672,7 +14135,9 @@ function proactiveStartLine(text, summaryPath, acting, snapshot, memory) {
       ? '这一场允许动手: 能写文件 / 开应用 / 跑命令; 屏不碰 —— 要看要点的事让主人自己来.'
       : '这一场只提醒: 不可 shell / 不可写文件 / 不可屏幕控制 / 不可 App 控制; 主动场不建虚拟屏.'
   return [
-    `${PROACTIVE_START_MARK}.`,
+    // 2026-12-13 主人: 这一行换成当前时间 (原来那句"不是主人发的"只在老会话里还认得出, 见
+    // [PROACTIVE_START_MARK_LEGACY]) —— 她开口前先看一眼几点, 别再照抄一句"到点"或"想起他"
+    proactiveClockLine(now),
     '',
     asked,
     '',
@@ -13688,6 +14153,67 @@ function proactiveStartLine(text, summaryPath, acting, snapshot, memory) {
     // 这一场该怎么陪 (方案 §7.3): 状态 / 关系 / 策略 / 记着的事 —— 没有就整块不出现
     ...(mood === '' ? [] : [mood]),
     PROACTIVE_START_VOICE,
+  ].join('\n')
+}
+
+/* ── 门户那一句的附注 (2026-12-13) ─────────────────────────────────────────
+ *
+ * 主人两条要求: ① 门户发出去的那一句在后台也按主动对话那样铺成多段 (时间 / 启动顺序 / 摘要 /
+ * 快照 / 情绪与关系那一格); ② 结尾要强调**只用 `lw_say` 回答**。
+ *
+ * 结构上是**同一条消息的两个 text 块**: 他原话在前 (dsh 会话表的标题取的就是第一块的开头),
+ * 附注在后。两端靠这两句记号整段切掉 (`stripTurnNote`), 于是屏上只有他的话, 模型两段都看得见。
+ * 头尾两句与 `presets/luwi-portal/lib/client.js` 的同名常量逐字相同, 判据比对。
+ */
+const TURN_NOTE_HEAD = '以上是他刚说的那句, 以下是附注 (不是他说的):'
+const TURN_NOTE_TAIL = '以上是附注.'
+
+/**
+ * 把"这一句的附注"从一段正文里切掉 (纯函数)
+ *
+ * 两处要用: 门户画他那颗气泡时 (只留他自己的字), 以及回顾里 (附注不是他说的话, 回放给下一场
+ * 只会让她把"操作说明"当成他讲过的事)。没命中就原样回 (一个字都不改)
+ *
+ * @param {string} text 一段正文
+ * @returns {string} 切掉附注之后剩下的那部分 (两端空白去掉)
+ */
+function stripTurnNote(text) {
+  const said = String(text ?? '')
+  const head = said.indexOf(TURN_NOTE_HEAD)
+  if (head < 0) return said
+  const tailAt = said.indexOf(TURN_NOTE_TAIL, head)
+  if (tailAt < 0) return said
+  return `${said.slice(0, head)}${said.slice(tailAt + TURN_NOTE_TAIL.length)}`.replace(/\n{3,}/gu, '\n\n').trim()
+}
+
+/**
+ * 门户外壳那一段 (纯函数)
+ *
+ * **只吃算好的字符串**: 摘要路径 / 快照 / 五格那一句 / 他划过的线都由调用方 ([serveLwTurn]) 去读,
+ * 判据才能把这一段单独抽出来真跑 (与 [proactiveStartLine] 同一个写法)
+ *
+ * @param {{clock?:string, summaryPath?:string, snapshot?:string, manners?:string, boundaries?:string}} options
+ *   `clock` 缺省取这一刻; 其余空串就整段不出现
+ * @returns {string} 从 [TURN_NOTE_HEAD] 到 [TURN_NOTE_TAIL] 的整段
+ */
+function portalTurnLine(options = {}) {
+  const clock = String(options?.clock ?? '').trim() || proactiveClockLine()
+  const summary = String(options?.summaryPath ?? '').trim() || '还没有 (这是第一次)'
+  const snap = String(options?.snapshot ?? '').trim()
+  const manners = String(options?.manners ?? '').trim()
+  const boundaries = String(options?.boundaries ?? '').trim()
+  return [
+    TURN_NOTE_HEAD,
+    clock.endsWith('.') ? clock : `${clock}.`,
+    '启动顺序: 最新探索摘要 -> 记着的事 (lw_wish op=list) -> 今天的日历 -> 通知摘要.',
+    `最新那一份探索摘要: ${summary}`,
+    ...(snap === '' ? [] : ['', snap]),
+    // 情绪与关系那五格 (`sim.json` 的 `affect` 段): 主动场是从 [affectBlockOf] 那一段里带出来的,
+    // 门户这一侧自己读一次, 于是"两种情况都加"不用两套字面量
+    ...(manners === '' ? [] : [manners]),
+    ...(boundaries === '' ? [] : [boundaries]),
+    '回复只用 lw_say: 一次调用一条消息, 一条只说一件事; 正文不写回答, 也不复述这一段.',
+    TURN_NOTE_TAIL,
   ].join('\n')
 }
 
@@ -13835,7 +14361,11 @@ async function startProactive(ctx, options = {}) {
   // 不许因为它把这一场拖死 (与下面 `openLine` 写不进去同一个处理)
   let snapshot = ''
   try {
-    snapshot = await buildPortalSnapshot(ctx, workspace?.path ?? '')
+    // 2026-12-13: 回顾的取数换成"上次会话", 并把今天这一场主动场自己排除掉 —— 当天复用的那一支
+    // 也要垫一段, 但它不该回顾自己 (账本那场优先, 取不到才回退会话表)
+    snapshot = await buildPortalSnapshot(ctx, workspace?.path ?? '', {
+      exclude: typeof proactiveRun.session === 'string' ? proactiveRun.session : '',
+    })
   } catch (error) {
     console.warn(`luwi-channel: the portal snapshot was not built: ${error?.message ?? error}`)
   }
@@ -13848,8 +14378,11 @@ async function startProactive(ctx, options = {}) {
     console.warn(`luwi-channel: the affect block was not built: ${error?.message ?? error}`)
   }
   // 读数 (真机验收就看这一行): 那一段多少字、这一场是什么主调 —— 开场正文本身不落盘
-  if (typeof mood?.block === 'string' && mood.block !== '') {
-    console.log(`luwi-channel: proactive mood ${Array.from(mood.block).length} chars`
+  // 主动场读的是「开场那一段」(状态 / 关系 / 策略 / 五格那一句 / 记着的事 / 软边界), 2026-12-13 起
+  // 由 `opener` 这个名字给; `block` 是历史名, 两个都认
+  const moodText = typeof mood?.opener === 'string' ? mood.opener : (typeof mood?.block === 'string' ? mood.block : '')
+  if (moodText !== '') {
+    console.log(`luwi-channel: proactive mood ${Array.from(moodText).length} chars`
       + ` (plan ${String(mood.plan?.lead ?? '?')}/${String(mood.plan?.avoid ?? '?')}`
       + `, episodes ${Array.isArray(mood.episodes) ? mood.episodes.length : 0})`)
   }
@@ -13893,7 +14426,7 @@ async function startProactive(ctx, options = {}) {
         ctx,
         controller,
         sessionId,
-        { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, mood?.block ?? ''), via: 'proactive' },
+        { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, moodText), via: 'proactive' },
         { images: [] },
       )
       proactiveRun.startedAt = startedAt
@@ -13973,7 +14506,7 @@ async function startProactive(ctx, options = {}) {
       controller,
       sessionId,
       // `via: 'proactive'` 是给门户的记号: 开场提示词不进门户正文, 但她说的那几句照常投 (2026-11-12 #38)
-      { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, mood?.block ?? '') + handoff, via: 'proactive' },
+      { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, moodText) + handoff, via: 'proactive' },
       { images: [] },
     )
   } catch (error) {

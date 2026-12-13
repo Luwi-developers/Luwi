@@ -16,6 +16,9 @@
 ## 门户前端（`presets/luwi-portal`）
 
 - `client.js` 的 `send` **每一句都 `portalBind`**（`bound` 那道闸已拆）—— 只在第一句写的话, 门户里聊久了回浮标就换场
+- **新开一场的第一句先垫一段「上次会话」**: `send()` 先 `fetch('/lw-recall?fresh=1&exclude=<id>')`（宿主按
+  `blank` 判这是不是第一句）, 拿到就 `blocks.unshift` 一段; 气泡里按 `RECALL_HEAD` / `RECALL_TAIL`
+  **整段剥掉**（与宿主那两句逐字相同）—— 判据 `..\tools\check-recall.mjs` / `check-luwi-portal.mjs`
 - 换的模型 = 新会话的模型: `select()` 成功后 `catalog.refresh()`; 空白场才补默认模型, **非空白场永远不拨**
 - 发送钮三个监听器走 `sendGesture`（轻点 queue / 按住 550 ms steer, 一次按下只投一次）; 草稿只在失败那一刻还回去
 - 语音输入: 录音在页面（16 kHz 单声道 PCM16, 上限 60 s）, 转写在应用; 条 `pointer-events:none`, 抬手挂 `window` 上

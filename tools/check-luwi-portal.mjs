@@ -5417,6 +5417,38 @@ if (minHeight >= 48 && thumbCss && classOnRows && retryCapped && refreshInPlace)
   failures.push(`client.js: 行高 ${String(minHeight)} / 缩略 32 / class / 补拍方式 有一处没接上`)
 }
 
+// ── 上次会话回顾 (2026-12-13) ────────────────────────────────────────────────
+//
+// 新开一场的第一句前面垫着上一场的最近几条 (宿主 `sessionRecallBlock` 拼的), 门户要做两件:
+// 发之前问一句 (宿主按 `blank` 判"这是不是第一句"), 画的时候把那段整段切掉 —— 剥除是纯函数, 这里
+// 抽出来真跑 (与宿主那侧同名函数同一套规则)
+const recallHead = grab(client, /var RECALL_HEAD = '([^']+)'/u)
+const recallTail = grab(client, /var RECALL_TAIL = '([^']+)'/u)
+const stripSource = sliceFunction('stripRecall')
+if (recallHead === null || recallTail === null || stripSource === '') {
+  failures.push('client.js: 缺 RECALL_HEAD / RECALL_TAIL / stripRecall (回顾那两处记号或剥除被删了)')
+} else {
+  let strip = null
+  try {
+    strip = new Function('RECALL_HEAD', 'RECALL_TAIL', `${stripSource}\nreturn stripRecall`)(recallHead, recallTail)
+  } catch (error) {
+    failures.push(`client.js: stripRecall 抽不出来 (${String(error?.message ?? error)})`)
+  }
+  const block = `${recallHead}\n1. [21:04] 他: 今天想早点睡\n${recallTail}`
+  if (strip !== null
+    && strip(`${block}\n\n帮我看着点`) === '帮我看着点'
+    && strip(strip(`${block}\n\n帮我看着点`)) === '帮我看着点'
+    && strip('今天想早点睡') === '今天想早点睡') {
+    notes.push('ok   回顾那一段被整段切掉 (没命中原样回, 剥两遍一样)')
+  } else {
+    failures.push('client.js: stripRecall 切不干净, 或把没有回顾的那句改坏了')
+  }
+}
+expect('回顾: 发送前问宿主一句 (新开一场才有)', client, "'?fresh=1&exclude='")
+expect('回顾: 拿到就垫在最前面 (单独一个 text 块)', client, "blocks.unshift({ type: 'text', text: recall })")
+expect('回顾: 气泡按记号剥 (user 节点那一支)', client, 'splitAttach(stripRecall(textOf(node.content)))')
+expect('回顾: 电脑那一场不问 (手机上的私话不跟过去)', client, 'if (zoneRow && inPeerWorkspaces(zoneRow.cwd)) return Promise.resolve(\'\')')
+
 // ── 读数 ──────────────────────────────────────────────────────────────────────
 
 for (const note of notes) console.log(note)
