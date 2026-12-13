@@ -59,9 +59,9 @@
       "path": "Luwi/docs/rules/真机测试.md",
       "title": "测试设备与真机测试",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 测试设备 + ## 真机测试",
-      "sha256": "43a5069b8306e800998abc5bbea56d1bb0514588ca9c0ba1b13d024d14807ac7",
-      "bytes": 3027,
-      "lines": 36,
+      "sha256": "cb324f09b41d56fc3bb0e14c83837522b8e88120595bf10650c5e34221ecf3ad",
+      "bytes": 3891,
+      "lines": 46,
       "parts": [
         {
           "label": "## 测试设备",
@@ -87,9 +87,9 @@
       "path": "Luwi/docs/rules/界面.md",
       "title": "界面（门户 / 引导 / 设置 / 浮球 / 通知 / 终端 / 图标 / 媒体）",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 界面",
-      "sha256": "aa3e44df25567b537b55db6249993669788a8dd6505cd7475211ec87cc06fcfa",
-      "bytes": 58693,
-      "lines": 455,
+      "sha256": "7fc0cf0c999c1dd0981cf30a5dceb23d0f82e50c1d037d1c1c43790fa0e47a90",
+      "bytes": 59553,
+      "lines": 462,
       "parts": [
         {
           "label": "## 界面",
@@ -320,5 +320,5 @@
       ]
     }
   ],
-  "refreshedAt": "2026-12-13T03:53:50.662Z"
+  "refreshedAt": "2026-12-13T04:49:57.448Z"
 }
