@@ -68,8 +68,8 @@ window.__ModuleLoader__.load({
     /**
      * 这一层自己记住的那一场 (2026-11-08 主人: "下次会话还在这个界面, 可看见之前的对话")
      *
-     * 为什么不靠 dsh 的 mainView: 收起门户时 `hide()` 会开一张新对话 (旧口径), 冷启动时
-     * dsh 恢复的也可能是别的一场 —— 门户要的是"上次我画的那一场", 只有自己记才稳。
+     * 为什么不靠 dsh 的 mainView: 收起门户时 `hide()` 已不再开新对话 (2026-12-12 反掉了旧口径),
+     * 但冷启动时 dsh 恢复的仍可能是别的一场 —— 门户要的是"上次我画的那一场", 只有自己记才稳。
      * 键与开关同一个 origin (`http://127.0.0.1:3080`), WebView 的 localStorage 是持久的
      */
     var SESSION_KEY = 'dsh.luwi.portal.session'
@@ -1767,8 +1767,15 @@ window.__ModuleLoader__.load({
       var workShown = ''
       /** 正在开新对话: 连点只认第一次 */
       var navigating = false
+      /** 用户刚从历史窗点进来的那一场: 发送不再自动新开 (他明确要接着这一场) */
+      var historyPick = false
+      /** 自动新开的那一场: 它的第一条要带时间分隔 (见 [sectionsOf]) */
+      var breakSession = ''
       /** 新建之后这一小段时间不跟账本 —— 桥写不进去时也不至于被拽回旧场 */
       var ledgerHoldUntil = 0
+      /** 人点了历史 / 开始新的对话之后这一小段时间不跟会话表 ——
+       *  切换本身会触发旧场与新场的 list 事件, 让它们把刚清掉的 carried 又抄回来 (2026-12-12) */
+      var listHoldUntil = 0
       /**
        * 账本这一条通道上一拍读到哪一版 (2026-11-10, 方案 `Luwi-门户历史恢复被拽回-方案-2026-11-10.md`)
        *
@@ -2037,6 +2044,8 @@ window.__ModuleLoader__.load({
        * 一次挂载只试一次: 失败时 `newConversation()` 自己会留一句说明, 反复重试只会把提示刷掉
        */
       var autoStartTried = false
+      /** 会话表还没就绪时 `autoStart` 等了几拍 (最多 20 拍 = 5 s, 别在列表没到时开新场) */
+      var autoStartWaits = 0
 
       /** dsh 当前主视图那一场 (与 ui-chat 的 mainBlank 同一个判据) */
       function currentSessionId() {
@@ -2598,33 +2607,58 @@ window.__ModuleLoader__.load({
       /**
        * 换场入口收敛 (2026-11-10, 方案 §3.3): 三个入口不再各写各的
        *
-       * `source`: 'history' | 'new' | 'ledger' | 'list' | 'restore' —— 人点的 ('history' / 'new')
-       * 让 mainView 一起过去, 其余三条只画. 每次切换打一行, 以后一眼定责 (这次排查就卡在
-       * "不知道谁拽的")
+       * `source`: 'history' | 'new' | 'land' | 'back' | 'ledger' | 'list' | 'restore'
+       *
+       * 2026-12-12 分成三组:
+       * - `history` / `new`: 人点的换场 (历史行 / 开始新的对话 / 终端新建) —— 清 `carried`, mainView 一起过去
+       * - `land` / `back`: 自动新开 / 自动落位 / 从终端回来 —— **不清** `carried`, 旧历史留在窗口里往后接
+       * - `ledger` / `list` / `restore`: 只画, 不反向改 dsh
+       *
+       * 每次切换打一行, 以后一眼定责 (这次排查就卡在"不知道谁拽的")
        */
       function switchTo(id, source) {
         if (typeof id !== 'string' || id === '') return false
         console.log('[luwi-portal] switch by=' + source + ' id=' + id)
+        // 人点的换场 (历史 / 开始新的对话) 之后 1.5 s 内不跟会话表: 切换本身会推来
+        // 旧场与新场的 list 事件, 让它们把刚清掉的 carried 又抄回来 (2026-12-12)
+        if (source === 'history' || source === 'new') listHoldUntil = Date.now() + 1500
         if (source === 'history') {
           // 点历史 = 主人自己要看那一场: 换过去就是那一场, 不带上一段 (2026-11-12 #38)
+          historyPick = true
           dropRecord()
           return follow(id, { align: true })
         }
         if (source === 'new') {
-          // 「开新对话」是**唯一**清空门户记录的两条路之一 (另一条是重挂 / 重启应用)
+          // 「开始新的对话」/ 终端新建 = 全新一段, 旧记录也清 (2026-12-12 主人)
+          historyPick = false
           dropRecord()
           return follow(id, { align: true })
+        }
+        if (source === 'land' || source === 'back') {
+          // 自动新开 / 自动落位 / 从终端回来: 抄记录、不清 —— 旧历史还在, 新场第一条带时间分隔
+          historyPick = false
+          carryRecord()
+          var switched = follow(id, { align: true })
+          // 记录刚变过: 同一场的 adopt 可能早退, 这里补一次画 (否则屏上停在空白)
+          renderFlow()
+          return switched
         }
         // 自动换场 (账本 / 会话表): 先把屏上那段抄进记录, 换过去之后接在后面画 ——
         // 于是"上一条历史仍在, 条数 +1", 置后台十分钟回来也不会少
         if (source === 'ledger' || source === 'list') carryRecord()
+        if (source === 'restore') historyPick = false
         // ledger / list / restore: 只画, 不反向改 dsh
         if (source === 'list') {
           // 会话表变了: 与原来那条 `adopt(id)` 行为不变 (只换订阅源, 不走重的 openSession)
           adopt(id)
+          // 同一场的 adopt 会早退, 而 carryRecord 刚把旧那一段接进来: 补画一次
+          renderFlow()
           return chatTarget !== null
         }
-        return follow(id)
+        var drawn = follow(id)
+        // 账本落在同一场时 follow 也会早退: 记录变了要补一次画
+        if (source === 'ledger') renderFlow()
+        return drawn
       }
 
       /**
@@ -2633,13 +2667,23 @@ window.__ModuleLoader__.load({
        * `startSession()` 不带参数时落的是"这个工作区里可复用的空白场", 没有才新建 —— 所以这一下
        * 拿到的必定是一张空对话 (清空的是这一层的视野, 旧会话不删不归档)。
        *
+       * 2026-12-12 两种用法:
+       * - `options.auto = true` (超过时间界限的下一条发送 / 首启): 走 `'land'`, **不清 carried**,
+       *   旧历史留在窗口里; 新场第一条带 `breakBefore`, 由 [sectionsOf] 画一颗时间戳药丸.
+       *   不弹「已开新对话」浮层.
+       * - 不带 auto (历史窗「开始新的对话」/ 终端新建): 仍走 `'new'`, 清记录, 弹浮层.
+       * - `options.thenSend`: 场落定之后把输入框里那一句直接投出去 (自动新开用; 第一次 `send`
+       *   在清空之前就 return 了, 所以草稿还在).
+       *
        * 三个坑都在这里收掉:
        * 1. 它是 `void`: 新场什么时候被选中只能等 (`currentSessionId()` 变了才算数)
        * 2. 账本还指着旧场: 3 s 之后 `pollLedger` 会把界面拽回去 —— 于是当场 `portalBind`
        * 3. 桥写不进去 (没有桥 / 宿主拒了): 再拿 `ledgerHoldUntil` 兜 15 s
        */
-      function newConversation() {
+      function newConversation(options) {
         if (navigating) return
+        var auto = !!(options && options.auto === true)
+        var thenSend = options && typeof options.thenSend === 'string' ? options.thenSend : ''
         var prev = sessionId
         navigating = true
         try {
@@ -2652,6 +2696,11 @@ window.__ModuleLoader__.load({
         }
         var tries = 0
         function look() {
+          // 门户已经收起: 这一场不必再落地 (thenSend 也不会再跑, send 里有 mounted 闸)
+          if (!mounted) {
+            navigating = false
+            return
+          }
           tries += 1
           var id = currentSessionId()
           if (id !== null && bindingOf(id) !== undefined) {
@@ -2672,11 +2721,18 @@ window.__ModuleLoader__.load({
         function land(id) {
           navigating = false
           var same = prev !== null && prev === id
-          // 三件套的第二件: 让 dsh 的 mainView 也搬到这一场 (source 'new' 自带 align)
-          switchTo(id, 'new')
+          // 三件套的第二件: 让 dsh 的 mainView 也搬到这一场 (auto 走 'land': 抄记录、不清)
+          switchTo(id, auto ? 'land' : 'new')
           call('portalBind', id)
           ledgerHoldUntil = Date.now() + 15000
           renderMeta()
+          if (auto) breakSession = id
+          if (thenSend !== '') {
+            // 草稿还在输入框里: 场落定后回到 send 那一趟, 这一句才真的投出去
+            setTimeout(function () { send(thenSend) }, 200)
+            return
+          }
+          if (auto) return
           if (same) {
             showNote('已经是新对话了')
             return
@@ -3344,7 +3400,13 @@ window.__ModuleLoader__.load({
         if (pendingEcho !== null) users.push(pendingEchoItem())
         // 排好之后与门户记录**按时间**合成一条 (落实表 #38): 换场带过来那一段不再盲接在头上
         // (2026-11-14: 主人报的"她的话整组压在我的消息上面"就是那条盲拼接造成的)
-        return mergeTimeline(carried, orderTimeline(users, rows, extras))
+        var live = orderTimeline(users, rows, extras)
+        // 2026-12-12: 自动新开的那一场, 第一条带一个强制分段记号 —— [sectionsOf] 看见它就在那里
+        // 另起一段, 药丸就是这一条的时间; 旧历史还在 carried 里, 一条都不会少
+        if (live.length > 0 && typeof sessionId === 'string' && sessionId === breakSession) {
+          live[0].breakBefore = true
+        }
+        return mergeTimeline(carried, live)
       }
 
       /**
@@ -3513,22 +3575,63 @@ window.__ModuleLoader__.load({
        * 只会把提示刷掉。`sessionId` 已经有值就一个字节都不动 —— 那是"回来接着聊", 不是新开一场;
        * `restore()` 恢复的那一场也算有值
        *
+       * 2026-12-12 两条收紧:
+       * 1. 会话表还没 `ready` 时先等 (250 ms × 20), 别在列表没到、历史明明还在时开新场;
+       * 2. 等到了也先看 [recentSessionId] —— 有最近一场就恢复它, 一场都没有才开第一场
+       *
        * 2026-11-13: 空的这一支**先落工作区再开** —— 首启 (`pm clear` 之后) 工作区列表可能是空的,
        * 那时 `startSession()` 会抛, 与其等它抛, 不如先把默认工作区备好再进去 (见 [landInDefaultWorkspace])
        */
       function autoStart() {
+        if (!mounted) return
         if (autoStartTried) return
+        var snapshot = sessionsSnapshot()
+        var ready = snapshot !== null && snapshot !== undefined && snapshot.phase === 'ready'
+        if (!ready && autoStartWaits < 20) {
+          autoStartWaits += 1
+          setTimeout(autoStart, 250)
+          return
+        }
         autoStartTried = true
         if (typeof sessionId === 'string' && sessionId !== '') return
+        var recent = recentSessionId(snapshot, terminalRoot())
+        if (recent !== null) {
+          switchTo(recent, 'restore')
+          return
+        }
         if (currentWorkspaceId() === '') {
           landInDefaultWorkspace('start')
           return
         }
-        newConversation()
+        // 首启第一场: 走 auto 分支 (不清 carried, 不弹「已开新对话」)
+        newConversation({ auto: true })
       }
 
       /**
-       * 段落切分: 相邻两条隔 30 分钟以上, 或者跨了一天, 就另起一段
+       * 这一场是不是"隔得太久, 该另起一段了" (纯函数, 判据 `check-luwi-portal` 真跑)
+       *
+       * 2026-12-12 主人: "门户允许开新对话，即超过某个界限就自动开新对话" —— 界限复用
+       * [SECTION_GAP_MS] (30 分钟, 与时间戳分段同一个数). 三条不新开:
+       *
+       * - 空白场 (`blank === true`): 复用那张草稿, 别为它再开一张
+       * - 没有 `updatedAt` (刚建出来 / 列表还没到): 判不出就不动
+       * - 用户在历史窗挑的旧场由调用方用 `historyPick` 挡住, 不在这个纯函数里
+       *
+       * @param {object|undefined} summary 当前场的摘要 (`sessions.list` 的快照)
+       * @param {number} now 现在
+       * @returns {boolean} 超过界限就 true
+       */
+      function staleSession(summary, now) {
+        if (!summary || summary.blank === true) return false
+        var at = Number(summary.updatedAt) || 0
+        if (at <= 0) return false
+        return now - at > SECTION_GAP_MS
+      }
+
+      /**
+       * 段落切分: 相邻两条隔 30 分钟以上, 或者跨了一天, 就另起一段;
+       * **自动新开那一场的第一条带 `breakBefore`, 也强制另起一段** (2026-12-12) ——
+       * 这样的话药丸一定落在新旧两段之间, 不必等两条消息真的隔到 30 分钟
        *
        * 时间读不到 (0 / 缺字段) 的那条不参与比较, 只跟着上一段走 —— 拿 1970 去比会切出一堆段
        */
@@ -3540,7 +3643,8 @@ window.__ModuleLoader__.load({
           var item = items[i]
           var time = Number(item.time)
           var known = isFinite(time) && time > 0
-          var fresh = current === null
+          var force = item.breakBefore === true
+          var fresh = current === null || force
             || (known && last > 0 && time - last > SECTION_GAP_MS)
             || (known && last > 0 && dayKey(time) !== dayKey(last))
           if (fresh) {
@@ -3913,6 +4017,43 @@ window.__ModuleLoader__.load({
        */
 
       /**
+       * 快照里最近动过的那一场 (纯函数, 判据 `check-luwi-portal.mjs` 抽出来真跑)
+       *
+       * 2026-12-12: `restore()` / `autoStart()` 在 `SESSION_KEY` 与 dsh 当前场都读不到时用它 ——
+       * 以前直接开新对话, 而历史明明还在列表里。三条:
+       *
+       * - 电脑那几场 (`underShadow`) 不参与, 与历史窗同一道闸
+       * - 有说过话的 (`blank !== true`) 优先; 只有空白场时才退回最近那张草稿
+       * - `updatedAt` 读不到 (0) 的排在有时间的后面; 一场都没有回 `null`
+       *
+       * @param {object} snapshot `ctx.sessions.list.getSnapshot()` (只有 `byId` 被用到)
+       * @param {string} root 影子根 (空串 = 不过滤电脑场)
+       * @returns {string|null} 那一场的 id, 没有就是 null
+       */
+      function recentSessionId(snapshot, root) {
+        var byId = snapshot && typeof snapshot === 'object' && snapshot.byId ? snapshot.byId : {}
+        var ids = Object.keys(byId)
+        var best = null
+        var bestBlank = null
+        for (var i = 0; i < ids.length; i += 1) {
+          var summary = byId[ids[i]]
+          if (!summary || typeof summary !== 'object') continue
+          var id = typeof summary.id === 'string' && summary.id !== '' ? summary.id : String(ids[i])
+          if (typeof root === 'string' && root !== '' && underShadow(summary.cwd, root)) continue
+          var at = Number(summary.updatedAt) || 0
+          var one = { id: id, at: at }
+          if (summary.blank === true) {
+            if (bestBlank === null || at > bestBlank.at) bestBlank = one
+          } else if (best === null || at > best.at) {
+            best = one
+          }
+        }
+        if (best !== null) return best.id
+        if (bestBlank !== null) return bestBlank.id
+        return null
+      }
+
+      /**
        * 快照 → 那一列历史 (纯函数, 判据 `check-luwi-portal.mjs` 抽出来真跑)
        *
        * 四条口径:
@@ -4178,7 +4319,7 @@ window.__ModuleLoader__.load({
        *
        * `openWorkspace` 自己会复用 / 新建一张空白草稿并把它挂到 dsh 的 mainView 上, 所以这里
        * 只等 `currentSessionId()` 落到那一场 (与 [newConversation] 同一套 150 ms × 24 次);
-       * 落到就 `switchTo(id, 'new')` + `portalBind` + 15 s 不跟账本 —— 三件都做完, 下一句话
+       * 落到就 `switchTo(id, 'land')` + `portalBind` + 15 s 不跟账本 —— 三件都做完, 下一句话
        * 才发得出去、才不会被账本拽走。打不开只留一句话, **不弹任何窗**
        */
       function enterWorkspace(workspaceId) {
@@ -4214,8 +4355,8 @@ window.__ModuleLoader__.load({
         }
         function landIn(id) {
           entering = false
-          // 自动落位这一条也要让 dsh 的 mainView 一起过去 (source 'new' 自带 align)
-          switchTo(id, 'new')
+          // 自动落位这一条也要让 dsh 的 mainView 一起过去 (source 'land' 自带 align, 且不清 carried)
+          switchTo(id, 'land')
           call('portalBind', id)
           ledgerHoldUntil = Date.now() + 15000
           renderMeta()
@@ -8425,7 +8566,11 @@ window.__ModuleLoader__.load({
        * 什么都没发出去、过一会自己恢复原状"
        */
       function send(mode) {
+        // 挂载被收起之后 thenSend 可能还会到点: 没有 DOM 就什么都不做 (2026-12-12)
+        if (!mounted) return
         if (sending) return
+        // 正在开新场 (自动 / 终端): 这一趟由那一边的 thenSend 再进来, 别在这里再投一次
+        if (navigating) return
         var text = String(els.input.value || '').trim()
         if (sessionId === null) {
           // 以前这里是直接 return: 发送钮看着是能点的, 点了什么都不发生, 用户以为坏了
@@ -8463,6 +8608,20 @@ window.__ModuleLoader__.load({
           // 这一场还没挂上 (dsh 的 retain 有延迟 / 这一场已经不在当前工作区里): 说一句, 不静默吞掉
           console.log('[luwi-portal] send skipped: no binding for ' + sessionId)
           showNote('这一场还没挂上, 等一下再发', true)
+          return
+        }
+        // 2026-12-12: 隔得太久就另起一场 —— 旧历史留在窗口里 (source 'land' 抄记录), 新场第一条
+        // 带 breakBefore, [sectionsOf] 会画一颗时间戳药丸. **历史窗挑的旧场不自动新开**
+        // (historyPick: 他明确要接着那一场). 这一句还没清空, 新场落定后由 thenSend 再进来一次.
+        // 放在 binding 闸之后: 这一场还没挂上时先按原样说"等一下再发", 不拿一张没画出来的
+        // 历史去换新场
+        if (!terminalMode && !historyPick
+          && staleSession(summaryOf(sessionId), Date.now())) {
+          console.log('[luwi-portal] auto-new: this conversation has been idle past ' + String(SECTION_GAP_MS) + 'ms')
+          newConversation({
+            auto: true,
+            thenSend: typeof mode === 'string' && mode !== '' ? mode : 'queue',
+          })
           return
         }
         var session = binding.session
@@ -8991,7 +9150,7 @@ window.__ModuleLoader__.load({
         function look() {
           // 这中间又点进终端了: 别再抢回来 (那是人的选择)
           if (terminalMode) return
-          var drawn = switchTo(id, 'history')
+          var drawn = switchTo(id, 'back')
           var main = currentSessionId()
           // 判据不能只看 `switchTo` 的返回值 (那只是"画得上"): mainView 还留在电脑那一场时
           // 会话表再推一版就会把门户拽回去, 所以继续补拍
@@ -9310,6 +9469,8 @@ window.__ModuleLoader__.load({
           }
           function land(id) {
             navigating = false
+            // 2026-12-12 主人: "终端新建应视为一次全新的门户对话" —— 仍走 'new', 清掉 carried;
+            // 退出终端时 [terminalRestore] 走 'back', 只抄记录、不再清第二次
             switchTo(id, 'new')
             ledgerHoldUntil = Date.now() + 15000
             renderMeta()
@@ -10262,8 +10423,8 @@ window.__ModuleLoader__.load({
           call('portalTerminalVisible', false)
           // 后面那层 dsh 也别停在电脑那一场 (没有门户这层皮, 那一场看着就是"我的对话")
           // **只切工作区**: 退出终端时 mainView 在影子工作区, 那儿的场 `openSession` 一个都留不住
-          // (`sessions.retain` 只认当前工作区), 而 `hide()` 刚在那儿开的空场也会跟着被换掉;
-          // 换不过去就算了, 下次进终端 / 挂载会重新落 (尽力而为, 不给卸挂添一条会抛的路)
+          // (`sessions.retain` 只认当前工作区); 换不过去就算了, 下次进终端 / 挂载会重新落
+          // (尽力而为, 不给卸挂添一条会抛的路)
           if (isTerminalSession(currentSessionId())) {
             var home = currentWorkspaceId()
             if (home !== '') {
@@ -10291,8 +10452,12 @@ window.__ModuleLoader__.load({
         }
         // 撤掉之后 DOM 是新的: 记着的那个高度不再对应当前那一层, 挂载时由 `portalIme` 重新问
         imePx = 0
-        // 同理, 内容签名也要作废 —— 否则重挂之后同样的内容会被判成"画过了", 流一直是空的
+        // 同理, 内容签名与增量渲染那本账也要作废 —— 否则重挂之后同样的内容会被判成"画过了",
+        // 而 `flowRows` 还是旧 DOM 的那一份, [renderFlow] 会以为前缀都在、一个节点都不补, 流一直是空的
         flowSig = null
+        flowRows = []
+        flowMode = ''
+        flowWhy = ''
         call('portalVisible', false)
         // 收门户: 撤队 + 清定时器, 回来**不补播** (过时的话比不说更糟)
         clearOut('the portal was closed')
@@ -10311,6 +10476,9 @@ window.__ModuleLoader__.load({
         if (undoTimer !== null) clearTimeout(undoTimer)
         undoTimer = null
         closeMenu()
+        // 抽屉的开合状态也归零: 收起时它可能正开着 (从「回到后台」那一行按下去的),
+        // 不归零的话重挂回来第一眼就是那张「更多」抽屉, 而不是对话 (2026-12-12)
+        drawer = ''
         closeStickerPanel()
         closeFileMenu()
         closePreview()
@@ -10363,21 +10531,20 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 收起门户, 并落进 dsh 的**新对话界面** (2026-11-08 主人: "返回 dsh 时改成进入 dsh 的新对话界面")
+       * 收起门户 —— **不再开新对话** (2026-12-12 主人: "hide()：不再开新对话")
        *
-       * 原生界面一直在下面等着, 但收起来要落到"能直接说话"的那一屏, 而不是落回门户刚刚映射的
-       * 那一场 (那一场门户已经画过一遍, 收起来再看一次没有意义)。`startSession()` 不带参数时由
-       * dsh 自己决定工作区并复用已有的空白草稿 —— 这里的"新"是"一张空对话", 不是每收一次就多
-       * 一场空会话 (见 `ui-workspace` 的 `StartSessionOptions`)
+       * 2026-11-08 的口径是"收起门户就落进 dsh 的新对话界面"; 现在反过来: 原生界面在下面等着,
+       * 收起来看到的应当还是门户刚刚画的那一场 (历史一段不少)。
        *
-       * 开不出来 (工作区还没选 / 宿主拒了) 就照旧落回原来那一场: 收起门户这件事本身不该失败
+       * 做法是**先把 dsh 的 mainView 对齐到门户这一场** (`follow(..., {align:true})` 会写
+       * `dsh.sessions.current`), 再收起覆盖层; 没有场 (`back === ''`) 就什么都不做, 不再用
+       * "开一张空白"兜底。`openSession` 抛错时 [follow] 会自己 `openBallWorkspace`, 只开门不开新场
        */
       function hide() {
-        try {
-          ctx.uiWorkspace.startSession()
-        } catch (_cannotStart) {
-          // 落回原来那一场, 门户该收还是收
-        }
+        var back = terminalMode
+          ? (terminalReturn && typeof terminalReturn.id === 'string' ? terminalReturn.id : '')
+          : (typeof sessionId === 'string' ? sessionId : '')
+        if (back !== '') follow(back, { align: true })
         writeSwitch('off')
         unmount()
       }
@@ -10385,8 +10552,9 @@ window.__ModuleLoader__.load({
       /**
        * 挂载时先回到"上次画的那一场" (2026-11-08 主人: "下次会话还在这个界面, 可看见之前的对话")
        *
-       * 记忆里那一场还在 (binding 拿得到) 就用它; 不在就清掉记忆、落回 dsh 当前那一场 —— 于是
-       * "换一场"只剩点左上角那一条路。打开是异步的: binding 有了不代表快照到了, 于是再补几次
+       * 记忆里那一场还在 (binding 拿得到) 就用它; 不在就清掉记忆、落回 dsh 当前那一场; 两个都
+       * 读不到时 2026-12-12 起先找 [recentSessionId], 都不行才交给 [autoStart] 开第一场 ——
+       * 于是"换一场"只剩点左上角那一条路。打开是异步的: binding 有了不代表快照到了, 于是再补几次
        * `adopt` (它在 `chatTarget` 还在时直接返回, 重试不会抖)
        */
       function restore() {
@@ -10412,6 +10580,7 @@ window.__ModuleLoader__.load({
             forgetSession()
           }
         }
+        if (target === null) target = recentSessionId(sessionsSnapshot(), terminalRoot())
         if (target !== null) switchTo(target, 'restore')
         else adopt(null)
         var tries = 0
@@ -10467,10 +10636,27 @@ window.__ModuleLoader__.load({
         try {
           listUnsub = ctx.sessions.list.subscribe(function () {
             var id = currentSessionId()
+            // 人刚点了历史 / 开始新的对话: 切换本身会推来旧场与新场的 list 事件, 这一小段不跟,
+            // 否则旧屏会被 carryRecord 又抄回 carried, 刚 dropRecord 的那一下等于白做 (2026-12-12)
+            if (Date.now() < listHoldUntil) return
             // 两扇门互不串 (2026-11-21): dsh 的 mainView 换到"另一种场"时不跟 —— 终端里只跟电脑那几场
             // (否则 mainView 还在手机那一场时会把终端甩出来), 普通门户也不跟电脑那几场 (否则返回门户
             // 会被再拽回电脑那一场, 那层界面已经没了, 人没有出口)
             var sameKind = isTerminalSession(id) === terminalMode
+            // 2026-12-12: dsh 自己开出来的空白草稿不把门户从历史会话上拽走 ——
+            // 页面重载 / dsh 侧新建之后 `currentSessionId()` 会先落到一张空场,
+            // 跟过去就正好是"进前台看到一张新对话" (主人报的那一条)
+            var summary = summaryOf(id)
+            var blank = summary && summary.blank === true
+            if (blank && sessionId !== null) return
+            // 2026-12-12: 列表晚到时先捞回最近一场, 别让 autoStart 在这一拍开新对话
+            if (id === null && sessionId === null) {
+              var recent = recentSessionId(sessionsSnapshot(), terminalRoot())
+              if (recent !== null) {
+                switchTo(recent, 'restore')
+                return
+              }
+            }
             if (id !== sessionId && sameKind) switchTo(id, 'list')
             else {
               renderModel()
@@ -10725,10 +10911,3 @@ window.__ModuleLoader__.load({
     return module.exports
   },
 })
-
-
-
-
-
-
-

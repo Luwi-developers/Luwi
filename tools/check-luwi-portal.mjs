@@ -239,7 +239,8 @@ if (client.includes('Number(outLines[s].at) >= lastUserTime) spoke = true')
 // 2026-11-14: 排好的那一串**不再** `appendRecord` 盲接在记录前面 —— 与门户记录按时间合并
 // (`mergeTimeline`)。盲拼接会把"冷启 / 换场那一拍只有她的行"那半截线冻进记录里, 之后她的行整组压在
 // 自己的消息上面 (主人 2026-11-14 截图)
-if (client.includes('return mergeTimeline(carried, orderTimeline(users, rows, extras))')
+if (client.includes('var live = orderTimeline(users, rows, extras)')
+  && client.includes('return mergeTimeline(carried, live)')
   && !client.includes('sortAt') && !client.includes('sortFloor')) {
   notes.push('ok   排序走 orderTimeline 按轮排, 再与门户记录按时间合并 (旧的 sortAt / running max 已拆)')
 } else {
@@ -1432,7 +1433,8 @@ expect('client.js', client, 'function echoItemOf')
 expect('client.js', client, 'function appendRecord')
 expect('client.js', client, 'function mergeTimeline')
 expect('client.js', client, 'function dropRecord')
-expect('client.js', client, 'mergeTimeline(carried, orderTimeline(')
+expect('client.js', client, 'var live = orderTimeline(users, rows, extras)')
+expect('client.js', client, 'mergeTimeline(carried, live)')
 // **不换场**: 那一场只当一条数据源 (portalOut 认的是 `lw/out/<会话>.jsonl`), 屏上换场那一条不许有
 // (只看 `switchTo(...)` 的调用, `source.via === 'proactive'` 那个记号不在此列)
 if (/switchTo\([^)]*'proactive'/u.test(client) || client.includes('switchTo(run.session')) {
@@ -1616,6 +1618,160 @@ const dropDefined = /function dropRecord\(\) \{[\s\S]*?carried = \[\]/u.test(cli
 const dropCalls = (switchWithRecord.match(/dropRecord\(\)/gu) ?? []).length
 if (dropDefined && dropCalls === 2) notes.push('ok   门户记录只在两处清空 (「开新对话」与点历史)')
 else failures.push(`client.js: 清门户记录的地方不对 (定义=${String(dropDefined)} 调用=${String(dropCalls)})`)
+
+// 2026-12-12: unmount 只清 flowSig 不够 —— flowRows / flowMode 还是旧 DOM 那一份, 重挂之后
+// renderFlow 会以为前缀都在、一个节点都不补, 屏上一直是空的 (真机 hide→show 踩到)
+const unmountFlowSource = takeFunction('unmount')
+if (unmountFlowSource.includes('flowSig = null')
+  && unmountFlowSource.includes('flowRows = []')
+  && unmountFlowSource.includes("flowMode = ''")
+  && unmountFlowSource.includes("flowWhy = ''")) {
+  notes.push('ok   unmount: 流的增量账 (flowSig / flowRows / flowMode / flowWhy) 一起清, 重挂不空白')
+} else {
+  failures.push('client.js: unmount 没清 flowRows / flowMode —— 收起再张时流会一直是空的')
+}
+if (switchWithRecord.includes('carryRecord()') && switchWithRecord.includes('renderFlow()')) {
+  notes.push('ok   switchTo: 抄完记录补一次 renderFlow (同一场的 adopt 早退也能画出来)')
+} else {
+  failures.push('client.js: switchTo 抄了记录却没补画 —— ledger/list 落在同一场时屏上会空白')
+}
+// 2026-12-12: dsh 自己开出来的空白草稿不拽走门户; 人点历史 / 开始新的对话之后 1.5 s 不跟会话表,
+// 否则切换本身推来的 list 事件会把刚 dropRecord 的 carried 又抄回来 (真机 history 点回旧场踩到)
+if (client.includes('blank && sessionId !== null')
+  && client.includes('Date.now() < listHoldUntil')
+  && client.includes("source === 'history' || source === 'new'")) {
+  notes.push('ok   空白草稿不拽走门户 / 人点换场后 1.5 s 不跟 list (history 不再被旧记录污染)')
+} else {
+  failures.push('client.js: 空白草稿会拽走门户, 或 history 之后 list 又把 carried 抄回来')
+}
+
+// ── 十四·二、2026-12-12: 自动新开 / 时间戳分隔 / hide 不再开新 ────────────────
+//
+// 主人: "hide()：不再开新对话。门户允许开新对话，即超过某个界限就自动开新对话用时间戳在对话窗口
+// 分隔开。当用户在历史窗口界面开新对话是才清空"
+//
+// 这一段钉四件:
+// ① hide 只对齐 mainView, 不调 startSession
+// ② 自动新开 (land) 抄记录、不清; 人点的 new 才清
+// ③ 下一条发送超过 SECTION_GAP_MS 时走 newConversation({auto,thenSend}), 历史窗挑的旧场不触发
+// ④ 自动新开那一场的第一条带 breakBefore, sectionsOf 强制另起一段 (时间戳药丸)
+
+const hideSource = takeFunction('hide')
+if (hideSource !== ''
+  && hideSource.includes('follow(back, { align: true })')
+  && !hideSource.includes('startSession')) {
+  notes.push('ok   hide: 收起门户只对齐 mainView, 不再 startSession (不开新对话)')
+} else {
+  failures.push('client.js: hide 还在开新对话, 或没有先把 mainView 对齐到门户这一场')
+}
+
+const landAt = switchWithRecord.indexOf("source === 'land' || source === 'back'")
+const landBranch = landAt < 0
+  ? ''
+  : switchWithRecord.slice(landAt, switchWithRecord.indexOf("if (source === 'ledger'", landAt))
+if (landBranch.includes('carryRecord()') && !landBranch.includes('dropRecord()')) {
+  notes.push('ok   switchTo: land / back 只抄记录、不清 (自动新开与终端返回都保留历史)')
+} else {
+  failures.push('client.js: switchTo 的 land / back 会清记录 —— 自动新开时旧历史会没')
+}
+
+const terminalNewSource = takeFunction('terminalNew')
+if (terminalNewSource.includes("switchTo(id, 'new')")) {
+  notes.push("ok   terminalNew: 仍走 'new' (终端新建 = 全新的门户对话, 按上一轮口径清记录)")
+} else {
+  failures.push("client.js: terminalNew 没走 'new' —— 终端新建的清空口径漂了")
+}
+
+const sendAutoSource = takeFunction('send')
+const sendBindingAt = sendAutoSource.indexOf('var binding = bindingOf(sessionId)')
+const sendStaleAt = sendAutoSource.indexOf('staleSession(')
+if (sendStaleAt > sendBindingAt && sendBindingAt >= 0
+  && sendAutoSource.includes('historyPick')
+  && sendAutoSource.includes('newConversation({') && sendAutoSource.includes('auto: true')
+  && sendAutoSource.includes('thenSend')) {
+  notes.push('ok   send: 超过界限自动新开 (binding 闸之后; staleSession + historyPick + thenSend)')
+} else {
+  failures.push('client.js: send 没有按时间自动新开 / 少了 historyPick 闸 / 在 binding 闸之前就换场')
+}
+
+const nodesSource = takeFunction('nodesOf')
+if (nodesSource.includes('sessionId === breakSession') && nodesSource.includes('breakBefore = true')) {
+  notes.push('ok   nodesOf: 自动新开那一场的第一条带 breakBefore')
+} else {
+  failures.push('client.js: nodesOf 没给自动新开那一场打 breakBefore (时间戳药丸不会出现)')
+}
+
+const sectionsSource = takeFunction('sectionsOf')
+if (sectionsSource.includes('item.breakBefore === true')) {
+  notes.push('ok   sectionsOf: breakBefore 强制另起一段')
+} else {
+  failures.push('client.js: sectionsOf 没认 breakBefore —— 自动新开不会画时间戳药丸')
+}
+
+const newConversationSource = takeFunction('newConversation')
+if (newConversationSource.includes("auto ? 'land' : 'new'")
+  && newConversationSource.includes('breakSession = id')
+  && newConversationSource.includes('thenSend')) {
+  notes.push('ok   newConversation: auto 走 land + breakSession + thenSend')
+} else {
+  failures.push('client.js: newConversation 的 auto / thenSend 两条腿不完整')
+}
+
+const autoStartSource = takeFunction('autoStart')
+if (autoStartSource.includes('recentSessionId(') && autoStartSource.includes('autoStartWaits')
+  && autoStartSource.includes('newConversation({ auto: true })')) {
+  notes.push('ok   autoStart: 先等列表就绪、再恢复最近一场, 最后才开第一场')
+} else {
+  failures.push('client.js: autoStart 还会在列表没到 / 有历史时直接开新场')
+}
+
+const staleSource = takeFunction('staleSession')
+if (staleSource === '') {
+  failures.push('client.js: 抽不出 staleSession (自动新开的判据不见了)')
+} else {
+  const minute = 60 * 1000
+  const gapMs = 30 * minute
+  const staleSession = new Function('SECTION_GAP_MS', `${staleSource}\nreturn staleSession`)(gapMs)
+  const now = 1_000_000_000
+  const cases = [
+    ['空白场不新开', { blank: true, updatedAt: now - 60 * minute }, false],
+    ['没有时间不新开', { blank: false, updatedAt: 0 }, false],
+    ['恰好 30 分钟不新开', { blank: false, updatedAt: now - gapMs }, false],
+    ['超过 30 分钟才新开', { blank: false, updatedAt: now - gapMs - 1 }, true],
+  ]
+  for (const [label, summary, want] of cases) {
+    if (staleSession(summary, now) === want) notes.push(`ok   staleSession: ${label}`)
+    else failures.push(`staleSession: ${label} 判错了`)
+  }
+}
+
+const recentSource = takeFunction('recentSessionId')
+if (recentSource === '') {
+  failures.push('client.js: 抽不出 recentSessionId (恢复最近一场的兜底不见了)')
+} else {
+  const underShadowStub = (cwd, root) => String(cwd || '').startsWith(root)
+  const recentSessionId = new Function('underShadow', `${recentSource}\nreturn recentSessionId`)(underShadowStub)
+  const root = '/data/peer/'
+  const mixed = {
+    byId: {
+      old: { id: 'old', updatedAt: 100 },
+      latest: { id: 'latest', updatedAt: 300 },
+      blankNew: { id: 'blankNew', updatedAt: 400, blank: true },
+      peer: { id: 'peer', updatedAt: 500, cwd: root + 'pc' },
+    },
+  }
+  if (recentSessionId(mixed, root) === 'latest') {
+    notes.push('ok   recentSessionId: 非电脑场里挑最近说过话那一场')
+  } else {
+    failures.push('client.js: recentSessionId 挑错了 (应优先非空白、非电脑场)')
+  }
+  const onlyBlank = { byId: { b1: { id: 'b1', updatedAt: 10, blank: true }, b2: { id: 'b2', updatedAt: 20, blank: true } } }
+  if (recentSessionId(onlyBlank, root) === 'b2') notes.push('ok   recentSessionId: 只有空白场时退回最近那张草稿')
+  else failures.push('client.js: recentSessionId 在只有空白场时挑错了')
+  const onlyPeer = { byId: { p: { id: 'p', updatedAt: 99, cwd: root + 'pc' } } }
+  if (recentSessionId(onlyPeer, root) === null) notes.push('ok   recentSessionId: 只有电脑场时回 null (不把终端场当门户场)')
+  else failures.push('client.js: recentSessionId 把电脑场当成了门户场')
+}
 // ── 十五、长按文件出菜单: 复制路径 / 用其它应用打开 (2026-11-13, 落实表 #41) ──────
 //
 // 主人: "在前台里, 如果有文件, 比如 doc/ppt/jpg 等, 允许长按出菜单, 可选复制路径, 用其它应用打开"
@@ -3600,7 +3756,7 @@ if (refsSource === '' || bubbleSource === '') {
   if (restoreSource === '') fail('client.js: 抽不出 terminalRestore')
   else {
     expectOrder('terminalRestore: 没记返回点就回门户那个默认工作区', restoreSource, "if (id === '')", "landInDefaultWorkspace('back')")
-    expectOrder('terminalRestore: 有返回点就换回那一场', restoreSource, "landInDefaultWorkspace('back')", "switchTo(id, 'history')")
+    expectOrder('terminalRestore: 有返回点就换回那一场', restoreSource, "landInDefaultWorkspace('back')", "switchTo(id, 'back')")
     if (restoreSource.includes('ledgerHoldUntil = Date.now() + 15000')) {
       note('terminalRestore: 真换了场才 15 s 不跟账本 (球那边说话也不把人拽走)')
     } else {
@@ -5271,10 +5427,3 @@ if (failures.length > 0) {
   process.exit(1)
 }
 console.log(`\ncheck-luwi-portal: 全部通过 (${String(notes.length)} 条)`)
-
-
-
-
-
-
-

@@ -5,7 +5,8 @@
  * 地方拿不到。这里**从源码里把它们原样截出来** (不是抄一份) 再跑用例: 抄一份就成了第二份实现,
  * 源码改了测试还绿, 那比没有测试更糟
  *
- * 四条: 段内 5 分钟不切 / 隔 40 分钟切 / 跨午夜切 / 时间缺失不切
+ * 五条: 段内 5 分钟不切 / 隔 40 分钟切 / 跨午夜切 / 时间缺失不切 /
+ *       `breakBefore` 强制另起一段 (2026-12-12: 自动新开那一场的第一条)
  *
  * usage: node tools/check-portal-sections.mjs
  */
@@ -71,12 +72,17 @@ try {
 if (api !== undefined) {
   const now = Date.now()
   const minute = 60 * 1000
+  // 分段用例固定在当天中午: 用 Date.now() 的话 00:00 附近跑, "隔 5 分钟" 会跨午夜,
+  // 被跨日那条规则切段, 判据自己变成假红 (2026-12-13 00:02 踩到)
+  const noon = new Date()
+  noon.setHours(12, 0, 0, 0)
+  const anchor = noon.getTime()
 
-  const near = [{ time: now - 5 * minute }, { time: now }]
+  const near = [{ time: anchor - 5 * minute }, { time: anchor }]
   if (api.sectionsOf(near).length === 1) notes.push('ok   段内隔 5 分钟不切')
   else failures.push('sectionsOf: 5 分钟的间隔被切成了两段')
 
-  const far = [{ time: now - 40 * minute }, { time: now }]
+  const far = [{ time: anchor - 40 * minute }, { time: anchor }]
   if (api.sectionsOf(far).length === 2) notes.push('ok   隔 40 分钟另起一段')
   else failures.push('sectionsOf: 40 分钟的间隔没有分段')
 
@@ -87,9 +93,17 @@ if (api !== undefined) {
   if (api.sectionsOf(across).length === 2) notes.push('ok   跨午夜另起一段')
   else failures.push('sectionsOf: 跨午夜没有分段')
 
-  const unknown = [{ time: 0 }, { time: 0 }, { time: now }]
+  const unknown = [{ time: 0 }, { time: 0 }, { time: anchor }]
   if (api.sectionsOf(unknown).length === 1) notes.push('ok   时间缺失不参与切段')
   else failures.push('sectionsOf: 时间缺失把段落切乱了')
+
+  const forced = [{ time: anchor - 5 * minute }, { time: anchor, breakBefore: true }]
+  const forcedSections = api.sectionsOf(forced)
+  if (forcedSections.length === 2 && forcedSections[1].time === anchor) {
+    notes.push('ok   breakBefore 在 5 分钟间隔上也强制另起一段 (自动新开那一场的第一条)')
+  } else {
+    failures.push('sectionsOf: breakBefore 没有强制另起一段 (自动新开的时间戳药丸不会出现)')
+  }
 
   const today = api.stamp(now)
   if (/^今天 \d\d:\d\d$/.test(today)) notes.push(`ok   stamp 今天 (${today})`)

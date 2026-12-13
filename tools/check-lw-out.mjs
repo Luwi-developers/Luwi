@@ -542,9 +542,12 @@ check('先推进水位再判要不要弹 (前台画过的那几句不许切出�
     && drainBody.indexOf('marks[id] = page.max') < drainBody.indexOf('wants(importance)'), drainBody.slice(0, 200))
 check('一句一条: id 由会话与 seq 合成, 落在 0x4C57 那一段 (不撞常驻 1 / 工具 2)',
   /fun sayId\(session: String, seq: Int\): Int =/.test(lwNotify) && /0x4C570000/.test(lwNotify))
-check('点通知落到那一场 (EXTRA_OPEN_SESSION, 不带给"此刻那一场"让路的 LIVE 记号)',
-  /putExtra\(OverlayService\.EXTRA_OPEN_SESSION, session\)/.test(lwNotify)
-    && !/putExtra\(OverlayService\.EXTRA_OPEN_LIVE/.test(lwNotify))
+check('她的话点通知只把应用推到前台 (intent 不带会话 extra)',
+  !/EXTRA_OPEN_SESSION|EXTRA_OPEN_LIVE/.test(lwNotify)
+    && /FLAG_ACTIVITY_CLEAR_TOP/.test(lwNotify))
+const ballNotification = bodyOf(overlay, 'private fun notification(')
+check('球常驻通知也只推前台 (content intent 不带会话 / LIVE)',
+  ballNotification !== '' && !/EXTRA_OPEN_SESSION|EXTRA_OPEN_LIVE/.test(ballNotification))
 check('她的话与工具通知两条渠道分开 (一个开关不该连带另一个)',
   /const val SPEECH_CHANNEL_ID = "lw-say"/.test(lwNotify)
     && /NotificationChannel\(\s*\n\s*SPEECH_CHANNEL_ID/.test(lwNotify))

@@ -17,19 +17,27 @@ nextTask + router 的 checks) 摆在同一屏上
    (球菜单下的是原生清单, 那一行还在)。
    开新对话走历史窗底部的「开始新的对话」(`startFromHistory`) 与首启的 `autoStart()`, 路径仍是
    `newConversation()`: `startSession()` → 轮询 `currentSessionId()` 每 150 ms 最多 24 次 →
-   `adopt` + **`portalBind`**(不写账会被 3 s 之后的 `pollLedger` 拽回旧场) + 8 s 的「已开新对话」读数。
+   `adopt` + **`portalBind`**(不写账会被 3 s 之后的 `pollLedger` 拽回旧场) + 8 s 的「已开新对话」读数.
+   **2026-12-12**: 自动新开 (`auto: true`) 走 `'land'`、不清 `carried`、不弹读数; 下一条发送距上次消息
+   超过 30 分钟时由 [send] 调它, 旧历史留在窗口里
    旧会话不删不归档, 只是这一层不再画它。
    **那颗读数是一层浮层** (`position:absolute`, `z-index:2`, `pointer-events:none`, `top` 按头栏高度写):
    出现与收起都不改 `#lwp-flow` 的高度, 中间的图文不跟着下移再弹回来。
    **这里没有「撤销」**: 上一场在切走后会被 dsh 卸载, 回来要重新 `openSession`, 而 `sessions.retain`
    只认当前工作区里还挂着的会话 —— 真机实测一律 `unknown session`, 异步重试 3.2 s 也救不回来。
    摆一颗按下去只回一句「打不开了」的按钮比没有更糟, 所以那一格只留读数
-3. **30 分钟分段**: `sectionsOf()` 在相邻两条超过 `SECTION_GAP_MS` (30 min) 或跨日时另起一段,
-   段头是一枚 `.lwp-sep` 药丸 (`今天 14:32` / `昨天 21:05` / `11月7日 21:05` / 跨年才带年份)。
-   时间读不到 (0 / 缺) 的那条不参与切段
+3. **30 分钟分段 + 自动新开**: `sectionsOf()` 在相邻两条超过 `SECTION_GAP_MS` (30 min) 或跨日时另起一段,
+   段头是一枚 `.lwp-sep` 药丸 (`今天 14:32` / `昨天 21:05` / `11月7日 21:05` / 跨年才带年份).
+   时间读不到 (0 / 缺) 的那条不参与切段. **2026-12-12**: 下一条发送距上次消息超过 30 分钟时自动开一场
+   新的 (`switchTo(..., 'land')`, 不清 `carried`); 新场第一条带 `breakBefore`, 即使间隔不到 30 分钟也
+   强制另起一段, 药丸就是那个时间戳
 4. **下次回来还在这一场**: `adopt()` 每次把 sessionId 写进 `localStorage['dsh.luwi.portal.session']`,
    `mount()` 走 `restore()` 先读它并 `follow()` —— 换一场只剩点左上角那一条路。记忆里的场已经不
-   在 (binding 拿不到) 就清掉记忆、落回 dsh 当前那一场
+   在 (binding 拿不到) 就清掉记忆、落回 dsh 当前那一场; 两个都读不到时 2026-12-12 起先找
+   `recentSessionId()`, 都没有才交给 `autoStart()` 开第一场
+   **收起再张不空白** (2026-12-12): `unmount` 同时清 `flowSig` / `flowRows` / `flowMode` / `flowWhy`;
+   `listUnsub` 不跟 dsh 自己开出的空白草稿; 人点历史 / 开始新的对话后 1.5 s 不跟 list —— 否则切换
+   推来的 list 事件会把刚 `dropRecord` 的 `carried` 抄回来
 
 **`follow()` 是"先轻后重"** (2026-11-08 真机踩出来的): `adopt` 只读 binding, 会话在列表里时门户自己
 就画得出来; `openSession` 是让 dsh 的 mainView 也跟过去, 它要先 `sessions.retain()` 得住那个 id,
@@ -251,10 +259,9 @@ nextTask + router 的 checks) 摆在同一屏上
 - 菜单那一条走的是 `window.__LUWI_PORTAL__` 的 `show()` / `hide()` (`HostScreen.kt` 的
   `PortalState` 握着 `evaluateJavascript` 那条入口); 门户每次挂载/收起报 `portalVisible`, 菜单靠它
   决定方向
-- **收起门户时先开一张新对话** (2026-11-08 主人: "返回 dsh 时改成进入 dsh 的新对话界面"): `hide()`
-  在撤掉覆盖层之前调一次 `ctx.uiWorkspace.startSession()`, 于是落进 dsh 的空白对话而不是落回门户
-  刚映射过的那一场。不带参数时由 dsh 自己挑工作区并复用已有草稿, 不会每收一次就多一场空会话;
-  开不出来就照旧落回原来那一场
+- **收起门户不再开新对话** (2026-12-12 反掉 2026-11-08 的旧口径): `hide()` 先用
+  `follow(..., { align: true })` 把 dsh 的 mainView 对齐到门户这一场, 再撤覆盖层 —— 后台看到的就是
+  同一段历史; 没有场就什么都不做, 不再用"开一张空白"兜底
 - 彻底撤: `PluginOverlay` 摘掉那一行, 或把键置 `off` —— dsh 一个字节没动
 - 脸回到出厂: 删 `$DSH_HOME/lw/face.json` 与 `$DSH_HOME/lw/face/` (或设置 → 外观里清掉背景)
 
@@ -288,4 +295,3 @@ node D:\apk\Luwi\tools\check-portal-sections.mjs
 两处写死的量对得上 (工作区名 `dsh-ball`、账本窗口 `10 * 60 * 1000`) / 附件条在文本区之前 /
 表情只进待发栏。`check-portal-order` 把 `orderTimeline` 从源码原样截出来真跑 16 条 (12 条用例 +
 4 条源码结构: 缺时间 / 同毫秒 / 时钟回卷 / 兜底不改嫁)。
-

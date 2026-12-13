@@ -55,29 +55,21 @@ class BallReturnTest {
     }
 
     /**
-     * **空会话是一个真的请求: "去新会话界面"** (2026-10-09 主人: "这里没有 (还没发过话) 就进入新会话
-     * 界面")
+     * **空串 / 空白也不进请求** (2026-12-12 主人: "浮标的返回应用按钮改成将 luwi 推到前台的逻辑";
+     * "通知点按都改成只推前台")
      *
-     * 原来它被当成"没点名"直接丢掉 (`ask` 的第一句是 `if (wanted.isEmpty()) return`), 于是"两笔账都
-     * 空着"那一档在界面上什么都不发生 —— 而主人要的是新会话。现在记号就是空串 ([BallReturn.NEW_SESSION]),
-     * 两种"没有"因此分得开: `null` 是"没带那个键", 空串是"带的是新会话这个意图"
+     * 以前空串是"去新会话界面"的记号; 现在球菜单与所有对话通知都只推前台, 不再有"没有就开一场新的"
+     * 那一档。空串、纯空白与 null 一样: 一个字节都不写, 界面停在这一场
      */
     @Test
-    fun `空会话进请求就是去新会话界面`() {
-        assertEquals("", BallReturn.NEW_SESSION)
+    fun `空串与空白都不进请求`() {
         BallReturn.ask("session-d")
         val before = BallReturn.request
-        BallReturn.ask(BallReturn.NEW_SESSION)
-        val asked = BallReturn.request
-        assertEquals("这一场的记号是空", "", asked?.session)
-        assertTrue(
-            "空会话也是一次新请求, 界面那一步要被叫到",
-            (asked?.seq ?: 0L) > (before?.seq ?: 0L),
-        )
-        // 空白也按同一个意思收 (从 intent 里读出来那一档的长度是 0~n 个空格)
+        BallReturn.ask("")
+        assertEquals("空串不该盖掉已经在办的那一次", before, BallReturn.request)
         BallReturn.ask("   ")
-        assertEquals("", BallReturn.request?.session)
-        BallReturn.done(BallReturn.request?.seq ?: 0L)
+        assertEquals("纯空白也不该进请求", before, BallReturn.request)
+        BallReturn.done(before?.seq ?: 0L)
         assertNull(BallReturn.request)
     }
 }
