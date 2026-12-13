@@ -3192,7 +3192,7 @@ async function call(method, params = {}) {
 const REQUEST_TIMEOUT_MS = 150_000
 // 120s for device confirmation, 30s for execution, plus a reply margin.
 const APPROVAL_REQUEST_TIMEOUT_MS = 165_000
-const DEVICE_APPROVAL_OPS = new Set(['intent', 'forceStop', 'clearData', 'uninstall', 'disable', 'setHome'])
+const DEVICE_APPROVAL_OPS = new Set(['forceStop', 'clearData', 'uninstall', 'disable', 'setHome'])
 const UNKNOWN_BRIDGE_RESULT =
   ' The request may already have run. Check the device state before retrying any action that changes it.'
 

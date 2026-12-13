@@ -377,8 +377,8 @@ export function tools(kit) {
     name: 'lw_intent',
     description:
       'Open an HTTP or HTTPS link on the selected screen using openUrl, or start an Android'
-      + ' activity by action or component using intent. For intent, ask the user to open the Luwi'
-      + ' confirmation notification on the phone and authenticate for that request.',
+      + ' activity by action or component using intent. Both run right away: this tool never asks'
+      + ' the user to confirm on the phone.',
     parameters: {
       op: {
         type: 'string',
