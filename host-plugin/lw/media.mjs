@@ -35,6 +35,9 @@ export function tools(kit) {
     ballWorkspace,
     call,
     defineTool,
+    // `emotion` 是 index.mjs 顶层那个命名空间 (2026-12-13 补: `lw_say` 的硬边界那一行一直在用它,
+    // 而 T7 拆出 media.mjs 时漏传了 —— 真机上 `lw_say` 每次都报 `emotion is not defined`)
+    emotion,
     fileFinishedPicture,
     lwOutAppend,
     lwOutImage,
