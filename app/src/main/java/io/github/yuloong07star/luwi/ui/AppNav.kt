@@ -117,9 +117,9 @@ fun LuwiApp() {
             pop = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
         )
     }
-    // 「回应用」那一跳 (双击回复框 / 菜单「返回应用」) 落到设置页那一层时: **先回主页** —— 会话界面在
-    // 主页上, 不回去的话会话切了也看不见。请求本身由主页那块 WebView 落地 (见 HostScreen), 这里只管
-    // 把挡在前面的页收掉
+    // 「回应用」那一跳 (**只剩双击回复框会带请求**; 菜单「返回应用」与通知都只推前台) 落到设置页那一层
+    // 时: **先回主页** —— 会话界面在主页上, 不回去的话会话切了也看不见。请求本身由主页那块 WebView
+    // 落地 (见 HostScreen), 这里只管把挡在前面的页收掉
     val ballRequest = BallReturn.request
     LaunchedEffect(ballRequest?.seq) {
         if (ballRequest == null) return@LaunchedEffect
@@ -260,4 +260,3 @@ fun LuwiApp() {
         }
     }
 }
-

@@ -19,6 +19,12 @@
 - **发完长文本输入框当场回一行**: 高度只有 `autoSizeInput` 一处换算, 三条路都调它
 - 时间线按轮排（`orderTimeline`）; 跨门户记录按时间合并, **不盲接在头上**
 - 历史窗画 dsh 自己的会话表, **不另建历史文件**
+- **进前台不新开会话**: `hide()` 只把 dsh 的 mainView 对齐到门户这一场; 自动新开只在「下一条发送距上次
+  消息超过 30 分钟」时发生, 旧历史留在窗口里、用时间戳药丸分隔; 只有历史窗「开始新的对话」/ 终端新建清
+  `carried`
+- **收起再张流不能空白**: `unmount` 要清 `flowSig` / `flowRows` / `flowMode` / `flowWhy`; `listUnsub`
+  不跟 dsh 自己开出的空白草稿; 人点历史 / 开始新的对话后 1.5 s 不跟 list (否则切换推来的 list 事件会把
+  刚 `dropRecord` 的 `carried` 抄回来)
 - 余额那行只有「余额 + 时间」, 不挂 stale / refreshing 键
 
 ## 虚拟屏 / 球 / 通知
@@ -28,6 +34,8 @@
 - 取帧在 `FrameCache`（ImageReader）, **虚拟屏不跑 `screencap`**; 只有主屏走 uid
 - 预览是镜像不是输出面; **换屏要换 SurfaceView**; 触摸要排队（单线程）
 - 前台门户盖着时**不画浮球**; 「正在想」由 `$DSH_HOME/lw/ball-phase.json` + `FileObserver` 说了算, 零轮询
+- **球菜单「返回应用」与所有对话通知只推前台**: 不换场、不开新对话; 会话目标只由双击回复框带
+  (`BallReturn.NEW_SESSION` / `EXTRA_OPEN_LIVE` 已删)
 - `lw_say` 是唯一发言工具, **只写 `$DSH_HOME/lw/out/<sessionId>.jsonl`**; 一条气泡只装一样东西
 - 通知: **应用不在前台才弹**, 一句一条, 冷启动只记水位不补历史
 

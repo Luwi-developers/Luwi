@@ -87,9 +87,9 @@
       "path": "Luwi/docs/rules/界面.md",
       "title": "界面（门户 / 引导 / 设置 / 浮球 / 通知 / 终端 / 图标 / 媒体）",
       "sourceLabel": "Luwi\\AGENTS.md（原件 archive\\docs\\agents-legacy-20261129\\luwi-AGENTS.md） ## 界面",
-      "sha256": "8e76ad5216bf509b5146904283efba81b1e2c9b6724eee70d2b03507e784ff15",
-      "bytes": 56068,
-      "lines": 432,
+      "sha256": "5e498c2638282820ff673c5ae2f85cb6ca2fccfab6aa8ff3d6404da01a182c9c",
+      "bytes": 57403,
+      "lines": 444,
       "parts": [
         {
           "label": "## 界面",
@@ -320,5 +320,5 @@
       ]
     }
   ],
-  "refreshedAt": "2026-12-12T12:26:53.075Z"
+  "refreshedAt": "2026-12-13T03:40:46.751Z"
 }

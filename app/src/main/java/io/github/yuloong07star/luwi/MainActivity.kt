@@ -19,7 +19,6 @@ import io.github.yuloong07star.luwi.channel.ScreenshotBudget
 import io.github.yuloong07star.luwi.host.BallReturn
 import io.github.yuloong07star.luwi.host.DshHost
 import io.github.yuloong07star.luwi.host.DshHostService
-import io.github.yuloong07star.luwi.overlay.OverlayState
 import io.github.yuloong07star.luwi.overlay.OverlayService
 import io.github.yuloong07star.luwi.theme.ThemeStore
 import io.github.yuloong07star.luwi.tool.IconTheme
@@ -110,9 +109,9 @@ class MainActivity : ComponentActivity() {
             delay(AUTO_UPDATE_DELAY_MS)
             withContext(Dispatchers.IO) { runCatching { AutoUpdate.run(this@MainActivity) } }
         }
-        // 冷启动那一档: 「回应用」把界面拉起来时带的就是"要落到哪一场对话"那个 id (见 onNewIntent)
-        // **带了空串就是"去新会话界面"** ([BallReturn.NEW_SESSION], 2026-10-09): 与"这个 intent 没带
-        // 那个键"分得开 —— 没带 (`null`) 时 [BallReturn.ask] 什么都不做, 界面照旧只是被提到前面
+        // 冷启动那一档: 只有双击回复框那条会带"要落到哪一场对话"那个 id (见 onNewIntent); 球菜单与
+        // 所有对话通知都只推前台、不带这个键 —— 没带 (`null`) 时 [BallReturn.ask] 什么都不做,
+        // 界面照旧只是被提到前面
         val ball = requestedSession(intent)
         Log.i(TAG, "created with open-session=$ball")
         BallReturn.ask(ball)
@@ -160,7 +159,7 @@ class MainActivity : ComponentActivity() {
      * 写着, 清单上是缺省的 `standard`, 于是桌面图标能把同一个 task 里堆出第二个实例 (真机现场两个
      * `HostScreen` / 两个 `FloatingBall` / 两个 renderer, 见 `docs/Luwi-真机-界面加载中-检查-2026-11-13.md`)
      *
-     * 那一件事本身 (让会话界面切到浮标那一场) 走 [BallReturn]: 这一次的 intent 里带没带那个 id 都要
+     * 那一件事本身 (让会话界面切到回复框那一场) 走 [BallReturn]: 这一次的 intent 里带没带那个 id 都要
      * 传给它 —— 没带就什么都不做, 界面照旧只是被提到前面
      */
     override fun onNewIntent(intent: Intent) {
@@ -176,22 +175,12 @@ class MainActivity : ComponentActivity() {
     /**
      * 这一次 intent 要把会话界面带到哪一场
      *
-     * **通知那一条是唯一带 `EXTRA_OPEN_LIVE` 的入口**, 而它那个 id 是在"通知重建那一刻"抄下来的
-     * (PendingIntent 的附加数据在创建时就定死了) —— 之后回复一条条落进框、输入投给另一场, 那条账
-     * **变了而通知不会跟着重建** (它只在球上那三个字变化时才重建, 而"框里进了一条回复"不改那三个
-     * 字)。于是点通知会落到一个**过时**的会话上 —— 与菜单那行「返回应用」各答各的, 而两者本该是同
-     * 一个去向 (主人 2026-10-11 报的就是"回到应用"这条路上的这处不一致)。
-     *
-     * 所以带这个记号时**以此刻那条账为准**: 与菜单那行「返回应用」同一套 (正在想的那一场, 没有就是
-     * 一场新对话, 见 [OverlayState.runningSession]) —— 读不到 (冷启动, 进程新起一份, 那份球的账还没
-     * 读进来) 才退回 intent 里那个 id。不带记号时就是别处点名的 id (球菜单那行给的), 原样用
+     * **只有双击回复框那条路会带 `open-session`** (见 `OverlayService.openApp`): 球菜单、常驻通知、
+     * 她的话通知与桌面图标都只把应用推到前台, 不带这个键 —— 没带就是 null, 界面照旧停在这一场
+     * (2026-12-12 主人: "浮标的返回应用按钮改成将 luwi 推到前台的逻辑"; "通知点按都改成只推前台")
      */
-    private fun requestedSession(intent: Intent?): String? {
-        if (intent == null) return null
-        val baked = intent.getStringExtra(OverlayService.EXTRA_OPEN_SESSION)
-        if (!intent.getBooleanExtra(OverlayService.EXTRA_OPEN_LIVE, false)) return baked
-        return OverlayState.runningSession() ?: baked
-    }
+    private fun requestedSession(intent: Intent?): String? =
+        intent?.getStringExtra(OverlayService.EXTRA_OPEN_SESSION)
 
     /**
      * 锁竖屏那一档 (2.7.9 第 9 条): 手机钉竖屏, 平板与展开的折叠屏跟随系统

@@ -1221,27 +1221,33 @@ class BallTest {
     }
 
     /**
-     * 两扇门各自的落点 (2026-10-11 主人: "ball菜单栏里『回到应用』要改成走的是正在想的对话，没有则返
-     * 回新对话。而双击回复框现在不变，仍返回现在的发送回复的对应对话")
+     * 双击回复框的落点 (2026-12-12: 球菜单与通知都只推前台, 这已经是唯一会切场的那扇门)
      *
-     * - [ReturnTarget.menu] (球菜单那行 + 常驻通知): **只看有没有轮在跑** —— 有就是那一场, 没有就 null
-     *   (调用方给 `BallReturn.NEW_SESSION`, 也就是去开一场新的)。框里记着哪一场**与它无关**
-     * - [ReturnTarget.replyBox] (双击回复框): 框那三笔 (投出去的那一场 → 最新回复的来源 → 框上次跟谁
-     *   打过交道), 一个都没有才 null。抽成纯函数正因为"谁压过谁、哪一档不给"最容易在改动里漂开
+     * 框那三笔 (投出去的那一场 → 最新回复的来源 → 框上次跟谁打过交道), 一个都没有才 null ——
+     * 调用方拿到 null 时只把界面提到前面, 不再开新会话
      */
     @Test
-    fun `菜单那行走正在想的那一场, 双击回复框走框那一场`() {
-        // 菜单那行 / 通知: 有轮在跑就是那一场, 没有 (null 与空白一个意思) 就是"新对话"
-        assertEquals("session-running", ReturnTarget.menu("session-running"))
-        assertNull(ReturnTarget.menu(null))
-        assertNull(ReturnTarget.menu(""))
-        assertNull(ReturnTarget.menu("   "))
-        // 双击回复框: 投出去的那一场 → 最新回复的来源 → 框上次跟谁打过交道
+    fun `双击回复框走框那一场`() {
         assertEquals("session-a", ReturnTarget.replyBox("session-a", "session-b", "session-c"))
         assertEquals("session-b", ReturnTarget.replyBox(null, "session-b", "session-c"))
         assertEquals("session-c", ReturnTarget.replyBox(null, null, "session-c"))
         assertNull(ReturnTarget.replyBox("", "   ", null))
         assertNull(ReturnTarget.replyBox(null, null, null))
+    }
+
+    /**
+     * **框那三笔里的空白一律跳过** (2026-12-13 补)
+     *
+     * `ReturnTarget.menu` 与它的四条断言随"没有就开新对话"那一档一起删掉之后, 这扇门成了唯一会切场
+     * 的入口, 于是"空白与 null 同样算没点名"要有同样强度的钉子: 优先级仍是 投出去的那一场 → 最新回复
+     * 的来源 → 框上次跟谁打过交道, 而每一档里空白都不许占位
+     */
+    @Test
+    fun `双击回复框跳过空白那几笔`() {
+        assertEquals("session-b", ReturnTarget.replyBox("", "session-b", "session-c"))
+        assertEquals("session-c", ReturnTarget.replyBox("   ", null, "session-c"))
+        assertEquals("session-a", ReturnTarget.replyBox("session-a", "", "   "))
+        assertNull(ReturnTarget.replyBox("\t", "  ", ""))
     }
 
     /**

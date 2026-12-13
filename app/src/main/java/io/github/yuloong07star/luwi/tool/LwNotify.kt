@@ -18,7 +18,6 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import io.github.yuloong07star.luwi.MainActivity
 import io.github.yuloong07star.luwi.R
-import io.github.yuloong07star.luwi.overlay.OverlayService
 import io.github.yuloong07star.luwi.util.Capability
 import io.github.yuloong07star.luwi.util.PermissionGate
 import kotlinx.serialization.json.JsonObject
@@ -130,9 +129,8 @@ internal object LwNotify {
      * 与 [notify] 是两条通道、两个 id 空间: 工具那条是模型点名要发、换的是同一条; 这一条是她每次开口
      * 各一条 (id 由会话与 `seq` 合成, 见 [sayId]), 于是"她刚才说了两句"在通知栏里是两条
      *
-     * 点它**落到那一场**: `EXTRA_OPEN_SESSION` 交给 [MainActivity], 由 `BallReturn` 送进会话界面
-     * (与浮球那条通知同一个去向)。**不带 `EXTRA_OPEN_LIVE`** —— 那个记号的意思是"以点下去那一刻正在
-     * 跑的那一场为准", 而这里要的恰恰是写下这一句的那一场
+     * **点它只把应用拿到前台** (2026-12-12 主人: "通知点按都改成只推前台"): content intent 里不再带
+     * 会话 id, 界面停在这一场 —— 那一条通知上写着的那句话不会把窗口拽到另一场去
      *
      * @param session 那一场的 id (就是 jsonl 文件名的本体)
      * @param seq 那一行的 `seq`
@@ -159,7 +157,6 @@ internal object LwNotify {
                         or Intent.FLAG_ACTIVITY_CLEAR_TOP
                         or Intent.FLAG_ACTIVITY_SINGLE_TOP,
                 )
-                putExtra(OverlayService.EXTRA_OPEN_SESSION, session)
             },
             PendingIntent.FLAG_IMMUTABLE,
         )

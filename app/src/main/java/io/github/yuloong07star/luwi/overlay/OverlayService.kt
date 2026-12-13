@@ -132,8 +132,8 @@ internal object OverlayState {
      *
      * 所以这一笔**只在框真的跟某一场打过交道时才写**: 从框里投出去的那一句 ([OverlayService.ask]
      * 记下实际用的 `to`), 或者落进框里的那一条回答 ([OverlayService.appendReply] 记下它的来源)。
-     * **一次都没跟任何一场打过交道的设备上它是 null** —— 那一档「返回应用」照旧去新会话界面
-     * (主人 2026-10-09 定的那一条), 一个字节都没改
+     * **一次都没跟任何一场打过交道的设备上它是 null** —— 那一档双击回复框只把界面提到前面,
+     * 不再开新会话 (2026-12-12)
      */
     @Volatile
     var boxSession: String? = null
@@ -163,11 +163,10 @@ internal object OverlayState {
      *    的时候它本来就关着, 所以这是常态那一档 (没了它落到的是 dsh 那一侧的"新会话", 而那个会挑
      *    最近动过的那一场的工作区, 见 [boxSession])
      *
-     * 都没有 (这台设备上这块框还没跟任何一场说过话) → null, 由调用方给"新会话界面"那个记号。
+     * 都没有 (这台设备上这块框还没跟任何一场说过话) → null, 由调用方只把界面提到前面。
      *
-     * **2026-10-11 主人把两扇门分开了**: 这一条只管**双击回复框** (球菜单那行「返回应用」与常驻通知
-     * 走的是 [runningSession], 见 [ReturnTarget.menu]) —— 主人原话: "ball菜单栏里『回到应用』要改成走
-     * 的是正在想的对话，没有则返回新对话。而双击回复框现在不变，仍返回现在的发送回复的对应对话"
+     * **2026-12-12 起这是唯一会切场的那扇门**: 球菜单「返回应用」与所有对话通知都只推前台,
+     * 不再问 [runningSession], 也不再开新对话
      *
      * 与 [replyTarget] 分开是故意的: 那个还带"盒子在屏上而且有回复"这两道闸 (它管的是一条投递
      * 目标), 而双击回复框只想问"这一场是谁"
@@ -180,7 +179,7 @@ internal object OverlayState {
      *
      * 判据与球上那三个字**同一份、连那道闸都同一个**: 那一轮在跑 ([phase] 来自 `lw/ball-phase.json`)
      * **且宿主真的在跑** (`DshHost.status`, 球上那三个字也是这么判的) —— 宿主崩了之后那份文件会停在
-     * 最后一次的样子, 少了这道闸, 球上不写「正在想」而「返回应用」仍往一场已经不在的会话上跳
+     * 最后一次的样子, 少了这道闸, 球上会写「正在想」而那一场其实已经不在
      *
      * 那一场是 `ball-phase.json` 里 `startedAt` 最大的那一条 (见 [BallPhaseFile]), 而它也是双击打断
      * 会打的那一场 (`host-plugin` 的 `pickInterruptTarget`) —— 显示什么就回什么、就打什么, 中间没有
@@ -2712,27 +2711,20 @@ class OverlayService : Service() {
     }
 
     /**
-     * 菜单里那行「返回应用」: **与双击回复框同一个去向**
+     * 菜单里那行「返回应用」: **只把 Luwi 推到前台**
      *
-     * **2026-10-11 起它跟双击回复框不再是同一个去向** (主人: "ball菜单栏里『回到应用』要改成走的是
-     * 正在想的对话，没有则返回新对话。而双击回复框现在不变"): 这一行走 [OverlayState.runningSession]
-     * —— 球上写着「正在想」的那一场, **没有在跑的轮就是一场新对话** (`openApp(null)` 给的是
-     * `BallReturn.NEW_SESSION` 那个记号)。要看"这块框刚才是跟谁说话"就走双击回复框那条
-     * ([OverlayState.viewSession])。
+     * 2026-12-12 主人: "浮标的返回应用按钮改成将 luwi 推到前台的逻辑，而不是直接在后台开新对话" ——
+     * 这一行不再看 [OverlayState.runningSession], 也不再开新对话; 界面停在这一场, 历史一个字不动。
+     * 要看"这块框刚才是跟谁说话"就走双击回复框那条 ([OverlayState.viewSession]) —— 那是唯一还会
+     * 带着一个会话 id 跳到前面的入口
      *
      * 这里另外多做一件: **把框收起来**。主人 2026-10-07 的口径是"回应用 = 让出界面看会话", 而这块框
      * 正是挡在会话上面的那扇窗
      */
     private fun returnToApp() {
-        val from = OverlayState.runningSession()
-        note(
-            "back to the app from the menu: " + when {
-                from != null -> "the conversation that is thinking ($from)"
-                else -> "nothing is thinking, so a new conversation"
-            },
-        )
+        note("back to the app from the menu: bringing it to the front, keeping the conversation on screen")
         runCatching { closeChannel() }
-        openApp(from)
+        openApp(null)
     }
 
     /**
@@ -2984,8 +2976,9 @@ class OverlayService : Service() {
          * **双击回复框 = 回应用** (主人 2026-10-07: "双击回复框相当于回应用, ball 菜单的「回应用」
          * 选项可以删掉")
          *
-         * 与菜单里那行「返回应用」是同一个去向 ([returnToApp] → [openApp]), 只有目标更准: 这条回复是
-         * 哪一场发来的就回到哪一场 ([OverlayState.replySession]); 还没记下是哪一场时落回浮标那一场
+         * **2026-12-12 起这是唯一会切场的那扇门**: 菜单那行「返回应用」只推前台 ([returnToApp]),
+         * 不再问"哪一场"; 这一条仍带着目标 —— 这条回复是哪一场发来的就回到哪一场
+         * ([OverlayState.viewSession]); 三个账都空着时也只推前台, 不再开新会话
          *
          * **它同时把框收起来** (2026-10-07 追加): 主人报的"在 dsh 应用里双击回复框没有任何反馈"正是
          * 这一档 —— 界面本来就在那一场时, 切会话那一步什么都不用做 (JS 回 `already`), 屏幕上于是没有
@@ -2997,11 +2990,10 @@ class OverlayService : Service() {
             OverlayState.noteBoxActivity()
             noteActivity()
             // 先把那一场抄下来: 收框之后 [OverlayState.replyTarget] 就不成立了。
-            // **这一条 2026-10-11 起只管双击**: 取的是"这块框跟哪一场打过交道"
-            // ([OverlayState.viewSession] 那条, 优先 inputSession) —— 球菜单那行「返回应用」与常驻
-            // 通知走的是另一套 (正在想的那一场, 没有就是新对话, 见 [returnToApp] 与 [runningSession])
+            // 取的是"这块框跟哪一场打过交道" ([OverlayState.viewSession], 优先 inputSession) ——
+            // 球菜单那行「返回应用」与所有对话通知都不带目标, 只推前台
             val from = OverlayState.viewSession()
-            note("a double tap on the reply: back to ${from ?: "a new conversation"}, closing the channel")
+            note("a double tap on the reply: back to ${from ?: "the conversation on screen"}, closing the channel")
             runCatching { closeChannel() }
             openApp(from)
         }
@@ -4097,42 +4089,37 @@ class OverlayService : Service() {
     }
 
     /**
-     * 回应用去 —— 并且**把会话界面带到那一场对话上** (主人 2026-10-06: "回应用时回到最近的浮标对话")
+     * 回应用去 —— **只把 Luwi 推到前台** (2026-12-12 主人: "浮标的返回应用按钮改成将 luwi 推到前台的
+     * 逻辑，而不是直接在后台开新对话")
      *
-     * 两件事分开做, 而且**两件都要做** (2026-10-07 真机那条"在 dsh 里双击回复框没有任何反馈"就落在
-     * 这里):
+     * 两件事分开做, 而且**只有真的点名了才做第一件**:
      *
-     * 1. **把请求直接写进同进程的那一份状态** ([BallReturn], 由界面那一侧落地): 界面活着时这一步就
-     *    够, 不靠 intent 送不送得到 —— `startActivity` 的 `onNewIntent` 有没有被叫到不受我们控制
+     * 1. **把请求写进同进程的那一份状态** ([BallReturn], 由界面那一侧落地): 只有调用方给了一个非空
+     *    会话 id 才写 (双击回复框那条, 见 [OverlayState.viewSession])。**没点名就什么都不写** ——
+     *    界面停在这一场, 不换场, 也不开新会话
      * 2. **把任务提到前台** ([startActivity]): 从后台启动 Activity 在 Android 10 起默认禁止, 而持有
      *    SYSTEM_ALERT_WINDOW 正是官方豁免之一 —— 这台手机这条权限已经给了。它起不来的那几种情形
      *    必须说出来, 别让主人以为"点了没反应"
      *
-     * 那一场对话的 id 由调用方给 (回复框记着的那一场, 见 [OverlayState.viewSession] 与它的两个入口
-     * [BoxView.Listener.onReplyDoubleTap] / [returnToApp])。**没有就是"进新会话界面"** (2026-10-09
-     * 主人: "没有 (还没发过话) 就进入新会话界面"): 那一档不再落回浮标那本 10 分钟的账
-     * (`voice/session.json`) —— 那是"浮标上一轮说话的地方", 与"这块框该带到哪儿"是两件事, 主人要的
-     * 是新的会话界面。记号是 [BallReturn.NEW_SESSION], 由会话界面清掉当前会话再重载
+     * 2026-12-12 之前的"没有就是进新会话界面" (`NEW_SESSION` 空串记号) 整条撤掉: 球菜单
+     * 、输入条那颗「应用」与所有对话通知都只推前台; 空串 / null 由 [BallReturn.ask] 直接丢掉
      */
     private fun openApp(session: String? = null) {
-        val asked = session?.trim()?.takeIf { it.isNotEmpty() }
-        // **没点名就是新会话** (不是"没有就不动"): 空串是那个记号, [BallReturn.ask] 认它
-        val target = asked ?: BallReturn.NEW_SESSION
-        // **先写状态, 再拉界面**: 界面那一侧是拿这个对象当钥匙的, 与 intent 谁先到没有关系
-        BallReturn.ask(target)
-        note(
-            when {
-                asked == null -> "back to the app: no conversation was recorded, so a new one it is"
-                else -> "back to the app: the reply box asked for $asked"
-            },
-        )
+        val target = session?.trim()?.takeIf { it.isNotEmpty() }
+        if (target != null) {
+            // **先写状态, 再拉界面**: 界面那一侧是拿这个对象当钥匙的, 与 intent 谁先到没有关系
+            BallReturn.ask(target)
+            note("back to the app: the reply box asked for $target")
+        } else {
+            note("back to the app: foreground only, the conversation stays as it is")
+        }
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK
                     or Intent.FLAG_ACTIVITY_CLEAR_TOP
                     or Intent.FLAG_ACTIVITY_SINGLE_TOP,
             )
-            .putExtra(EXTRA_OPEN_SESSION, target)
+        if (target != null) intent.putExtra(EXTRA_OPEN_SESSION, target)
         runCatching { startActivity(intent) }.onFailure { error ->
             // **这一步失败不许静默**: 起不来就是"点了没反应", 而主人要的是"回到应用"
             hint(getString(R.string.ball_back_failed, error.message ?: error.toString()))
@@ -4269,20 +4256,14 @@ class OverlayService : Service() {
     /**
      * 常驻通知那一条
      *
-     * **点它回应用**: content intent 带上"该落在哪一场"(`open-session`), 于是它是完整的「回应用」,
-     * 而不是只把界面拉到前台 (2026-10-07 补上 —— 在这之前这个 intent 里没有那个键, 点通知等于半个
-     * 「回应用」)。这一条同时是"直接拉 Activity 被系统拦住"那一档的兜底: 点通知是用户手势, 不受
-     * 后台启动的限制
+     * **点它只把应用推到前台** (2026-12-12 主人: "通知点按都改成只推前台") —— content intent 里一个
+     * 会话参数都不带, 界面停在这一场, 历史一个字不动。它同时是"直接拉 Activity 被系统拦住"那一档的
+     * 兜底: 点通知是用户手势, 不受后台启动的限制
      *
-     * 会话 id 取这块框记着的那一场 ([OverlayState.viewSession]: 优先"输入投给了谁", 没有就退回"最新
-     * 那条回复是谁推来的")。**两笔账都空着就是"进新会话界面"** (2026-10-09 主人) —— 与双击回复框、
-     * 菜单那行「返回应用」同一个取法, 不再去读浮标那本 10 分钟的账 ([VoiceInbox.currentSession])
+     * 2026-10-11 那套 `EXTRA_OPEN_LIVE` ("以点下去那一刻正在想的那一场为准") 整条撤掉: 点通知不再
+     * 跳到任何一场, 也就不需要再担心 PendingIntent 里烘死的那个 id 过时
      */
     private fun notification(text: String): Notification {
-        // **与球菜单那行「返回应用」同一套口径** (2026-10-11 主人把两扇门分开之后): 正在想的那一场,
-        // 没有在跑的轮就是一场新对话 —— 这里抄下来的这一份只是**冷启动那条路的兜底** (进程是新起的
-        // 时候球那份状态还没读进来), 点下去那一刻以 [MainActivity.requestedSession] 现问的为准
-        val requested = OverlayState.runningSession()
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -4292,17 +4273,7 @@ class OverlayService : Service() {
                         or Intent.FLAG_ACTIVITY_CLEAR_TOP
                         or Intent.FLAG_ACTIVITY_SINGLE_TOP,
                 )
-                // **空串也要带上**: 它说的是"去新会话界面", 而不是"这个 intent 没带会话"
-                putExtra(EXTRA_OPEN_SESSION, requested ?: BallReturn.NEW_SESSION)
-                // **这一条是"以点下去那一刻那条账为准"的记号** (2026-10-11): 上面那个 id 是**建这条
-                // 通知那一刻**抄下来的, 而 PendingIntent 的附加数据从此就定死了 —— 通知只在球上那三个
-                // 字变化时重建, 而"框里落进一条回复 / 输入投给了另一场"并不改那三个字, 于是点通知很
-                // 容易落到一个**过时**的会话上 —— 与菜单那行「返回应用」各答各的 (主人 2026-10-11 报
-                // 的"回到应用"这条路上的不一致正是它)。[MainActivity] 见到这个记号就以**收到 intent
-                // 那一刻**的 [OverlayState.viewSession] 为准, 读不到才退回上面这个 id (冷启动那一档)
-                putExtra(EXTRA_OPEN_LIVE, true)
             },
-            // UPDATE_CURRENT: 会话变了之后那一次重建要真的换掉旧的附加数据
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val close = PendingIntent.getService(
@@ -4496,20 +4467,13 @@ class OverlayService : Service() {
         const val EXTRA_EXPAND = "expand"
 
         /**
-         * 「回应用」顺带要落到的那一场对话 (浮标那一场, 见 [openApp])
+         * 「回应用」要落到的那一场对话 (只有双击回复框那条会带, 见 [openApp])
          *
          * 名字里那个 `OPEN_SESSION` 说的是"会话界面要把哪一场打开", 与 [EXTRA_EXPAND] 那种"窗口怎么摆"
-         * 的参数不是一类 —— 它由 [MainActivity] 收下之后交给 [BallReturn]
+         * 的参数不是一类 —— 它由 [MainActivity] 收下之后交给 [BallReturn]。球菜单、常驻通知与她的话
+         * 通知都不带这个键 (2026-12-12: 都只推前台)
          */
         const val EXTRA_OPEN_SESSION = "open-session"
-
-        /**
-         * "通知那一条的会话以点下去那一刻为准" (2026-10-11)
-         *
-         * 与 [EXTRA_OPEN_SESSION] 一起带上: 那个 id 是建通知那一刻抄的, 而这条账之后还会变 (见
-         * [notification])。带这个记号时 [MainActivity] 先问当下的 [OverlayState.viewSession]
-         */
-        const val EXTRA_OPEN_LIVE = "open-session-live"
 
         /** 推给通道的那一句正文 (回答) */
         const val EXTRA_TEXT = "text"
