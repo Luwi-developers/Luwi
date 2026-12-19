@@ -1116,8 +1116,7 @@ window.__ModuleLoader__.load({
       '#lwp-history .lwp-history-card{width:100%;max-height:78%;display:flex;flex-direction:column;',
       'gap:10px;box-sizing:border-box;padding:16px;border-radius:28px;',
       'background:var(--lwp-glass-fill,rgba(252,253,254,.96));',
-      // 卡片是浅色的 (与预览窗同一张脸), 所以字必须自己钉深色 —— 深色主题下 `inherit` 拿到的是浅色字,
-      // 灰底灰字 (2026-11-10 真机上读出来的那一眼)
+      // DOT supplies the foreground and the matching card surface together.
       'color:var(--history-ink,#18181b);',
       '-webkit-backdrop-filter:var(--lwp-glass-blur);backdrop-filter:var(--lwp-glass-blur);',
       'box-shadow:var(--dsw-elevation-panel)}',
@@ -1669,6 +1668,14 @@ window.__ModuleLoader__.load({
       // 顶上那颗提示 (2.8.1 #12): 抽屉盖着的时候输入卡里那行 `#lwp-note` 在它后面, 写了也看不见 ——
       // 「开始这一趟」「刷新」按下去于是与"没接上"同形。这一颗挂在 root 上 (不在抽屉里), 重画抽屉不会
       // 把它一起清掉; 位置放顶上是因为抽屉自己能占到屏幕高度的七成
+      '#lwp-hero::before{display:none}#lwp-hero .lwp-hero-name{font:600 14px monospace;letter-spacing:3px;margin-top:24px}',
+      '#lwp-hero .lwp-hero-line{font-size:30px;line-height:1.4;font-weight:600;color:inherit;margin-top:12px}',
+      '#lwp-hero .lwp-hero-mark{cursor:pointer;animation:none;box-shadow:none;background:none}#lwp-hero .lwp-hero-mark img{height:112px}#lwp-hero .lwp-hero-mark[data-photo="off"] img{image-rendering:pixelated}#lwp-hero .lwp-hero-mark[data-photo="on"] img{width:124px;height:124px;box-shadow:none}',
+      '#lwp-send,#lwp-send:hover:not(:disabled){width:48px;height:48px;background:#ce2026;color:white}',
+      '#lwp-drawer .lwp-menu-row{min-height:48px;border:0;border-radius:0;background:none;justify-content:space-between}',
+      '#lwp-drawer .lwp-dot-tools summary{padding:14px;min-height:48px;font-size:15px;cursor:pointer}',
+      '#lwp-hero .lwp-dot-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;margin-top:24px}',
+      '#lwp-hero .lwp-dot-actions button{font:inherit;font-size:14px;color:inherit;min-height:48px;min-width:48px;background:none;border:none;padding:0 9px}',
       '#lwp-toast{position:absolute;left:50%;transform:translateX(-50%);top:64px;z-index:6;',
       'max-width:78%;padding:8px 14px;border-radius:999px;font-size:12px;line-height:18px;text-align:center;',
       'color:var(--dsw-alias-label-primary,#18181b);background:var(--dsw-specific-menu,var(--lwp-glass-fill));',
@@ -1677,6 +1684,62 @@ window.__ModuleLoader__.load({
       'box-shadow:0 8px 28px rgba(15,23,42,.18);pointer-events:none}',
       '#lwp-toast[hidden]{display:none}',
       '#lwp-toast[data-error="on"]{color:var(--dsw-alias-state-error-primary,#b91c1c)}',
+      '#lwp-root{color-scheme:light;--control:#d4d4d0;--paper:#f6f6f3;--ink:#101010;--tone:#525252;--field:#e8e8e5;--line:#d2d2ce;--alert:#b71921}',
+      '@media(prefers-color-scheme:dark){#lwp-root:not([data-dot-mode="1"]){color-scheme:dark;--control:#393939;--paper:#080808;--ink:#f6f6f4;--tone:#bebebe;--field:#232323;--line:#363636;--alert:#ff8b8f}}',
+      '#lwp-root[data-dot-mode="2"]{color-scheme:dark;--control:#393939;--paper:#080808;--ink:#f6f6f4;--tone:#bebebe;--field:#232323;--line:#363636;--alert:#ff8b8f}',
+      // Keep each surface and its foreground under the same theme owner, including forced themes.
+      '#lwp-root{--dsw-alias-label-caption:var(--tone);--dsw-specific-input-major:var(--field);--dsw-alias-interactive-bg-hover:var(--control)}',
+      '#lwp-root[data-mode="terminal"] #lwp-card{--ink:#f6f6f4;--paper:#080808;--tone:#bebebe;--control:#393939;--field:#232323;--alert:#ff8b8f;color-scheme:dark}',
+      '#lwp-root #lwp-row{gap:6px;padding:0 8px 8px;box-sizing:border-box}',
+      '#lwp-root #lwp-tools{gap:0;min-width:96px}',
+      '#lwp-root #lwp-plus,#lwp-root #lwp-sticker-btn{appearance:none;box-sizing:border-box;width:48px;height:48px;padding:0;border:6px solid transparent;background:var(--control);background-clip:padding-box;color:var(--ink);border-radius:50%}',
+      '#lwp-root #lwp-tools button svg{display:block;width:20px;height:20px;color:inherit}',
+      '#lwp-root #lwp-tools button:active,#lwp-root #lwp-tools button[aria-expanded="true"]{background-color:var(--ink);color:var(--paper)}',
+      '#lwp-root #lwp-model{flex:0 1 auto;min-width:0;min-height:48px;box-sizing:border-box;color:var(--tone);padding:0 4px}',
+      '#lwp-root #lwp-model .lwp-chevron,#lwp-root #lwp-note{color:var(--tone)}',
+      '#lwp-root #lwp-model:hover,#lwp-root #lwp-model[aria-expanded="true"]{background:var(--control);color:var(--ink)}',
+      '#lwp-root #lwp-send{padding:0;transform:none;box-sizing:border-box;transition:none}',
+      '#lwp-root #lwp-send:disabled{opacity:1;background:var(--control);color:var(--tone)}',
+      '#lwp-root #lwp-note[data-error="on"]{color:var(--alert)}',
+      '#lwp-root #lwp-sticker-panel{background:var(--field);box-shadow:none}',
+      '#lwp-root #lwp-sticker-panel .lwp-sticker-cell[data-add="on"]{background:var(--control);color:var(--ink)}',
+      '#lwp-root #lwp-history{--history-ink:var(--ink)}',
+      '#lwp-root #lwp-history .lwp-history-card,#lwp-root #lwp-preview .lwp-preview-card,#lwp-root #lwp-menu{background:var(--field);color:var(--ink)}',
+      '#lwp-root #lwp-history input[type="search"],#lwp-root #lwp-history .lwp-history-row{background:var(--paper);color:var(--ink);min-height:48px}',
+      '#lwp-root #lwp-history .lwp-history-row[data-current="on"]{background:var(--control);box-shadow:inset 3px 0 var(--ink)}',
+      '#lwp-root #lwp-history input::placeholder,#lwp-root #lwp-history .lwp-history-when,#lwp-root #lwp-history .lwp-history-empty{color:var(--tone);opacity:1}',
+      '#lwp-root #lwp-history .lwp-history-new{background:#be1924;color:white;min-height:48px}',
+      '#lwp-root #lwp-history .lwp-history-close{width:48px;height:48px}',
+      '#lwp-root #lwp-menu button{min-height:48px;justify-content:center;overflow-wrap:anywhere}',
+      '#lwp-root #lwp-menu .lwp-menu-name{color:var(--ink)}',
+      '#lwp-root #lwp-menu .lwp-menu-desc,#lwp-root #lwp-menu .lwp-menu-group{color:var(--tone)}',
+      '#lwp-root #lwp-drawer .lwp-menu-row>div:first-child{flex:1;min-width:0}',
+      '#lwp-root #lwp-drawer .lwp-menu-row>div+span:last-child{flex:none;text-align:right;color:var(--tone)}',
+      '#lwp-root:not([data-mode="terminal"]){background:var(--paper);color:var(--ink);--lwp-glass-fill:var(--field);--lwp-glass-blur:none;--dsw-alias-label-primary:var(--ink);--dsw-alias-label-secondary:var(--tone);--dsw-alias-label-tertiary:var(--tone);--dsw-alias-border-l1:var(--line);--dsw-specific-menu:var(--field)}',
+      '#lwp-root:not([data-mode="terminal"]) #lwp-head{border:0;color:var(--ink);background:var(--paper);gap:4px;padding:4px 12px}',
+      '#lwp-head #lwp-brand,#lwp-head .lwp-tab,#lwp-head .lwp-tab.lwp-tab-icon{min-width:48px;min-height:48px;display:grid;place-items:center;border:0;background:none;color:inherit}',
+      '#lwp-head .lwp-tab[data-on="on"]{text-decoration:underline;text-underline-offset:6px}',
+      '#lwp-head #lwp-busy{width:16px;height:16px;bottom:-4px;right:-6px;background:var(--ink);color:var(--paper);border:1px solid var(--paper);font:bold 11px/14px monospace;animation:none}',
+      '#lwp-busy:after{content:"○"}#lwp-busy[data-state="chat"]:after{content:"✓"}#lwp-busy[data-state="busy"]:after{content:"…"}',
+      '#lwp-root:not([data-mode="terminal"]) #lwp-card{background:var(--field);border:0;border-radius:24px;box-shadow:none;color:var(--ink)}',
+      '#lwp-root:not([data-mode="terminal"]) #lwp-input{font-size:16px;color:var(--ink);line-height:1.55}',
+      '#lwp-root:not([data-mode="terminal"]) #lwp-input::placeholder{color:var(--tone);opacity:1}',
+      '#lwp-root:not([data-mode="terminal"]) .lwp-row .lwp-bubble{font-size:16px;line-height:1.7;color:var(--ink);border:0;box-shadow:none;padding:12px 16px;border-radius:18px;background:var(--field)}',
+      '#lwp-root:not([data-mode="terminal"]) .lwp-row[data-who="user"] .lwp-bubble{background:var(--ink);color:var(--paper)}',
+      '#lwp-root:not([data-mode="terminal"]) .lwp-row[data-who="error"] .lwp-bubble{color:var(--alert);font-weight:600}',
+      '#lwp-root:not([data-mode="terminal"]) .lwp-row[data-who="error"] .lwp-bubble:before{content:"× "}',
+      '#lwp-root #lwp-drawer{border-radius:26px 26px 0 0;background:var(--paper);color:var(--ink);box-shadow:0 -12px 50px #0003;padding:16px 24px 28px;max-height:82%;box-sizing:border-box}',
+      '#lwp-root #lwp-drawer[data-view="abilities"]{height:100%;max-height:100%;border-radius:0;z-index:5}',
+      '#lwp-root #lwp-drawer h3{font-size:18px;line-height:28px;margin:18px 0 6px}',
+      '#lwp-root #lwp-drawer .lwp-menu-row{min-height:60px;padding:12px 2px;border-bottom:1px solid var(--line);font-size:16px;color:var(--ink)}',
+      '#lwp-root #lwp-drawer .lwp-menu-row em{color:var(--tone);font-size:13px}',
+      '#lwp-root #lwp-drawer .lwp-menu-badge{background:var(--ink);color:var(--paper);border-radius:5px}',
+      '#lwp-root #lwp-hero .lwp-hero-mark img{border-radius:50%;object-fit:cover;width:136px;height:136px;max-width:none;box-shadow:none}',
+      '#lwp-hero .lwp-dot-actions button{font-size:14px;border-bottom:1px solid var(--line);border-radius:0}',
+      '#lwp-hero .lwp-hero-name:after{content:"";display:inline-block;width:6px;height:6px;background:#e62329;border-radius:50%;margin-left:5px}',
+      '#lwp-root #lwp-toast{background:var(--ink);color:var(--paper);border:none;font-size:14px}',
+      '#lwp-root #lwp-toast[data-error="on"]:before{content:"× "}',
+      '@media(max-height:560px){#lwp-root #lwp-hero .lwp-hero-mark img{width:72px;height:72px}#lwp-hero .lwp-dot-actions{margin-top:6px}}',
     ].join('')
 
     // ── 门户本体 ──────────────────────────────────────────────────────────────
@@ -1748,6 +1811,8 @@ window.__ModuleLoader__.load({
        * 那张不算 —— 原来拿 `avatar !== MARK_PNG` 判, 而换套之后 `avatar` 是 data URL, 永远不等于
        * 内嵌那个常量, 于是终端页那圈描边自己冒了出来 (`face.json` 的 `avatar` 明明还是空串)
        */
+      var dotFace = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAcCAYAAAB75n/uAAABPklEQVR4nKWWu20DQQxE1YIzV+DUVSh3P+rAmXLDpShVogaUqgcHtoMVeAAPo9nh5+wDCJz4mcf9aPd2u+bz/TsGWreuLXq+Ptq/YCzK3UfxtnglnIFS8bfDT9phNQIz0yjFvdB8HWOQhGCiF76fhrQKNAEwaatoFp8AW8UVLARY0OdQiUcgr1PNhN2rrqqRcPxl/zmm+VeJCFWQCGyAZRRZ8rhdVh++Y1z5J4D/4GIWinzobwG4WIlF/hJgw/WCp+fX1ZQgx3Gq2gDbghkA438CmC8DYHwzoLMmase1AF8fx8WqBXez3BTgDhxBtKhR3AGot/yb0YEJ3e6j+vWwU0HvNgNxHutMd4IX4BXIAtwA5z5MDT/R3evbEY3Fy88YdYl7l+pkdQiCwq8LDuIRgGLRO4IkRM05m5q2Ks+0748W0FwKmwjnAAAAAElFTkSuQmCC'
+      var showHero = true
       var identity = { name: DEFAULT_NAME, avatar: '', photo: false }
       /** 历史记录窗开着没有 / 它的订阅 (`ctx.sessions.list`) */
       var historyOpen = false
@@ -2882,7 +2947,7 @@ window.__ModuleLoader__.load({
             navigating = false
             // 这中间自动落位可能已经把它接过来了: 那就什么都不用说
             if (sessionId === null) {
-              showNote('没开出来, 稍后自动再试', true)
+              showNote('创建会话失败，稍后自动重试', true)
               landInDefaultWorkspace('retry')
             }
             return
@@ -3726,9 +3791,20 @@ window.__ModuleLoader__.load({
         // 那圈框就是这么冒出来的)
         wrap.setAttribute('data-photo', identity.photo ? 'on' : 'off')
         els.heroMark = wrap
+        wrap.setAttribute('role', 'button')
+        wrap.setAttribute('aria-label', '更换助手头像')
+        wrap.tabIndex = 0
+        wrap.onclick = function () { dotDestination('dot-avatar') }
+        wrap.onkeydown = function (event) {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            wrap.click()
+          }
+        }
         var img = document.createElement('img')
         // 空态那张脸与头栏用同一份身份 (2026-11-10: 外观里改完这两处一起变)
-        img.src = identity.avatar === '' ? MARK_PNG : identity.avatar
+        img.src = identity.photo || terminalMode ? (identity.avatar || MARK_PNG) : dotFace
+        wrap.style.display = showHero || terminalMode ? '' : 'none'
         img.alt = ''
         els.heroImg = img
         wrap.appendChild(img)
@@ -3736,8 +3812,22 @@ window.__ModuleLoader__.load({
         els.heroName = h('div', 'lwp-hero-name', identity.name === '' ? DEFAULT_NAME : identity.name)
         hero.appendChild(els.heroName)
         hero.appendChild(h('div', 'lwp-hero-line', sessionId === null
-          ? (currentWorkspaceId() === '' ? '正在准备…' : '正在开一场新的')
+          ? (currentWorkspaceId() === '' ? '正在准备…' : '正在创建会话…')
           : '在的，说吧'))
+        if (sessionId !== null) {
+          var quick = h('div', 'lwp-dot-actions')
+          function shortcut(label, run) {
+            var button = h('button', null, label)
+            button.type = 'button'
+            button.onclick = run
+            quick.appendChild(button)
+          }
+          shortcut('问这一屏', function () { askThisScreen() })
+          shortcut('自动任务', function () { dotDestination('dot-automation') })
+          shortcut('能力', function () { openDrawer('abilities') })
+          shortcut('设置', function () { dotDestination('settings') })
+          hero.appendChild(quick)
+        }
         return hero
       }
 
@@ -4084,7 +4174,7 @@ window.__ModuleLoader__.load({
         if (src !== '') {
           showPreviewImage(src, bytes)
         } else if (rel === '') {
-          els.previewBody.appendChild(h('div', 'lwp-preview-note', '这一份没有留下路径, 打不开'))
+          els.previewBody.appendChild(h('div', 'lwp-preview-note', '缺少文件路径, 打不开'))
         } else if (isImageName(name)) {
           showPreviewImage('/lw-out/' + rel, bytes)
         } else if (isTextName(name)) {
@@ -4374,7 +4464,7 @@ window.__ModuleLoader__.load({
         closeHistory()
         if (id === sessionId) return
         if (!switchTo(id, 'history')) {
-          showNote('这一场现在打不开, 稍后再试', true)
+          showNote('无法打开会话，请稍后重试', true)
         }
       }
 
@@ -4417,7 +4507,7 @@ window.__ModuleLoader__.load({
         var made = call('portalWorkspace', true)
         var path = made && typeof made.path === 'string' ? made.path : ''
         if (path === '' || made.exists !== true) {
-          showNote('工作区目录没建起来', true)
+          showNote('无法创建工作目录', true)
           done('')
           return
         }
@@ -4432,7 +4522,7 @@ window.__ModuleLoader__.load({
           }
           tries += 1
           if (tries >= 12) {
-            showNote('没等到工作区列表', true)
+            showNote('获取工作区列表超时', true)
             done('')
             return
           }
@@ -4448,7 +4538,7 @@ window.__ModuleLoader__.load({
         try {
           pending = service.create({ path: path })
         } catch (error) {
-          showNote('工作区没建起来: ' + describeError(error), true)
+          showNote('无法创建工作区：' + describeError(error), true)
           done('')
           return
         }
@@ -4457,7 +4547,7 @@ window.__ModuleLoader__.load({
           return
         }
         pending.then(wait, function (error) {
-          showNote('工作区没建起来: ' + describeError(error), true)
+          showNote('无法创建工作区：' + describeError(error), true)
           done('')
         })
       }
@@ -4503,7 +4593,7 @@ window.__ModuleLoader__.load({
           opening = ctx.uiWorkspace.openWorkspace(workspaceId)
         } catch (error) {
           entering = false
-          showNote('这个工作区打不开: ' + describeError(error), true)
+          showNote('无法打开工作区：' + describeError(error), true)
           return
         }
         if (opening && typeof opening.catch === 'function') {
@@ -4521,7 +4611,7 @@ window.__ModuleLoader__.load({
           }
           if (tries >= 24) {
             entering = false
-            showNote('没开出来, 稍后自动再试', true)
+            showNote('创建会话失败，稍后自动重试', true)
             return
           }
           setTimeout(look, 150)
@@ -4776,7 +4866,7 @@ window.__ModuleLoader__.load({
         var file = menuFile
         closeFileMenu()
         if (!file || file.rel === '') {
-          showNote('这一份没有留下路径', true)
+          showNote('缺少文件路径', true)
           return
         }
         var got = call('portalCopyPath', file.rel)
@@ -4889,11 +4979,11 @@ window.__ModuleLoader__.load({
         var file = files && files.length > 0 ? files[0] : null
         if (!file) return
         if (typeof FileReader !== 'function') {
-          showNote('这个 WebView 读不了本地文件', true)
+          showNote('当前环境无法读取本地文件', true)
           return
         }
         var reader = new FileReader()
-        reader.onerror = function () { showNote('读不动这张图', true) }
+        reader.onerror = function () { showNote('无法读取图片', true) }
         reader.onload = function () {
           var buffer = reader.result
           var bytes = buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : null
@@ -4923,7 +5013,7 @@ window.__ModuleLoader__.load({
        */
       function stageSticker(name) {
         if (typeof sessionId !== 'string' || sessionId === '') {
-          showNote('先开一场对话', true)
+          showNote('请先开始对话', true)
           return
         }
         if (attach.length >= MAX_ATTACH) {
@@ -4976,7 +5066,7 @@ window.__ModuleLoader__.load({
             one.status = 'error'
             one.error = describeError(error)
             renderAttach()
-            showNote('这张表情没进来: ' + one.error, true)
+            showNote('添加表情失败：' + one.error, true)
           })
       }
 
@@ -5222,7 +5312,7 @@ window.__ModuleLoader__.load({
         // 她说的话这一场没读上来 (2026-11-28 口径): 明说一次, 不静默拿正文顶替
         if (outState === 'failed' && !notedOutFailed) {
           notedOutFailed = true
-          showNote('她说的话没读上来', true)
+          showNote('无法获取回复', true)
         } else if (outState === 'ready' && notedOutFailed) {
           notedOutFailed = false
         }
@@ -5508,7 +5598,10 @@ window.__ModuleLoader__.load({
         if (els.markImg) els.markImg.src = src
         // 空态那张脸是"重新画一遍"的: 它只在没有消息时存在, 所以这里顺手把已经画着的那张也改掉
         if (els.heroName) els.heroName.textContent = name
-        if (els.heroImg) els.heroImg.src = src
+        showHero = data.showHero !== false
+        if (root) root.setAttribute('data-dot-mode', String(data.dotMode || 0))
+        if (els.heroImg) els.heroImg.src = photo || terminalMode ? src : dotFace
+        if (els.heroMark) els.heroMark.style.display = showHero || terminalMode ? '' : 'none'
         if (els.heroMark) els.heroMark.setAttribute('data-photo', photo ? 'on' : 'off')
         identity = { name: name, avatar: src, photo: photo }
       }
@@ -5870,7 +5963,7 @@ window.__ModuleLoader__.load({
       function toggleSpeak() {
         var answer = call('portalSpeak', JSON.stringify({ op: 'toggle' }))
         if (answer === null || answer.ok !== true) {
-          toast('这一版宿主还不支持', true)
+          toast('请更新应用后重试', true)
           return
         }
         applySpeakStatus(answer)
@@ -6666,7 +6759,7 @@ window.__ModuleLoader__.load({
             toast(why !== '' ? '这一段没收下(' + why + '): 先把实时层那句放进草稿' : '这一段没收下: 先把实时层那句放进草稿', true)
             return
           }
-          toast(why !== '' ? '这一段没收下: ' + why : '这一版宿主还不支持语音输入', true)
+          toast(why !== '' ? '这一段没收下: ' + why : '请更新应用后重试语音输入', true)
           return
         }
         // 原生那边在别的线程认, 认完经 `__LUWI_PORTAL__.voice({id, ok, text})` 回推
@@ -6838,7 +6931,7 @@ window.__ModuleLoader__.load({
         var text = els.input ? String(els.input.value || '').trim() : ''
         var ready = attach.length > 0 && attachReady()
         // 没有会话时不再把发送钮锁上: 它的禁用态只是 0.4 透明度, 看着还能点, 点了又什么都没发生,
-        // 于是用户以为界面坏了. 现在让它能点, 由 send() 用一句话说清"先开一场对话"
+        // 于是用户以为界面坏了. 现在让它能点, 由 send() 用一句话说清"请先开始对话"
         els.send.disabled = text === '' && !ready
       }
 
@@ -7042,28 +7135,55 @@ window.__ModuleLoader__.load({
        * 2026-11-13 (#40): 这两行的口径改成「判断」「探索」—— 面板里那一行标题跟着同口径,
        * 于是点进去前后看到的是同一个词
        */
-      function renderMenuDrawer() {
-        els.drawer.appendChild(h('h3', null, '更多'))
-        // 她自己的两张面板一直在最上面: 那是这一页的东西
-        drawerRow('判断', '她什么时候开口那一套读数', '›', false, true, function () { openDrawer('router') })
-        drawerRow('探索', '她挑时机开的那一场与最近一份摘要', '›', false, true, function () { openDrawer('work') })
-        // 2026-11-17 主人: 探索下面再来一行「开发」——点进去是这一页上的开发面板, 排法与判断 / 探索
-        // / 虚拟屏同一套; 后台球菜单那一份仍是原生下拉 (那一层没有这一页可画)
-        drawerRow('开发', '新建应用 / 工具链 / 打开开发台', '›', false, true, function () { openDrawer('dev') })
-        // 2.8.1 #F7: 「问这一屏」—— 一次答完, 不落探索态 (只读宿主那条 /lw-ask-screen)
-        drawerRow('问这一屏', '把这一屏的控件与文字一次读出来', '›', false, true, function () { askThisScreen() })
-        // 原生那一份 (2026-11-14: 前台不画浮球之后, 球菜单里那几件全搬到这里)
-        // 老宿主没有 `portalMenu` 时回 null, 于是抽屉就还是原来那三行 —— 不回归
-        var menu = call('portalMenu')
-        if (Array.isArray(menu) && menu.length > 0) {
-          els.drawer.appendChild(h('div', 'lwp-menu-sep'))
-          for (var i = 0; i < menu.length; i += 1) {
-            // 「终端」2026-11-20 上移到头栏 (夹在语音与 `⋯` 之间), 抽屉不再画它; 原生那份清单
-            // 一个字节没改 —— 后台球菜单仍是原生下拉, 那一行还在那儿 (改名对它生效)
-            if (menu[i] && menu[i].id === 'sync') continue
-            portalRow(menu[i])
-          }
+      function dotDestination(id) {
+        if (call('portalMenuPick', id) === null) {
+          showNote('请在 Luwi 应用内打开', true)
+          return
         }
+        if (drawer !== '') openDrawer('')
+      }
+
+      function renderAbilities() {
+        function destination(label, key) {
+          return drawerRow(label, '', '›', false, true, function () { dotDestination('dot-' + key) })
+        }
+        els.drawer.appendChild(h('h3', null, '设备能力'))
+        destination('屏幕与操作', 'channel')
+        destination('语音唤醒', 'wake')
+        destination('视频模式', 'look')
+        var menu = call('portalMenu')
+        if (Array.isArray(menu)) menu.forEach(function (item) {
+          if (item && item.id === 'screens') portalRow(item)
+        })
+        els.drawer.appendChild(h('h3', null, '扩展'))
+        destination('插件', 'plugin')
+        destination('技能', 'skills')
+        destination('Linux 沙盒', 'linux')
+        destination('电脑会话同步', 'sync')
+        if (Array.isArray(menu)) menu.forEach(function (item) {
+          if (item && item.id === 'tavern') portalRow(item)
+        })
+      }
+
+      function renderMenuDrawer() {
+        els.drawer.appendChild(h('h3', null, '常用'))
+        drawerRow('问这一屏', '', '›', false, true, function () { askThisScreen() })
+        drawerRow('快捷指令', '', '›', false, true, function () { dotDestination('dot-quick') })
+        drawerRow('自动任务', '', '›', false, true, function () { dotDestination('dot-automation') })
+        drawerRow('能力', '', '›', false, true, function () { openDrawer('abilities') })
+        var menu = call('portalMenu')
+        if (Array.isArray(menu)) menu.forEach(function (item) {
+          if (item && (item.id === 'settings' || item.id === 'portal')) portalRow(item)
+        })
+        var tools = h('details', 'lwp-dot-tools')
+        tools.appendChild(h('summary', null, '记录与开发'))
+        tools.appendChild(drawerRow('主动回复记录', '', '›', false, true, function () { openDrawer('router') }))
+        tools.appendChild(drawerRow('探索记录', '', '›', false, true, function () { openDrawer('work') }))
+        tools.appendChild(drawerRow('开发台', '', '›', false, true, function () { openDrawer('dev') }))
+        els.drawer.appendChild(tools)
+        if (Array.isArray(menu)) menu.forEach(function (item) {
+          if (item && item.id === 'feedback') portalRow(item)
+        })
         // 头栏那颗「终端」的文案与开关态跟着这份清单走 (每次开抽屉顺手对齐一次)
         applySyncState(menu)
         drawerRow('收起', '', '', false, true, function () { openDrawer('') })
@@ -7076,7 +7196,7 @@ window.__ModuleLoader__.load({
        * 读失败就把原因说出来, 不画一个空气泡
        */
       function askThisScreen() {
-        showNote('正在读这一屏…', false)
+        showNote('正在读取屏幕…', false)
         // 2.8.1 #F7: 先走应用内那条 (读数由应用的 `LwScreenAsk` tag 记), 拿不到再退回宿主路由
         var local = null
         try { local = call('portalAskScreen', 0) } catch (_askRefused) { local = null }
@@ -7091,13 +7211,13 @@ window.__ModuleLoader__.load({
         fetch('/lw-ask-screen?displayId=0', { cache: 'no-store', credentials: 'same-origin' })
           .then(function (response) { return response.json() })
           .then(function (data) { paintAskAnswer(data) })
-          .catch(function () { showNote('这一屏没读出来（请求失败）', true) })
+          .catch(function () { showNote('读取屏幕失败，请重试', true) })
       }
 
       /** 把「问这一屏」那份读数画成一句话; 读失败就说原因, 不画空气泡 */
       function paintAskAnswer(data) {
         if (!data || data.ok !== true) {
-          showNote('这一屏没读出来：' + (data && data.error ? String(data.error) : '宿主没答话'), true)
+          showNote('读取屏幕失败：' + (data && data.error ? String(data.error) : '服务未响应'), true)
           return
         }
         var head = '这一屏 ' + data.nodes + ' 个控件 / ' + data.ocr + ' 行文字'
@@ -7208,7 +7328,7 @@ window.__ModuleLoader__.load({
             return
           }
           if (call('portalMenuPick', item.id) === null) {
-            showNote('这一版宿主还不支持', true)
+            showNote('请更新应用后重试', true)
             return
           }
           renderDrawer()
@@ -7518,7 +7638,7 @@ window.__ModuleLoader__.load({
         }
         var act = function (id) {
           var line = call('portalDevPick', id)
-          showNote(line === null ? '这一版宿主还不支持' : String(line), line === null)
+          showNote(line === null ? '请更新应用后重试' : String(line), line === null)
           setTimeout(function () { if (drawer === 'dev') renderDrawer() }, 1200)
         }
         // 2026-11-17 主人: 这一层只留三行; 导入工具链还在设置页那一段里
@@ -7557,7 +7677,7 @@ window.__ModuleLoader__.load({
         var pickOne = function (id) {
           var line = call('portalDevPick', id)
           if (line === null) {
-            showNote('这一版宿主还不支持', true)
+            showNote('请更新应用后重试', true)
             return
           }
           showNote(String(line), false)
@@ -7669,6 +7789,8 @@ window.__ModuleLoader__.load({
         if (!els.drawer) return
         // 这一画会把旧的节点全丢掉: ticker 手里那两个引用跟着作废, 否则它改的是一批已经从屏上摘掉的元素
         devLive = null
+        els.drawer.setAttribute('data-view', drawer)
+        els.drawer.scrollTop = 0
         if (drawer === '') {
           els.drawer.hidden = true
           els.drawer.textContent = ''
@@ -7679,10 +7801,11 @@ window.__ModuleLoader__.load({
           if (drawer !== 'menu') {
             var back = h('button', 'lwp-menu-row lwp-menu-back', '‹ 返回')
             back.type = 'button'
-            back.onclick = function () { openDrawer('menu') }
+            back.onclick = function () { openDrawer(drawer === 'screen' ? 'abilities' : 'menu') }
             els.drawer.appendChild(back)
           }
           if (drawer === 'menu') renderMenuDrawer()
+          else if (drawer === 'abilities') renderAbilities()
           else if (drawer === 'screen') renderScreenDrawer()
           else if (drawer === 'router') renderRouterDrawer()
           else if (drawer === 'dev') renderDevDrawer()
@@ -7701,7 +7824,7 @@ window.__ModuleLoader__.load({
       function settingsButton(focus) {
         var button = h('button', null, '设置')
         button.onclick = function () {
-          if (call('portalActivitySettings', focus) === null) showNote('这一版宿主还不支持', true)
+          if (call('portalActivitySettings', focus) === null) showNote('请更新应用后重试', true)
         }
         return button
       }
@@ -7782,7 +7905,7 @@ window.__ModuleLoader__.load({
           var result = call('portalTick')
           if (result === null) {
             tickNote = ''
-            showNote('这一版宿主还不支持', true)
+            showNote('请更新应用后重试', true)
             return
           }
           if (result.queued === false) {
@@ -7810,7 +7933,7 @@ window.__ModuleLoader__.load({
         toggle.onclick = function () {
           var fresh = call('portalTickEnabled', !tickOn)
           if (fresh === null) {
-            showNote('这一版宿主还不支持', true)
+            showNote('请更新应用后重试', true)
             return
           }
           status = fresh
@@ -7879,7 +8002,7 @@ window.__ModuleLoader__.load({
           // 那一侧, 这一拍屏上什么都不变的话, 按下去与"没接上"分不开
           var result = call('portalExplore')
           if (result === null) {
-            toast('这一版宿主还不支持', true)
+            toast('请更新应用后重试', true)
             return
           }
           if (result.running === true) {
@@ -7896,7 +8019,7 @@ window.__ModuleLoader__.load({
         again.onclick = function () {
           var fresh = refresh()
           if (fresh === null) {
-            toast('这一版宿主还不支持', true)
+            toast('请更新应用后重试', true)
             return
           }
           toast('已刷新 ' + clock(fresh.now))
@@ -8082,7 +8205,7 @@ window.__ModuleLoader__.load({
         pickSettled()
         if (typeof sessionId !== 'string' || sessionId === '') {
           // 选择器是开了会话才弹的; 走到这儿说明这一场刚被换掉 —— 文件已经在盘上, 说一句就走
-          showNote('先开一场对话', true)
+          showNote('请先开始对话', true)
           return 0
         }
         var body = payload !== null && typeof payload === 'object' ? payload : {}
@@ -8176,7 +8299,7 @@ window.__ModuleLoader__.load({
       function pickFile() {
         if (els.file === undefined || els.file === null) return
         if (typeof sessionId !== 'string' || sessionId === '') {
-          showNote('先开一场对话', true)
+          showNote('请先开始对话', true)
           return
         }
         // 一行读数: "点了 `+` 没弹选择器" 得能分清是没进 JS、还是 WebView 没回调 (2026-11-29 真机)
@@ -8290,7 +8413,7 @@ window.__ModuleLoader__.load({
       /** 选好的文件: 图片读成 base64 (等会儿跟 prompt 一起发), 别的落到盘上给路径 */
       function onFilesChosen(files) {
         if (typeof sessionId !== 'string' || sessionId === '') {
-          showNote('先开一场对话', true)
+          showNote('请先开始对话', true)
           return
         }
         for (var i = 0; i < files.length && attach.length < MAX_ATTACH; i += 1) {
@@ -8325,7 +8448,7 @@ window.__ModuleLoader__.load({
         renderAttach()
         if (typeof FileReader !== 'function') {
           one.status = 'error'
-          one.error = '这个 WebView 读不了本地文件'
+          one.error = '当前环境无法读取本地文件'
           renderAttach()
           return
         }
@@ -8334,7 +8457,7 @@ window.__ModuleLoader__.load({
         reader.onerror = function () {
           if (one.gaveUp === true) return
           one.status = 'error'
-          one.error = '读不动这张图'
+          one.error = '无法读取图片'
           renderAttach()
         }
         reader.onload = function () {
@@ -8383,7 +8506,7 @@ window.__ModuleLoader__.load({
         renderAttach()
         if (typeof FileReader !== 'function') {
           one.status = 'error'
-          one.error = '这个 WebView 读不了本地文件'
+          one.error = '当前环境无法读取本地文件'
           renderAttach()
           return
         }
@@ -10401,7 +10524,7 @@ window.__ModuleLoader__.load({
         els.fileMenu.setAttribute('role', 'menu')
         els.fileMenuName = h('div', 'lwp-file-menu-name', '')
         els.fileMenu.appendChild(els.fileMenuName)
-        els.fileMenuNote = h('div', 'lwp-file-menu-note', '这一份没有留下路径')
+        els.fileMenuNote = h('div', 'lwp-file-menu-note', '缺少文件路径')
         els.fileMenuNote.hidden = true
         els.fileMenu.appendChild(els.fileMenuNote)
         els.fileMenuCopy = fileMenuItem('复制路径', function () { copyFilePath() })

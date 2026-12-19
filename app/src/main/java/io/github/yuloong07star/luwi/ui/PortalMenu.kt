@@ -174,7 +174,7 @@ internal object PortalMenu {
             ),
             Item(
                 id = "feedback",
-                title = "Luwi反馈",
+                title = "意见反馈",
             ),
             Item(
                 id = "settings",
@@ -211,6 +211,16 @@ internal object PortalMenu {
                 },
             )
             "feedback" -> PortalAsk.ask(PortalAsk.Target.FEEDBACK)
+            "dot-wake" -> PortalAsk.ask(PortalAsk.Target.WAKE_SETTINGS)
+            "dot-look" -> PortalAsk.ask(PortalAsk.Target.VIDEO_SETTINGS)
+            "dot-avatar" -> PortalAsk.ask(PortalAsk.Target.AVATAR)
+            "dot-automation" -> PortalAsk.ask(PortalAsk.Target.AUTOMATION)
+            "dot-quick" -> PortalAsk.ask(PortalAsk.Target.QUICK)
+            "dot-plugin" -> PortalAsk.ask(PortalAsk.Target.PLUGINS)
+            "dot-skills" -> PortalAsk.ask(PortalAsk.Target.SKILLS)
+            "dot-linux" -> PortalAsk.ask(PortalAsk.Target.LINUX)
+            "dot-sync" -> PortalAsk.ask(PortalAsk.Target.PAIRING)
+            "dot-channel" -> PortalAsk.ask(PortalAsk.Target.CHANNEL)
             "settings" -> PortalAsk.ask(PortalAsk.Target.SETTINGS)
             // 2026-11-24 (2.8.1 #52): 屏那几行按 displayId 点名 —— 释放只掉那一块, 选中只换预览
             else -> {

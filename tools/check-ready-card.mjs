@@ -253,7 +253,7 @@ check(
     // 关掉那一窗才算办过, 而且跨启动记得住
     card.includes('PermissionsSeen.read'),
     card.includes('PermissionsSeen.mark'),
-    zh.includes('<string name="ready_permissions_summary">也可在设置里进行修改</string>'),
+    zh.includes('<string name="ready_permissions_summary">按需授权，稍后可在设置中更改</string>'),
     en.includes('<string name="ready_permissions_summary">You can also change these in Settings</string>'),
   ],
   [true, true, true, true, true, true, true, true, true, true],
@@ -289,18 +289,14 @@ check(
 /* ── 六、设置页「省电」上方那一行, 与两处内嵌挂载都撤了 ────────────────── */
 
 check(
-  '设置页「省电」上方有「检查所需依赖」那一行, 点它弹同一个对话框',
+  '系统与诊断 → 检查运行环境挂载同一对话框，并保留上报',
   [
-    settings.includes('R.string.ready_check'),
-    settings.includes('R.string.ready_check_summary'),
-    settings.includes('onClick = { readyOpen = true }'),
-    // 2026-11-10 起这一窗还带 `onReport` (自检那条路), 所以这里只认"同一个对话框 + 同一个开关"
+    settings.includes('"ready" -> readyOpen = true'),
+    settings.includes('action = { openSetting(target) }'),
     /if \(readyOpen\) \{\s*ReadyCardDialog\(\s*onDismiss = \{ readyOpen = false \},/u.test(settings),
-    // 位置必须在「省电」那一段之前
-    settings.indexOf('R.string.ready_check') > 0
-      && settings.indexOf('R.string.ready_check') < settings.indexOf('key = "power"'),
+    /onReport = \{\s*readyOpen = false\s*doctor = true/u.test(settings),
   ],
-  [true, true, true, true, true],
+  [true,true,true,true],
 )
 check(
   '两处内嵌挂载都撤了 (启动页底部 / 设置页那个 item)',
@@ -440,9 +436,9 @@ check(
 // ② 路没铺到 = 点不开 (同一个 `reached`, 一件事两个后果)
 // ③ 没完成的节点画**红横杠** (主人: "比如这个模型没有下载也要表示")
 check(
-  '轨道连着画 + 没铺到不许点 + 没完成有红横杠 (2026-11-15)',
+  '六段进度仅显示待办步骤 + 没铺到不许点 + 没完成有红横杠 (2026-11-15)',
   [
-    /\/\/ 轨道要接着往下走到下一个节点[\s\S]{0,120}?last = false,/u.test(card),
+    card.includes('if (index != firstPending) return@forEachIndexed') && card.includes('repeat(total)') && card.includes('last = true,'),
     /last = true,\s*\n\s*\/\/ 路没铺到这儿就点不开/u.test(card),
     card.includes('last: Boolean = true,'),
     card.includes('if (exit == null || !open)'),
@@ -629,7 +625,7 @@ check(
     card.includes('stringResource(R.string.ready_speech_account)'),
     // ③ 那颗副按钮
     card.includes('private fun ReadyVoiceChoice('),
-    card.includes('next?.action == ReadyAction.SpeechDownload && !speechBusy) || speechByAccount'),
+    card.includes('next?.action == ReadyAction.SpeechDownload && !speechBusy) || (speechByAccount && firstPending >= 4)'),
     card.includes('R.string.ready_voice_account'),
     card.includes('R.string.ready_voice_local'),
     card.includes('VoiceSource.choose(context, VoiceSource.DEEPSEEK)'),

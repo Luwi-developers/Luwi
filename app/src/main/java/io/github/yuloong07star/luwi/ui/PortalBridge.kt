@@ -443,7 +443,19 @@ internal class PortalBridge(private val context: Context) {
         val face = PortalFace.face(context)
         val wall = if (wantWall) PortalFace.dataUrl(context).orEmpty() else ""
         // 头像与背景同一条规矩: 读数随时给, 图只在 wantWall 那一次搬 (2026-11-10 加的两样)
-        val avatar = if (wantWall) PortalFace.avatarDataUrl(context).orEmpty() else ""
+        val avatar = if (!wantWall) "" else if (face.avatar.isNotEmpty()) {
+            PortalFace.avatarDataUrl(context).orEmpty()
+        } else {
+            runCatching {
+                context.assets.open("dot-maid.png").use { source ->
+                    val image = android.graphics.BitmapFactory.decodeStream(source) ?: return@use ""
+                    val portrait = android.graphics.Bitmap.createBitmap(image, 10, 0, 320, 320)
+                    val bytes = java.io.ByteArrayOutputStream()
+                    portrait.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bytes)
+                    "data:image/png;base64," + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP)
+                }
+            }.getOrDefault("")
+        }
         // 缺省那张脸是"当前那套图标" (2026-11-22): 页面里内嵌的 MARK_PNG 只是最后兜底, 主人换了图标
         // 之后头栏与空态要跟着换 —— 与头像同一条闸, 不搬图时只给 `markVer`
         val iconSet = IconTheme.current(context)
@@ -462,7 +474,9 @@ internal class PortalBridge(private val context: Context) {
             put("ver", face.wall)
             put("name", face.name)
             put("avatar", avatar)
-            put("avatarVer", face.avatar)
+            put("avatarVer", face.avatar.ifEmpty { "dot-maid-1" })
+            put("dotMode", context.getSharedPreferences("theme", 0).getInt("mode",0))
+            put("showHero", context.getSharedPreferences("dotAppearance", 0).getBoolean("hero", true))
             put("mark", mark)
             put("markVer", iconSet.id)
         }.toString()

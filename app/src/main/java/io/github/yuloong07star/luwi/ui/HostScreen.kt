@@ -36,7 +36,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -295,6 +294,16 @@ fun HostScreen(modifier: Modifier = Modifier) {
     val askTarget = PortalAsk.pending.value
     LaunchedEffect(askTarget) {
         when (askTarget) {
+            PortalAsk.Target.WAKE_SETTINGS -> navigator.push(Screen.SettingDetail("wake"))
+            PortalAsk.Target.VIDEO_SETTINGS -> navigator.push(Screen.SettingDetail("look"))
+            PortalAsk.Target.AVATAR -> navigator.push(Screen.SettingDetail("avatar"))
+            PortalAsk.Target.AUTOMATION -> navigator.push(Screen.SettingDetail("automation"))
+            PortalAsk.Target.QUICK -> navigator.push(Screen.SettingDetail("quick"))
+            PortalAsk.Target.PLUGINS -> navigator.push(Screen.SettingDetail("plugin"))
+            PortalAsk.Target.SKILLS -> navigator.push(Screen.SettingDetail("skills"))
+            PortalAsk.Target.LINUX -> navigator.push(Screen.SettingDetail("linux"))
+            PortalAsk.Target.PAIRING -> navigator.push(Screen.SettingDetail("sync"))
+            PortalAsk.Target.CHANNEL -> navigator.push(Screen.SettingDetail("channel"))
             PortalAsk.Target.SETTINGS -> navigator.push(Screen.Settings)
             PortalAsk.Target.TAVERN -> navigator.push(Screen.TavernHome)
             PortalAsk.Target.FEEDBACK -> feedbackOpen = true
@@ -2665,8 +2674,7 @@ private fun HostBootPanel(
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
     val failure = status as? HostStatus.Failed
-    // 失败时一进来就是展开的: 那时日志就是唯一的线索, 不该再让人点一下
-    var expanded by remember(failure) { mutableStateOf(failure != null) }
+    var expanded by remember(failure) { mutableStateOf(false) }
     // 起不来的时候设置页可能都进不去, 自检这条路得摆在这一屏上
     // (2026-11-08 主人: 自检修不了, 由他自己决定要不要匿名上报)
     var reportFailure by remember(failure) { mutableStateOf(false) }
@@ -2693,8 +2701,13 @@ private fun HostBootPanel(
         is HostStatus.Running -> stringResource(R.string.host_status_running)
     }
     // title 写了就用它顶替阶段话 (agent 自己设计的台词); 没写就照旧按阶段说
-    val headline = splash.title.ifBlank { stage }
-    val lastLog = DshHost.log.lastOrNull { it.isNotBlank() }.orEmpty()
+    val headline = if (failure == null) splash.title.ifBlank { stage } else when {
+        failure.reason.contains("timeout", true) || failure.reason.contains("timed out", true) -> "× DSH 启动超时"
+        failure.reason.contains("exited") -> "× DSH 在启动时退出"
+        failure.reason.contains("EADDRINUSE") -> "× DSH 端口已被占用"
+        else -> "× 运行环境启动失败"
+    }
+
     Box(modifier.fillMaxSize().background(background)) {
         Column(
             modifier = Modifier
@@ -2734,7 +2747,7 @@ private fun HostBootPanel(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            BootIndicator(
+            if (failure == null) BootIndicator(
                 color = if (failure != null) colors.error else accent,
                 motion = splash.motion,
             )
@@ -2742,11 +2755,24 @@ private fun HostBootPanel(
             Text(
                 text = headline,
                 style = MiuixTheme.textStyles.body2,
-                color = if (failure != null) colors.error else onBackground,
+                color = onBackground,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (failure != null) {
+                TextButton(
+                    text = "重试",
+                    onClick = { DshHost.restart(context) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                TextButton(
+                    text = "复制诊断",
+                    onClick = {
+                        context.getSystemService(android.content.ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText("Luwi", failure.reason))
+                        Toast.makeText(context, R.string.settings_api_copied, Toast.LENGTH_SHORT).show()
+                    },
+                )
                 TextButton(
                     text = stringResource(R.string.boot_failed_report),
                     onClick = { reportFailure = true },
@@ -2780,42 +2806,13 @@ private fun HostBootPanel(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            if (!splash.showLog) {
-                // 主人把日志关了: 只留那一句阶段话 (失败时仍然展开: 找不到原因比"多一行"更糟)
-                if (expanded) {
-                    BootLogExpanded(
-                        onCollapse = { expanded = false },
-                        modifier = Modifier.fillMaxWidth(),
-                        hintColor = onBackgroundDim,
-                    )
-                }
-            } else if (expanded) {
+            if (expanded) {
                 BootLogExpanded(
                     onCollapse = { expanded = false },
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     hintColor = onBackgroundDim,
                 )
-            } else {
-                // 换了一行就淡一下: 老机器上"它还在动"这件事, 大半靠这一下看得出来
-                Crossfade(
-                    targetState = lastLog.ifBlank { stringResource(R.string.boot_log_waiting) },
-                    animationSpec = tween(220),
-                    label = "boot-log",
-                ) { line ->
-                    Text(
-                        text = line,
-                        // 等宽 + 压暗: 它是 host 的原话, 不是我们写给人看的句子 —— 这样看着才像"日志",
-                        // 也免得一行路径被当成出错信息
-                        style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
-                        color = onBackgroundDim,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { expanded = true },
-                    )
-                }
+            } else if (splash.showLog || failure != null) {
                 if (DshHost.log.isNotEmpty()) {
                     Text(
                         text = stringResource(R.string.boot_log_hint),
