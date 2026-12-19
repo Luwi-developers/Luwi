@@ -31,6 +31,8 @@ internal data class BallSay(
     val file: String = "",
     val fileRel: String = "",
     val fileBytes: Long = 0L,
+    /** 一轮回复的分组键: 同一轮的多个文字条目在浮标里合成一个完整回复块 */
+    val turn: String = "",
 ) {
     /** 是不是"纯文字"那一条 (媒体那三种合并不出来, 见 [BallOutbox.mergeOverflow]) */
     val isPlainText: Boolean
@@ -115,7 +117,11 @@ internal object BallOutbox {
         if (queued.isEmpty()) return listOf(line)
         val last = queued.last()
         if (last.isPlainText && line.isPlainText) {
-            return queued.dropLast(1) + last.copy(text = last.text + "\n" + line.text)
+            val sameTurn = last.turn != "" && last.turn == line.turn
+            return queued.dropLast(1) + last.copy(
+                text = last.text + "\n" + line.text,
+                turn = if (sameTurn) last.turn else "",
+            )
         }
         return queued.drop(1) + line
     }

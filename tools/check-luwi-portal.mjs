@@ -48,6 +48,11 @@ function expect(name, haystack, needle) {
   else failures.push(`${name}: missing ${JSON.stringify(needle)}`)
 }
 
+function expectSame(name, got, want) {
+  if (JSON.stringify(got) === JSON.stringify(want)) notes.push(`ok   ${name}`)
+  else failures.push(`${name}: got ${JSON.stringify(got)} want ${JSON.stringify(want)}`)
+}
+
 /**
  * 从一段正文里抓一个量 (第一个捕获组)
  * @param haystack - 被查的正文
@@ -299,6 +304,7 @@ expect('HostScreen.kt', screen, '__LUWI_PORTAL__')
 
 const hostPlugin = read('host-plugin/index.mjs')
 const portalBridge = read('app/src/main/java/io/github/yuloong07star/luwi/ui/PortalBridge.kt')
+const dotIndex = read('app/src/main/java/io/github/yuloong07star/luwi/ui/DotIndex.kt')
 
 const hostBall = grab(hostPlugin, /const BALL_WORKSPACE_NAME = '([^']+)'/)
 const kotlinBall = grab(portalBridge, /const val BALL_WORKSPACE = "([^"]+)"/)
@@ -516,7 +522,11 @@ if (client.includes("id = 'lwp-busy'")
   && client.includes('#lwp-busy{position:absolute')
   && client.includes('#lwp-busy[data-state="chat"]{background:#3b82f6}')
   && client.includes('#lwp-busy[data-state="busy"]{background:#f59e0b')) {
-  notes.push('ok   状态点在头像右下角, 三态 (绿/蓝/黄) 由 updateBusy 给')
+  if (!client.includes('#lwp-busy:after{content:"○"}') && client.includes('#lwp-root #lwp-head #lwp-busy:after{content:none}')) {
+    notes.push('ok   状态点在头像右下角, 三态 (绿/蓝/黄) 由纯颜色点表示, 无字形')
+  } else {
+    failures.push('client.js: DOT 状态点仍挂着黑白底或 ○/✓/… 字形覆盖')
+  }
 } else {
   failures.push('client.js: 状态点不在头像右下角, 或三态 (绿/蓝/黄) 没接上')
 }
@@ -547,9 +557,9 @@ if (!client.includes("'lwp-tab', '判断层'") && !client.includes("'lwp-tab', '
   failures.push('client.js: 头栏还挂着「判断层」/「工作」两颗按钮')
 }
 // 菜单那两行与点进去的面板标题同口径: 点进去前后看到的是同一个词
-expect('client.js', client, "drawerRow('主动回复记录', ''")
+expect('client.js', client, "drawerRow('主动对话', ''")
 expect('client.js', client, "drawerRow('探索记录', ''")
-expect('client.js', client, "h('h3', null, '判断')")
+expect('client.js', client, "h('h3', null, '主动对话')")
 expect('client.js', client, "h('h3', null, '探索')")
 expect('client.js', client, 'id = \'lwp-more-btn\'')
 // 头栏那颗「历史」胶囊 2026-11-19 撤了: 入口并进左边那颗头像 (见 §二十三)
@@ -576,6 +586,16 @@ expect('client.js', client, "if (!switchTo(id, 'history'))")
 expect('client.js', client, 'function applyIdentity')
 expect('client.js', client, 'els.brandName.textContent = name')
 expect('client.js', client, 'els.heroName.textContent = name')
+expectSame('默认头像不再用 dot-maid 图片', portalBridge.includes('dot-maid'), false)
+expectSame('设置页两处头像预览也用当前 Luwi 图标, 不再读 dot-maid 图片', [
+  dotIndex.includes('dot-maid.png'),
+  dotIndex.includes('IconTheme.markTightBitmap(context, IconTheme.current(context), 512)'),
+  dotIndex.includes('if (custom) androidx.compose.ui.layout.ContentScale.Crop'),
+], [false, true, true])
+expect('PortalBridge.kt: 无自选头像时返回当前图标 mark', portalBridge, 'PortalFace.avatarDataUrl(context).orEmpty()')
+expect('PortalBridge.kt: 默认头像版本带 icon 套 id', portalBridge, 'put("avatarVer", face.avatar.ifEmpty { "icon-${iconSet.id}" })')
+expectSame('门户空态默认走当前 identity.avatar 图标', client.includes('img.src = identity.avatar || MARK_PNG'), true)
+expectSame('applyIdentity 默认头像走当前图标', client.includes('if (els.heroImg) els.heroImg.src = src'), true)
 // 空态那张脸: 2026-11-10 要"与头栏同一个形状"(圆裁), 2026-11-22 主人又补一条 —— 图标套那张
 // **不许被 96x96 的 cover 裁掉呆毛**, 于是圆裁只留给自选头像, 默认那张按高度定尺寸、宽度跟比例
 if (client.includes('#lwp-hero .lwp-hero-mark[data-photo="on"] img{width:96px;height:96px;border-radius:999px;object-fit:cover}')) {
@@ -1990,10 +2010,9 @@ expect('tools/OutPathsTest.kt', read('app/src/test/java/io/github/yuloong07star/
 // 只钉门户这一侧的字面量 (设置页那几条由 `check-wording.mjs` 管): 面板上那一行读数与两颗按钮
 // 是主人每次点开都要看的字, 换成别的词就当场能看出来, 所以这里按逐字断言
 
-expect('client.js 唤醒一下', client, "'唤醒一下'")
-expect('client.js 打开唤醒', client, "'打开唤醒'")
-expect('client.js 关掉唤醒', client, "'关掉唤醒'")
-expect('client.js 读数行 唤醒', client, "kv('唤醒',")
+expect('client.js 打开主动对话', client, "'打开主动对话'")
+expect('client.js 关掉主动对话', client, "'关掉主动对话'")
+expect('client.js 读数行 主动对话', client, "kv('主动对话',")
 
 // 旧的叫法一处都不许留 (注释也算) —— 拼出来写, 免得这一行自己被当成命中
 const retiredWord = '敲' + '钟'
@@ -2094,8 +2113,8 @@ function callArgs(source, callee) {
 
 if (routerDrawerSource === '') failures.push('client.js: 抽不出 renderRouterDrawer')
 else {
-  expectOrder('判断面板: 设置 在打开/关掉唤醒 的右侧', routerDrawerSource, 'actions.appendChild(toggle)', "settingsButton('router')")
-  expectOrder('判断面板: 设置 挂在动作行里', routerDrawerSource, "settingsButton('router')", 'els.drawer.appendChild(actions)')
+  expectOrder('主动对话面板: 设置 在开关的右侧', routerDrawerSource, 'actions.appendChild(toggle)', "settingsButton('router')")
+  expectOrder('主动对话面板: 设置 挂在动作行里', routerDrawerSource, "settingsButton('router')", 'els.drawer.appendChild(actions)')
 }
 if (workDrawerSource === '') failures.push('client.js: 抽不出 renderWorkDrawer')
 else {
@@ -2228,7 +2247,7 @@ if (panelSignatureSource === '') {
 } else {
   failures.push('client.js: screenPanelSignature 漏了 title 或 enabled —— 那一行改名 / 置灰时抽屉不会重画')
 }
-expect('client.js', client, "drawerRow('主动回复记录'")
+expect('client.js', client, "drawerRow('主动对话'")
 expect('client.js', client, "drawerRow('探索记录'")
 // 2026-11-17 主人: 探索下面多一行「开发」, 点进去是原生开发面板
 expect('client.js', client, "drawerRow('开发台'")
@@ -2249,7 +2268,7 @@ expect('client.js', client, "pickOne('download:mirror')")
 expect('client.js', client, "kv('已有项目'")
 expect('client.js', client, "call('portalDev')")
 expect('client.js', client, "call('portalDevPick', id)")
-expect('client.js', client, "drawerRow('收起'")
+expectSame('更多菜单不再有收起行', client.includes("drawerRow('收起'"), false)
 
 // 2.8.1 #49 工具链下载的进度: 点下去要有百分比, 收尾要有结论
 //
@@ -2325,6 +2344,11 @@ expect('酒馆由掷标打开', hostScreen, 'PortalAsk.Target.TAVERN -> navigato
 expect('反馈窗由掷标打开', hostScreen, 'PortalAsk.Target.FEEDBACK -> feedbackOpen = true')
 // 球菜单**没有撤**: 回到 dsh 后台之后门户不在, 那时只有球能开门
 expect('球菜单仍在 (后台那一条)', hostScreen, '"回到后台" else "回到前台"')
+expectSame('后台浮标菜单把回到前台排在虚拟屏上方', [
+  hostScreen.includes('if (!PortalState.open) portalToggleItem else null'),
+  hostScreen.indexOf('if (!PortalState.open) portalToggleItem else null')
+    < hostScreen.indexOf('text = ScreenMenu.headline('),
+], [true, true])
 expect('球菜单的反馈项仍在', hostScreen, 'onFeedback = { feedbackOpen = true }')
 // 「回到前台」那句调过的是一个没暴露的方法 (`portal.isOpen`), 一按就 TypeError —— 2026-11-14 修
 expect('回到前台走的是 mount 的幂等', client, 'portal.mount()')
@@ -2334,134 +2358,38 @@ if (/if \(!portal\.isOpen\(\)\) portal\.mount\(\)/u.test(client)) {
   notes.push('ok   「回到前台」不再问 portal.isOpen')
 }
 
-// ── 十六、判断抽屉那两颗按钮 (2026-11-15 主人: "关掉唤醒和唤醒一下无法点击") ────
+// ── 十六、主动对话开关与已删除的手动「唤醒一下」 ─────────────────────────────
 //
-// 两句抱怨背后是两件可量的事: ① 开关态当时是 `router.json` 与 `sim.json` 的合成值, 只写前者时
-// 按「关掉唤醒」按钮文案不变, 看上去就是点不动 ② 「唤醒一下」投完一行就再无回音, 屏上什么都不变,
-// 与"没接上"同形。于是这里钉三处: 关的时候 sim 也收 / 点了有回执 / 动作行钉在抽屉底部 (检测项一多
-// 就滚出可视区的另一档)
-//
-// **2026-11-20 改口**: `sim.json` 的 `wake.mode` 那一格整格删掉了, 开关只剩 `router.json` 一个来源 ——
-// 于是 bySim / setWakeMode / 「更多设置里选的活跃」那几句一起退场, 那一行只说"开着 / 关着"
+// 2026-12-19 主人: 去掉「唤醒一下」按钮和功能, 相关内容代码删除; 主动对话开关保留,
+// 文案改为「打开 / 关掉主动对话」「主动对话 关着」。
 
 expect('PortalBridge.kt', portalBridge, 'put("enabled", RouterTick.enabled(context))')
-expect('PortalBridge.kt', portalBridge, 'put("host"')
-expect('PortalBridge.kt', portalBridge, 'ExploreSchedule.wakeHost(')
-expect('PortalBridge.kt', portalBridge, 'Log.i(LOOK_TAG, "portal wake: queued')
 expect('PortalBridge.kt', portalBridge, '"portal tick switch -> ')
+expect('PortalBridge.kt', portalBridge, 'fun portalTickEnabled(on: Boolean): String')
+expectSame('PortalBridge.kt: 手动唤醒桥已删', portalBridge.includes('fun portalTick('), false)
+expectSame('PortalBridge.kt: 手动唤醒来源已删', portalBridge.includes('VoiceInbox.SOURCE_WAKE'), false)
+expectSame('VoiceInbox.kt: SOURCE_WAKE 已删', voiceInbox.includes('SOURCE_WAKE'), false)
+expectSame('host-plugin: routerWakeNow 已删', hostPlugin.includes('routerWakeNow'), false)
+expectSame('host-plugin: source wake 分支已删', hostPlugin.includes("line.source === 'wake'"), false)
+expectSame('client.js: portalTick 已不再调用', client.includes("call('portalTick')"), false)
+expectSame('client.js: watchWake 已删', client.includes('watchWake'), false)
+expectSame('client.js: 唤醒一下按钮已删', client.includes("'唤醒一下'"), false)
+expectSame('client.js: 打开唤醒已删', client.includes("'打开唤醒'"), false)
+expectSame('client.js: 关掉唤醒已删', client.includes("'关掉唤醒'"), false)
+expectSame('client.js: 读数行唤醒已删', client.includes("kv('唤醒',"), false)
+expect('client.js 打开主动对话', client, "'打开主动对话'")
+expect('client.js 关掉主动对话', client, "'关掉主动对话'")
+expect('client.js 读数行 主动对话', client, "kv('主动对话',")
+expect('client.js 主动对话开着', client, "'开着 (25-55 分一次)'")
+expect('client.js 主动对话关着', client, "'关着'")
+expect('client.js', client, "talkNote = tickOn ? '主动对话关掉了 (更多设置里那一档也收了)' : '主动对话开着, 25-55 分一次'")
 expect('client.js', client, "call('portalTickEnabled', !tickOn)")
-expect('client.js', client, "result.host === 'starting'")
-expect('client.js', client, "tickNote = '已投出去")
 expect('client.js', client, 'position:sticky')
-// 开关态只剩一句话, 且页面不许再出现"哪一侧来的"那种第二档说法
-expect('client.js', client, "'开着 (25-55 分一次)'")
+expect('client.js', client, "drawerRow('主动对话', ''")
 
-// ── 十七、判断层「唤醒一下」必须主动说话 (2.8.1 #8) ─────────────────────────────
-//
-// 主人 2026-11-15: "点击唤醒一下时, 必须主动说话" (21:13 补充: 指判断层那颗), 验收是"连点 3 次,
-// 每次 3 s 内都出现一条非空 lw_say 文本气泡, 不是固定同一句". 四段链路少一段就回到"点了没反应":
-// ① 应用投 `source:"wake"` (与闹钟 `router` 分开) ② 宿主那一支不过 `judgeRouter` 那几道闸
-// ③ 应声**先**落进 `lw/out` 再开轮 (3 s 那一颗气泡不靠模型) ④ 门户点完自己补几拍, 换场不清屏
-
-expect('VoiceInbox.kt', voiceInbox, 'const val SOURCE_WAKE = "wake"')
-expect('PortalBridge.kt', portalBridge, 'VoiceInbox.SOURCE_WAKE')
-expect('host-plugin', hostPlugin, "line.source === 'wake'")
-expect('host-plugin', hostPlugin, 'return routerWakeNow(ctx)')
-
-// 人点的那一下**不许**再过判断层那几道闸: 静默时段 / 冷却 / 沉睡前等待一个字都不该出现 ——
-// 出现了就说明又接回 `judgeRouter`, "点了不出声"会原样回来
-const wakeAt = hostPlugin.indexOf('async function routerWakeNow(ctx) {')
-const wakeEnd = wakeAt < 0 ? -1 : hostPlugin.indexOf('\n}\n', wakeAt)
-const wakeSource = wakeAt < 0 || wakeEnd < 0 ? '' : hostPlugin.slice(wakeAt, wakeEnd + 3)
-if (wakeSource === '') {
-  failures.push('host-plugin: 抽不出 routerWakeNow (名字或缩进改过?)')
-} else {
-  const gates = ['judgeRouter', 'quiet', 'cooldown', 'preSleep']
-  const present = gates.filter((one) => wakeSource.includes(one))
-  if (present.length > 0) failures.push(`routerWakeNow 里又接上了判断闸: ${present.join(' / ')}`)
-  else notes.push('ok   routerWakeNow 一道判断闸都不看 (人点了就必须出声)')
-}
-expect('host-plugin', hostPlugin, 'text: wakeStartLine(chosen.text, chosen)')
-expect('host-plugin', hostPlugin, 'openLine: chosen.text')
-expect('host-plugin', hostPlugin, "via: 'wake'")
-// 那一声已经说出去了: 开场要交代"别重复它", 否则模型把同一句再发一遍就是两条一样的气泡
-expect('host-plugin', hostPlugin, '不要重复它')
-// 2.8.1 #31: 第一句由宿主从判断层里挑 (检测项 / 未了的事), 不是模型那一轮赶出来
-expect('host-plugin', hostPlugin, 'wakeTopicFor(before, await readWishes()')
-expect('host-plugin', hostPlugin, 'wakeStartLine(chosen.text, chosen)')
-
-// 应声要**排在投第一句之前**: 气泡先到, 模型那一轮后到 —— 反过来就又要等模型
-// 2026-11-28: 开头多了"当天复用"那一支, 所以只看 create 之后的新开路径
-const startAt = hostPlugin.indexOf('async function startProactive(ctx, options = {}) {')
-const startEnd = startAt < 0 ? -1 : hostPlugin.indexOf('\n}\n', startAt)
-const startBody = startAt < 0 || startEnd < 0 ? '' : hostPlugin.slice(startAt, startEnd + 3)
-const createdAt = startBody.indexOf('const sessionId = String(created.sessionId)')
-const freshBody = createdAt < 0 ? '' : startBody.slice(createdAt)
-const openAt = freshBody.indexOf('const openRow = await writeOpenLine(sessionId)')
-const deliverAt = freshBody.indexOf('await deliverToBall(')
-if (freshBody === '' || openAt < 0 || deliverAt < 0 || openAt > deliverAt) {
-  failures.push('startProactive: 应声没有先落盘 (openLine 那一句要排在 deliverToBall 之前)')
-} else {
-  notes.push('ok   应声先落进 lw/out 再开轮 (3 s 内那颗气泡不靠模型)')
-}
-
-// 连点三次不许是同一句: 池子轮转 (抽那一段纯函数真跑, 不复制第二份)
-const lineAt = hostPlugin.indexOf('function wakeLineFor(lines, cursor) {')
-const lineEnd = lineAt < 0 ? -1 : hostPlugin.indexOf('\n}\n', lineAt)
-const lineSource = lineAt < 0 || lineEnd < 0 ? '' : hostPlugin.slice(lineAt, lineEnd + 3)
-if (lineSource === '') {
-  failures.push('host-plugin: 抽不出 wakeLineFor (名字或缩进改过?)')
-} else {
-  const fallback = grab(hostPlugin, /const ROUTER_WAKE_FALLBACK = '([^']+)'/) ?? ''
-  const wakeLineFor = new Function('ROUTER_WAKE_FALLBACK', `${lineSource}\nreturn wakeLineFor`)(fallback)
-  const pool = ['一', '二', '三']
-  const picks = []
-  let cursor = 0
-  for (let i = 0; i < 4; i += 1) {
-    const one = wakeLineFor(pool, cursor)
-    picks.push(one.text)
-    cursor = one.cursor
-  }
-  const rows = [
-    picks.join(''), // 连点四次的四句 (转一圈回到第一句)
-    wakeLineFor(pool, 7).text, // 游标越界夹回来 (7 % 3 = 1)
-    wakeLineFor(pool, -1).text, // 负数也夹回最后一句
-    wakeLineFor([], 0), // 空池子兜底
-  ]
-  const want = ['一二三一', '二', '三', { text: fallback, cursor: 0 }]
-  if (JSON.stringify(rows) === JSON.stringify(want)) {
-    notes.push('ok   wakeLineFor: 连着点不是同一句 (四拍一圈 / 越界夹回 / 空池兜底)')
-  } else {
-    failures.push(`wakeLineFor 轮转不对: got ${JSON.stringify(rows)} want ${JSON.stringify(want)}`)
-  }
-}
-
-// 池子本身至少三句且不重复, 并且**一句被动应声都不许有** (2.8.1 #31)
-const poolAt = hostPlugin.indexOf('const ROUTER_WAKE_TOPICS = Object.freeze([')
-const poolEnd = poolAt < 0 ? -1 : hostPlugin.indexOf('])', poolAt)
-const poolSource = poolAt < 0 || poolEnd < 0 ? '' : hostPlugin.slice(poolAt, poolEnd)
-const wakeLines = [...poolSource.matchAll(/'([^']+)'/gu)].map((one) => one[1])
-const passiveWake = ['怎么了', '怎么啦', '叫我', '在呢', '嗯?', '嗯嗯']
-const passiveHits = wakeLines.filter((one) => passiveWake.some((word) => one.includes(word)))
-if (wakeLines.length >= 3 && new Set(wakeLines).size === wakeLines.length && passiveHits.length === 0) {
-  notes.push(`ok   唤醒开场池子 ${wakeLines.length} 句, 全是主动找话题 (没有「怎么了」「嗯?」这类)`)
-} else {
-  failures.push(`唤醒开场池子不对 (句数 / 重复 / 被动句): ${JSON.stringify(wakeLines)}`)
-}
-if (hostPlugin.includes('const ROUTER_WAKE_LINES')) {
-  failures.push('host-plugin: 被动应声池 ROUTER_WAKE_LINES 还在 (2.8.1 #31 要的是主动找话题)')
-} else {
-  notes.push('ok   被动应声池已撤 (ROUTER_WAKE_LINES 不在了)')
-}
-
-
-// 门户那一侧: 点完自己补几拍, 换场不清屏上已有的气泡, 连点之间被覆盖的那一场也补得上
-expect('client.js', client, 'function watchWake')
+// 自动主动对话的多场补取与换场不清屏仍然保留
 expect('client.js', client, 'function adoptEchoRun')
 expect('client.js', client, 'function adoptProactiveRuns')
-expect('client.js', client, 'watchWake()')
-expect('client.js', client, '她这就说')
-// `run` 只有最新一场: 连点三次时中间那一场靠宿主记的 `recent` 补 (2.8.1 #8)
 expect('host-plugin', hostPlugin, 'recent: proactiveRecent.slice(-PROACTIVE_RECENT_MAX)')
 expect('host-plugin', hostPlugin, 'rememberRecent(sessionId)')
 expect('host-plugin', hostPlugin, 'proactiveRecent.push(one)')
@@ -2473,7 +2401,7 @@ const adoptSource = takeFunction('adoptEchoRun')
 if (adoptSource === '') {
   failures.push('client.js: 抽不出 adoptEchoRun (名字或缩进改过?)')
 } else if (adoptSource.includes('echoes = []')) {
-  failures.push('adoptEchoRun: 换场把屏上已有的气泡清了 (连点三次只剩最后一条)')
+  failures.push('adoptEchoRun: 换场把屏上已有的气泡清了')
 } else {
   notes.push('ok   adoptEchoRun 换场不清屏上已有的气泡')
 }
@@ -2482,22 +2410,15 @@ if (runsSource === '' || !runsSource.includes('proactiveNew(runs[i], proactiveSe
   || !runsSource.includes('adoptEchoRun(runs[i])') || !runsSource.includes('startedAt')) {
   failures.push('client.js: adoptProactiveRuns 没有按 startedAt 逐场走 proactiveNew + adoptEchoRun')
 } else {
-  notes.push('ok   adoptProactiveRuns 按 startedAt 升序逐场补 (中间那场也在)')
+  notes.push('ok   adoptProactiveRuns 按 startedAt 升序逐场补')
 }
 const ledgerBody = takeFunction('pollLedger')
 if (ledgerBody === '') {
   failures.push('client.js: 抽不出 pollLedger')
-} else if (!ledgerBody.includes('adoptProactiveRuns(run)') || /echoes = \[\]/u.test(ledgerBody)) {
+} else if (!ledgerBody.includes('adoptProactiveRuns(run)') || /echoes = []/u.test(ledgerBody)) {
   failures.push('pollLedger: 新一场那一支没走 adoptProactiveRuns')
 } else {
-  notes.push('ok   pollLedger 新一场那一支走 adoptProactiveRuns (与点完那几拍同一条)')
-}
-const wakePage = takeFunction('watchWake')
-if (wakePage.includes('var left = 8') && wakePage.includes('setTimeout(beat, 400)')
-  && wakePage.includes('adoptProactiveRuns(run)')) {
-  notes.push('ok   watchWake: 8 拍 x 400 ms, 每拍按 recent 补场, 到点交回 3 s 定时器')
-} else {
-  failures.push('client.js: watchWake 的拍数 / 间隔 / 补场有一条不对')
+  notes.push('ok   pollLedger 新一场那一支走 adoptProactiveRuns')
 }
 
 // ── 十八、一条气泡只装一样东西 (2.8.1 #9, 主人 2026-11-15) ──────────────────────
@@ -2635,173 +2556,21 @@ if (readingSource === '' || workKeySource === '') {
   }
 }
 
-// ── 二十、唤醒开场句必须从判断层里挑, 且不是被动式 (2.8.1 #31) ─────────────────
-//
-// 主人 2026-11-18: "发送的内容不能是'怎么了''嗯?'这种疑问句 ... 要求必须主动找话题, 话题必须依据
-// 判断层内容展开". 四段真值: ① 话题从那两处来源排出来 (关掉的不算 / 今天说过的沉底) ② 挑中的那句
-// 带 `source` (`usage` / `schedule` / `check` / `wish` / `fallback`), 门户把它透成 `meta.topicSource`
-// ③ 台词闸把被动开场拦下 (重选 3 次仍不合格才 `opener:"fallback"`) ④ 开场正文把话题单子交给模型
-
-/** 从一段正文里抽一个整函数 (头一行到它自己的收尾 `}`) */
-function sliceWakeFunction(source, header) {
-  const at = source.indexOf(header)
-  const end = at < 0 ? -1 : source.indexOf('\n}\n', at)
-  return at < 0 || end < 0 ? '' : source.slice(at, end + 3)
-}
-
-/** 从一段正文里抽一个 `const X = ...` 声明 (到下一个空行为止) */
-function sliceWakeConst(source, name) {
-  const at = source.indexOf(`const ${name} = `)
-  if (at < 0) return ''
-  const end = source.indexOf('\n\n', at)
-  return end < 0 ? '' : source.slice(at, end)
-}
-
-const wakeConsts = [
-  sliceWakeConst(hostPlugin, 'ROUTER_WAKE_TOPICS'),
-  sliceWakeConst(hostPlugin, 'ROUTER_WAKE_TOPIC_LINES'),
-  sliceWakeConst(hostPlugin, 'ROUTER_WAKE_FALLBACK'),
-  sliceWakeConst(hostPlugin, 'ROUTER_WAKE_PASSIVE_PREFIXES'),
-  sliceWakeConst(hostPlugin, 'ROUTER_WAKE_PASSIVE_CHARS'),
-  sliceWakeConst(hostPlugin, 'ROUTER_WAKE_RESELECT_MAX'),
-].filter((one) => one !== '').join('\n')
-const wakeDayKey = sliceWakeFunction(hostPlugin, 'function routerDayKey(now) {')
-const wakeLineFn = sliceWakeFunction(hostPlugin, 'function wakeLineFor(lines, cursor) {')
-const wakeSourceFn = sliceWakeFunction(hostPlugin, 'function wakeSourceOf(when) {')
-const wakePassiveFn = sliceWakeFunction(hostPlugin, 'function isPassiveOpener(text) {')
-const wakeTopicsFn = sliceWakeFunction(hostPlugin, 'function wakeTopicsOf(state, wishes, now) {')
-const wakeTopicFn = sliceWakeFunction(hostPlugin, 'function wakeTopicFor(state, wishes, now, cursor) {')
-const wakeStartFn = sliceWakeFunction(hostPlugin, 'function wakeStartLine(alreadySaid, material = {}) {')
-if ([wakeConsts, wakeDayKey, wakeLineFn, wakeSourceFn, wakePassiveFn, wakeTopicsFn, wakeTopicFn, wakeStartFn]
-  .some((one) => one === '')) {
-  failures.push('host-plugin: 抽不出唤醒话题那几段 (wakeTopicsOf / wakeTopicFor / isPassiveOpener / wakeStartLine 名字或缩进改过?)')
-} else {
-  const api = new Function([
-    wakeConsts,
-    wakeDayKey,
-    wakeLineFn,
-    wakeSourceFn,
-    wakePassiveFn,
-    wakeTopicsFn,
-    wakeTopicFn,
-    wakeStartFn,
-    'return { wakeTopicsOf, wakeTopicFor, wakeStartLine, isPassiveOpener, ROUTER_WAKE_TOPICS, ROUTER_WAKE_FALLBACK, ROUTER_WAKE_RESELECT_MAX }',
-  ].join('\n'))()
-  const wakeNow = Date.parse('2026-11-18T21:00:00+08:00')
-  const wakeDay = '2026-11-18'
-  const wakeState = {
-    checks: [
-      { id: 'c1', what: '打游戏太久', when: { kind: 'usage', minutes: 120 }, enabled: true },
-      { id: 'c2', what: '开会前提醒', when: { kind: 'event', beforeMinutes: 30 }, enabled: true },
-      { id: 'c3', what: '关掉的那条', when: { kind: 'time' }, at: '09:00', enabled: false },
-    ],
-    checksSaid: { c1: wakeDay },
-  }
-  const wakeWishes = [{ id: 'w1', what: '考四级', said: [] }]
-  const wakeTopics = api.wakeTopicsOf(wakeState, wakeWishes, wakeNow)
-  const wakeOrdered = wakeTopics.map((one) => one.what)
-  const wakeSources = wakeTopics.map((one) => one.source)
-  const wakeFirst = api.wakeTopicFor(wakeState, wakeWishes, wakeNow, 0)
-  const wakeClicks = []
-  const wakeClickSources = []
-  let wakeCursor = 0
-  for (let i = 0; i < 3; i += 1) {
-    const one = api.wakeTopicFor(wakeState, wakeWishes, wakeNow, wakeCursor)
-    wakeClicks.push(one.text)
-    wakeClickSources.push(one.source)
-    wakeCursor = one.cursor
-  }
-  const wakeChats = []
-  wakeCursor = 0
-  for (let i = 0; i < 3; i += 1) {
-    const one = api.wakeTopicFor({}, [], wakeNow, wakeCursor)
-    wakeChats.push(one.text)
-    wakeCursor = one.cursor
-  }
-  const wakeAllSaid = api.wakeTopicFor(
-    { checks: wakeState.checks, checksSaid: { c1: wakeDay, c2: wakeDay } },
-    wakeWishes,
-    wakeNow,
-    0,
-  )
-  // 台词闸: 被动开场一律判 true, 带话题的长句 / 不带问号的主动开场判 false
-  const gateCases = [
-    ['怎么了?', true],
-    ['嗯? 叫我?', true],
-    ['在吗', true],
-    ['在不在', true],
-    ['有啥事', true],
-    ['嗯嗯, 在的.', true],
-    ['今天怎么样?', true],
-    ['今天过得怎么样呀', false],
-    ['你之前提到的「开会前提醒」, 我还记着呢, 别忘了哦~', false],
-    [api.ROUTER_WAKE_FALLBACK, false],
-  ]
-  const gateBroken = gateCases
-    .filter(([text, want]) => api.isPassiveOpener(text) !== want)
-    .map(([text]) => text)
-  // 一整圈游标扫下来一句被动都不许有 (池子 / 句式 / 兜底三处一起看)
-  const sweep = []
-  for (let i = 0; i < 40; i += 1) sweep.push(api.wakeTopicFor(wakeState, wakeWishes, wakeNow, i).text)
-  for (let i = 0; i < 40; i += 1) sweep.push(api.wakeTopicFor({}, [], wakeNow, i).text)
-  const sweepPassive = sweep.filter((one) => api.isPassiveOpener(one))
-  const wakePrompt = api.wakeStartLine(wakeFirst.text, wakeFirst)
-  const wakeCases = [
-    ['今天说过的沉底 / 关掉的不算', JSON.stringify(wakeOrdered)
-      === JSON.stringify(['开会前提醒', '考四级', '打游戏太久'])],
-    ['三条信号的 source 各就各位', JSON.stringify(wakeSources)
-      === JSON.stringify(['schedule', 'wish', 'usage'])],
-    ['第一句带判断层里的那件事', wakeFirst.text.includes('「开会前提醒」')
-      && wakeFirst.source === 'schedule' && wakeFirst.opener === 'active'],
-    ['连点三次不是同一句', new Set(wakeClicks).size === 3],
-    ['三次都从判断层里挑', wakeClicks.every((one) => one.includes('「')
-      && (one.includes('开会前提醒') || one.includes('考四级') || one.includes('打游戏太久')))],
-    ['三次的 source 互不相同', new Set(wakeClickSources).size === 3],
-    ['三次都不是被动式', wakeClicks.every((one) => api.isPassiveOpener(one) === false)],
-    ['判断层空了就挑主动开场', wakeChats.every((one) => api.ROUTER_WAKE_TOPICS.includes(one))
-      && new Set(wakeChats).size === 3],
-    ['两件都说过了也挑得出一件', wakeAllSaid.text.includes('「考四级」')],
-    ['开场交代别重复那一句', wakePrompt.includes('不要重复它')],
-    ['开场要求主动找话题', wakePrompt.includes('主动找话题')],
-    ['开场把话题单子交给她', wakePrompt.includes('开会前提醒') && wakePrompt.includes('考四级')],
-    ['开场点名不许被动应声', wakePrompt.includes('「怎么了」「嗯?」')],
-  ]
-  const wakeBroken = wakeCases.filter((one) => one[1] !== true).map((one) => one[0])
-  if (gateBroken.length === 0) {
-    notes.push('ok   isPassiveOpener: 被动开场一律拦下 (怎么了 / 嗯? / 在吗 / 短问句), 带话题的长句放行')
-  } else {
-    failures.push(`isPassiveOpener 判错了: ${JSON.stringify(gateBroken)}`)
-  }
-  if (wakeBroken.length === 0 && sweepPassive.length === 0) {
-    notes.push('ok   wakeTopicFor: 话题从判断层里挑 (source 三档 / 沉底 / 关掉 / 空判断层 / 连点三句不同)')
-  } else {
-    failures.push(`wakeTopicFor 真值表不对: ${wakeBroken.join(' / ')}; 整圈扫出被动句 ${JSON.stringify(sweepPassive[0] ?? '')}`
-      + ` (ordered=${JSON.stringify(wakeOrdered)})`)
-  }
-  if (api.ROUTER_WAKE_RESELECT_MAX === 3) {
-    notes.push('ok   重选上限 3 条 (三次都不合格才走 fallback)')
-  } else {
-    failures.push(`ROUTER_WAKE_RESELECT_MAX 不是 3: ${JSON.stringify(api.ROUTER_WAKE_RESELECT_MAX)}`)
-  }
-}
-
-// 那一句的来处跟着行走: 宿主把 `topicSource` 写进 jsonl, 门户透成 `meta.topicSource` 与 `data-topic`
-expect('host-plugin', hostPlugin, 'openTopic: chosen.source')
-expect('host-plugin', hostPlugin, '...(openTopic === \'\' ? {} : { topicSource: openTopic })')
-expect('host-plugin', hostPlugin, 'source: chosen.source')
-expect('host-plugin', hostPlugin, 'opener: chosen.opener')
-if (hostPlugin.includes("the router spoke (wake: ${chosen.source})")) {
-  notes.push('ok   唤醒那一行按 `the router spoke (wake: <source>)` 落日志 (真机 logcat 照这条 grep)')
-} else {
-  failures.push('host-plugin: 唤醒的日志行没有 `the router spoke (wake: <source>)` 形状')
-}
+// ── 二十、手动唤醒专用话题函数已删, 自动主动对话的 topicSource 仍透传 ────────────
+const retiredWakeSymbols = [
+  'ROUTER_WAKE_TOPICS', 'ROUTER_WAKE_TOPIC_LINES', 'ROUTER_WAKE_FALLBACK',
+  'ROUTER_WAKE_PASSIVE_PREFIXES', 'ROUTER_WAKE_PASSIVE_CHARS', 'ROUTER_WAKE_RESELECT_MAX',
+  'wakeLineFor', 'wakeTopicsOf', 'wakeSourceOf', 'isPassiveOpener',
+  'wakeTopicFor', 'wakeStartLine', 'routerWakeNow',
+]
+const stillPresent = retiredWakeSymbols.filter((one) => hostPlugin.includes(one))
+expectSame('host-plugin: 手动唤醒专用常量与函数全部删除', stillPresent, [])
+expectSame('host-plugin: 自动主动对话仍把 topicSource 写进 lw/out',
+  hostPlugin.includes("...(openTopic === '' ? {} : { topicSource: openTopic })"), true)
 expect('client.js', client, 'item.meta = { topicSource: topicSource }')
 expect('client.js', client, "row.setAttribute('data-topic', item.meta.topicSource)")
-if (client.includes("typeof line.topicSource === 'string'")) {
-  notes.push('ok   门户把 jsonl 的 topicSource 透成气泡元数据 (老行没有这一格就不写)')
-} else {
-  failures.push('client.js: outItemOf 没读 line.topicSource')
-}
+expectSame('client.js: outItemOf 读 topicSource', client.includes("typeof line.topicSource === 'string'"), true)
+
 // ── 二十一、拖文件进输入区 = 加附件 (2.8.1 #34) ───────────────────────────────
 //
 // 主人: "前台门户的输入框也要像后台DSH一样可拖放文件加入". 四条都真跑 (抽出原文, 假节点假事件):
@@ -3124,8 +2893,32 @@ expect('client.js', client, 'function pickSync')
 expect('client.js', client, 'openTerminal()')
 expect('client.js', client, String(!client.includes("call('portalMenuPick', 'sync')")), 'true')
 // 抽屉不再画那一行 (球菜单那一份仍是原生下拉: `PortalMenu.kt` 一个字节没改)
-expect('client.js', client, "item.id === 'settings' || item.id === 'portal'")
+expect('client.js: 回到后台单独排在菜单第一行', client, "if (item && item.id === 'portal') portalRow(item)")
+expect('client.js', client, "if (item && item.id === 'settings') portalRow(item)")
 expect('PortalMenu.kt 仍带 sync 那一行', portalMenu, 'id = "sync"')
+const moreOrder = [
+  "if (item && item.id === 'portal') portalRow(item)",
+  "drawerRow('主动对话'", "drawerRow('探索记录'", "drawerRow('开发台'",
+  "drawerRow('自动任务'", "drawerRow('快捷指令'", "drawerRow('能力'",
+  "if (item && item.id === 'settings') portalRow(item)",
+  "if (item && item.id === 'feedback') portalRow(item)",
+].map((needle) => client.indexOf(needle))
+expectSame('更多大标题与九项固定顺序', [
+  client.includes("h('h3', null, '更多')"),
+  client.includes("h('h3', null, '常用')"),
+  client.includes("h('h3', null, '记录与开发')"),
+  moreOrder.every((at, index) => at >= 0 && (index === 0 || at > moreOrder[index - 1])),
+], [true, false, false, true])
+expect('主动对话与探索面板动作行无灰色底条', client,
+  'background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}')
+expectSame('历史窗口行不再被 contain / 固定 min-height 裁切', [
+  client.includes('overscroll-behavior:contain;display:flex'),
+  client.includes('padding:4px 2px 10px;scroll-padding:8px 0'),
+  client.includes('flex:0 0 auto;height:auto;max-height:none;min-height:0;box-sizing:border-box;overflow:visible;align-items:flex-start'),
+  client.includes('if (els.historyList) els.historyList.scrollTop = 0'),
+  client.includes('els.historyQuery.focus({ preventScroll: true })'),
+  client.includes('contain:layout style}'),
+], [true, true, true, true, true, false])
 
 // ③ 语音输入那一套: 长按当场开录 → 桥 → LwSpeech → 回推
 expect('client.js', client, "call('portalVoice'")
@@ -3575,7 +3368,8 @@ if (refsSource === '' || bubbleSource === '') {
   const nodesSource = takeFunction('nodesOf')
   const peerWiring = [
     ['peerZone 按 cwd 算', nodesSource.includes('inPeerWorkspaces(zoneRow.cwd)')],
-    ['电脑那头那一行收进 peerRows', nodesSource.includes('peerRows.push({')],
+    ['后台最终正文收进 peerRows (同轮只留最后一条)', nodesSource.includes('peerRows[lastBackendRow] = backendRow')
+      && nodesSource.includes('peerRows.push(backendRow)')],
     ['身份前缀 peer 与 lw/out 不撞', nodesSource.includes("id: 'peer")],
     ['这一轮有 lw_say 的行就不补', nodesSource.includes('if (!spokeInOut)')],
     ['补进来的正文也算她说了 (不再画 note)', nodesSource.includes('rows[pq].peer === true')],
@@ -5025,7 +4819,8 @@ expect('卡的固定最小高 (换档不跳)', client, 'min-height:196px')
 // ── 第三十五节: 「问这一屏」一次答完, 不落探索态 (2.8.1 #F7) ───────────────────
 //
 // 点这一行只读那一屏: 答案当场回来, 不开探索、不写探索账本.
-expect('抽屉里有「问这一屏」', client, "drawerRow('问这一屏'")
+expectSame('更多里不再有「问这一屏」', client.includes("drawerRow('问这一屏'"), false)
+expect('空态快捷入口仍保留问这一屏', client, "shortcut('问这一屏'")
 expect('只读宿主那条只读路由', client, "fetch('/lw-ask-screen?displayId=0'")
 expect('答案落成一句话', client, "'：' + body")
 expect('先走应用内那条', client, "call('portalAskScreen', 0)")

@@ -70,17 +70,23 @@ const sourceChecks = [
   // 6. 部署方指定 bash 与 ripgrep
   check('6 bash-local 读 DSH_BASH 并用它拼 argv', 'packages/shell/bash-local/src/index.ts', [
     'process.env.DSH_BASH',
-    /\[shellExecutable\(\), '-c', spec\.command\]/u,
+    'executable: shellExecutable()',
   ]),
-  check('6 tool-fs-search 先认 DSH_RG_PATH', 'packages/fs/tool-fs-search/src/search-core.ts', [
+  check('6 util-ripgrep 先认 DSH_RG_PATH', 'packages/util/ripgrep/src/index.ts', [
     'process.env.DSH_RG_PATH',
     /return configured/u,
   ]),
+  check('安卓 app-boot 没有原生 addon 时走 --expose-internals', 'packages/boot/app-boot/src/profile-resolution/resolver.ts', [
+    'function internalModuleLoader(',
+    "require('internal/modules/esm/loader')",
+    'function inertInterception(',
+  ]),
 
   // 5. 硬链接被平台拒绝时退化成独占拷贝
-  check('5 fs-local 新建文件退成独占拷贝', 'packages/fs/fs-local/src/fsio.ts', [
-    'function isLinkUnavailable(',
-    /copyFile\(tempPath, absolutePath, fsConstants\.COPYFILE_EXCL\)/u,
+  // 0.3.0 把受保护的创建搬到 util-file-operations, 判据跟着落到新家
+  check('5 file-operations 新建文件退成独占拷贝', 'packages/util/file-operations/src/index.ts', [
+    'const COPYFILE_EXCL = 1',
+    /fs\.copyFile\(tempPath, path, COPYFILE_EXCL\)/u,
   ]),
   check('5 会话 generation 退成独占拷贝', 'packages/session/session-persistence-jsonl/src/generation.ts', [
     'function isLinkUnavailable(',
@@ -102,7 +108,7 @@ const sourceChecks = [
   // 7. 全接口绑定改成显式开关
   check('7 web-app 有 --allow-lan 且通配地址要它', 'packages/bundle/web-app/src/startup.ts', [
     ".option('--allow-lan'",
-    /options\.allowLan !== true/u,
+    /!options\.allowLan\b/u,
   ]),
 ]
 

@@ -27,6 +27,7 @@ const read = (path) => readFile(new URL(path, root), 'utf8')
 
 import { hostSource, toolTextOf } from './lib/tool-blocks.mjs'
 const host = await hostSource()
+const sayBlock = await toolTextOf('lw_say')
 const outFile = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/OutFile.kt')
 const outWatch = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/OutWatch.kt')
 const bridge = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/PortalBridge.kt')
@@ -294,9 +295,13 @@ check('lw_notify 工具下线 (通知只有一个来源: lw/out)',
 
 /* ── 九、浮球那侧的正文闸 + persona 的出口 ──────────────────────────────── */
 
-check('luwi 在 BALL_SILENT_PRESETS 里 (正文不进框、不念)', /const BALL_SILENT_PRESETS = new Set\(\['explore', 'luwi'\]\)/.test(host))
+check('只有探索场静默; 有 lw_say 的轮由工具朗读, 没走 lw_say 的轮正常朗读后台回复',
+  /const BALL_SILENT_PRESETS = new Set\(\['explore'\]\)/.test(host)
+    && /if \(replyTurnHadSay\(session\.id\)\) return/.test(host))
 check('persona 不再把 lw_overlay op=say 当发言通道', !/lw_overlay op=say/.test(persona) && !/lw_sticker op=say/.test(persona))
-check('persona 里 lw_say 是唯一出口', /发言只走 lw_say/.test(persona) && /正文不发言/.test(persona))
+check('persona 要求后台最终回复逐字重复 lw_say, 多条单换行连接',
+  /发言只走 lw_say/.test(persona) && /必须逐字重复同一段文字/.test(persona)
+    && /单个换行连接/.test(persona))
 // 2026-11-10 主人这一轮把口径说死了: 图走 lw_say 的 image (副本), 表情走 lw_say 的 sticker (引用),
 // lw_sticker 只留着 op=list 找素材, op=say 是宿主底层 (球的回复框那条路)
 check('persona 写死「表情只走 lw_say 的 sticker, lw_sticker 只 op=list」',
@@ -371,9 +376,10 @@ check('一次说几句时朗读等它们上完屏再开口 (耳朵不比眼睛�
     && /const spokenWait = written\.reduce/.test(host))
 // 朗读与显示分离 (2026-11-10, 方案 docs/Luwi-朗读与显示分离-方案-2026-11-09.md §4.2):
 // **jsonl 一个字节都不动**, `voice` 只走朗读流, 绝不进显示字段
-check('jsonl 的显示字段没被朗读稿改动 (话那一行只有 kind/text, 数组那三样还是 kind/text/sticker)',
-  /\{ kind: 'text', text: texts\[index\] \}/.test(host)
-    && !/\{ kind: 'text'[^}]*\bvoice\b/.test(host)
+check('jsonl 的显示字段没被朗读稿改动 (文字行带 origin/turn, 不带 voice)',
+  /\{ kind: 'text', text: texts\[index\], \.\.\.replyFields \}/.test(sayBlock)
+    && /origin: 'say'/.test(sayBlock)
+    && !/\{ kind: 'text'[^}]*\bvoice\b/.test(sayBlock)
     // 只禁"往 lwOutAppend 里塞 voice 那个键"; `voiceDelivery.current` 是球那一场的会话 id (2.8.1 #31), 不是朗读稿
     && !/lwOutAppend\([^)]*\bvoice\s*:/.test(host))
 check('`voice` 是念法不是说法: 只交给 readAloudScript, 差异落一行日志',
@@ -387,12 +393,12 @@ check('朗读走朗读流 (op=read), 新一轮先 op=cancel',
     && /readAloudSegments/.test(host))
 check('她的那几行时间单调不减 (宿主写 at 时取 max(base, 上一行 + 1))',
   /const at = Math\.max\(base, mark\.at \+ 1\)/.test(host) && !/var floorAt = 0/.test(client))
-// 2026-11-28 口径: turn end **不再往 lw/out 补一行** —— 后台正文不是"她说的", 只在日志里留一行读数
-// (旧行为是 `saidLines === 0` 时 `lwOutAppend(..., event.time)`, 见推送口径正本)
-check('turn end 不再补行 (只记一行"这一轮没开口"的读数)',
-  !/the reply had no lw_say line, so it was added/u.test(host)
-    && /noteSilentTurn\(ctx, session\.id/.test(host)
-    && !/turnOutCount/.test(host))
+check('turn end: 没走 lw_say 的后台正文按轮补一条, 走了 lw_say 时不重复',
+  /startReplySync\(ctx\)/.test(host)
+    && /if \(state\.hadSay\) return/.test(host)
+    && /origin: 'backend'/.test(host)
+    && /lwOutHasBackendTurn\(/.test(host)
+    && /noteSilentTurn\(ctx, session\.id/.test(host) === false)
 // 状态点 (2026-11-10 主人: "旧的两处标识 新对话（绿）对话中（蓝）也加在那个点里"):
 // 它贴在头像右下角, 一顆点三态; 旧的两颗/那行都撤了
 check('状态点在头像右下角, 三态 (新对话 / 对话中 / 正在做), 旧标识都撤了',
@@ -540,8 +546,23 @@ check('前台那一档不弹 (`importance > IMPORTANCE_FOREGROUND` 才是后台)
 check('先推进水位再判要不要弹 (前台画过的那几句不许切出去补弹)',
   drainBody.includes('marks[id] = page.max')
     && drainBody.indexOf('marks[id] = page.max') < drainBody.indexOf('wants(importance)'), drainBody.slice(0, 200))
-check('一句一条: id 由会话与 seq 合成, 落在 0x4C57 那一段 (不撞常驻 1 / 工具 2)',
-  /fun sayId\(session: String, seq: Int\): Int =/.test(lwNotify) && /0x4C570000/.test(lwNotify))
+check('通知 id 落在 0x4C57 那一段 (不撞常驻 1 / 工具 2), 同一轮共用一条',
+  /fun sayId\(session: String, seq: Int\): Int =/.test(lwNotify)
+    && /fun sayTurnId\(session: String, turn: String\): Int =/.test(lwNotify)
+    && /0x4C570000/.test(lwNotify))
+check('同一轮多条 lw_say 聚合成一条通知, 更新时不再响铃, 不丢前文',
+  /line\.kind == "text" \|\| line\.kind == "voice"/.test(outNotify)
+    && /line\.turn\.isNotEmpty\(\)/.test(outNotify)
+    && /it\.text = if \(it\.text\.isEmpty\(\)\) part else it\.text \+ "\\n" \+ part/.test(outNotify)
+    && /LwNotify\.say\(context, id, line\.seq, line\.at, title, agg\.text, line\.turn, first\)/.test(outNotify)
+    && /setOnlyAlertOnce\(!alert\)/.test(lwNotify))
+check('通知正文整段进 BigTextStyle, 不截断也不压成单行',
+  /NotificationCompat\.BigTextStyle\(\)\.bigText\(body\)/.test(lwNotify)
+    && /setContentText\(body\)/.test(lwNotify)
+    && !/substring\(|take\(\d+\)|ellipsize/.test(lwNotify))
+check('浮标浮窗可见时不再被进程 importance 误判成前台而不弹通知',
+  /AppForeground\.visible/.test(outNotify)
+    && /val show = wants\(importance\) \|\| !AppForeground\.visible/.test(outNotify))
 check('她的话点通知只把应用推到前台 (intent 不带会话 extra)',
   !/EXTRA_OPEN_SESSION|EXTRA_OPEN_LIVE/.test(lwNotify)
     && /FLAG_ACTIVITY_CLEAR_TOP/.test(lwNotify))
@@ -580,13 +601,13 @@ for (const key of [
 // `kind:"text"` 与 `kind:"image"`), 表情那一行带一个 `[…]` 占位正文。两条路都断掉之后, 一行就是
 // 一个气泡; 老行由门户拆开 (真值在 `check-luwi-portal` 第十八节真跑)
 
-const sayBlock = await toolTextOf('lw_say')
 check('lw_say 那一段抠得到 (一条气泡只装一样东西的判据都在里头)', sayBlock !== '',
   'host-plugin/lw/{core,screen,media,feed}.mjs 里没有 lw_say')
 check('话那一行不再并媒体 (没有 withImage / withFile 那种 prepare)',
   !sayBlock.includes('const withImage') && !sayBlock.includes('const withFile'), sayBlock.slice(0, 160))
-check('话那一行只有 kind 与 text (第二个参数就是那两个字段, 没有 prepare)',
-  /\{ kind: 'text', text: texts\[index\] \}\)\)/.test(sayBlock))
+check('话那一行只有 kind/text/origin/turn, 不带朗读稿与 prepare',
+  /\{ kind: 'text', text: texts\[index\], \.\.\.replyFields \}\)/.test(sayBlock)
+    && !/\bvoice\b/.test(sayBlock.match(/\{ kind: 'text'[^}]*\}/)?.[0] ?? ''))
 check('图与文件各落自己那一行 (fields 里只有 kind)',
   /\{ kind: 'image' \}, async \(seq\) => \{/.test(sayBlock)
     && /\{ kind: 'file' \}, async \(seq\) => \{/.test(sayBlock))
@@ -596,8 +617,8 @@ check('工具描述写明"一条气泡只装一样东西" (模型读得到的那
 // 2026-11-28 晚: 「每轮至少一条」的第二个副本在工具说明里 —— 模型每个 step 都会重读它, 比 persona 更近.
 // 同一轮 step 1 说过之后, step 2 会照它再补一句 (真机 `lw/out` 每轮 2 行就是这么来的)
 check('lw_say 的工具说明不再要求「每轮至少一条」', !sayBlock.includes('Every turn says at least one line'))
-check('lw_say 的工具说明写明回执之后那一步仍是同一轮',
-  /the step after this call is the same turn/.test(sayBlock))
+check('lw_say 的工具说明要求最终正文逐字重复同一段文字',
+  /the final reply body MUST repeat exactly the text sent here/.test(sayBlock))
 check('lw_say 回执点明「这一轮已经说过」', sayBlock.includes("that is this turn's line"))
 check('persona 不再要求每轮至少一条', !persona.includes('至少一条'))
 check('门户把老行拆成两项 (outItemsOf 存在, nodesOf 走它)',

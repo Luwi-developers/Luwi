@@ -1072,7 +1072,8 @@ window.__ModuleLoader__.load({
       '#lwp-brand:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#3964fe);outline-offset:2px}',
       '#lwp-brand .lwp-mark{position:relative;flex:none;width:28px;height:28px;display:block}',
       // 头像换成自定义那张时可能是方图: 圆裁 + 铺满, 28px 的框不变 (布局不跟着图抖)
-      '#lwp-brand .lwp-mark img{display:block;width:28px;height:28px;border-radius:999px;object-fit:cover}',
+      '#lwp-brand .lwp-mark img{display:block;width:28px;height:28px;border-radius:0;object-fit:contain}',
+      '#lwp-brand .lwp-mark[data-photo="on"] img{border-radius:999px;object-fit:cover}',
       // 昵称与读数在头栏只是标识 (2026-11-19: 搬出按钮, 于是点那两个字什么都不发生)
       '#lwp-head .lwp-brand-text{display:flex;flex-direction:column;min-width:0;gap:1px}',
       '#lwp-head .lwp-brand-name{font-size:15px;font-weight:600;line-height:1.15;letter-spacing:.01em;',
@@ -1113,7 +1114,7 @@ window.__ModuleLoader__.load({
       '#lwp-history{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;',
       'padding:0 20px;background:rgba(0,0,0,.4)}',
       '#lwp-history[hidden]{display:none}',
-      '#lwp-history .lwp-history-card{width:100%;max-height:78%;display:flex;flex-direction:column;',
+      '#lwp-history .lwp-history-card{width:100%;max-height:78%;min-height:0;overflow:hidden;display:flex;flex-direction:column;',
       'gap:10px;box-sizing:border-box;padding:16px;border-radius:28px;',
       'background:var(--lwp-glass-fill,rgba(252,253,254,.96));',
       // DOT supplies the foreground and the matching card surface together.
@@ -1128,9 +1129,10 @@ window.__ModuleLoader__.load({
       'border:1px solid var(--dsw-alias-border-l1,rgba(15,23,42,.12));border-radius:12px;padding:9px 12px;',
       'font:inherit;font-size:13px;background:#fff;color:var(--history-ink,#18181b);flex:none}',
       '#lwp-history input[type="search"]::placeholder{color:#6b7280}',
-      '#lwp-history .lwp-history-list{flex:1;min-height:0;overflow-y:auto;display:flex;',
-      'flex-direction:column;gap:6px;contain:layout style}',
+      '#lwp-history .lwp-history-list{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;display:flex;',
+      'flex-direction:column;gap:6px;padding:4px 2px 10px;scroll-padding:8px 0}',
       '#lwp-history .lwp-history-row{appearance:none;display:flex;flex-direction:column;gap:2px;',
+      'flex:0 0 auto;height:auto;max-height:none;min-height:0;box-sizing:border-box;overflow:visible;align-items:flex-start;',
       'text-align:left;border:0;border-radius:14px;padding:9px 11px;font:inherit;',
       'color:var(--history-ink,#18181b);background:rgba(15,23,42,.045)}',
       '#lwp-history .lwp-history-row[data-current="on"]{background:rgba(57,100,254,.16)}',
@@ -1658,12 +1660,10 @@ window.__ModuleLoader__.load({
       '#lwp-drawer button{appearance:none;border:1px solid var(--dsw-alias-border-l1,rgba(15,23,42,.12));',
       'background:transparent;color:inherit;border-radius:8px;padding:3px 8px;font:inherit;font-size:12px}',
       '#lwp-drawer .lwp-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;',
-      // 2026-11-15: 检测项一多, 动作行会滚出抽屉的可视区 —— 那看起来就是"按钮点不动"。
-      // 钉在抽屉底部 (sticky), 玻璃底自己铺一层, 下面的行滚过去也不会透出来
+      // 钉在抽屉底部但不铺灰色底条: 按钮只保留自身文字与细边框
       'position:sticky;bottom:0;padding-top:8px;padding-bottom:2px;',
-      'background:var(--dsw-specific-menu,var(--lwp-glass-fill));',
-      '-webkit-backdrop-filter:var(--lwp-glass-blur);backdrop-filter:var(--lwp-glass-blur)}',
-      '#lwp-drawer .lwp-actions button{min-height:36px;padding:6px 14px;font-size:13px}',
+      'background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}',
+      '#lwp-drawer .lwp-actions button{min-height:36px;padding:6px 14px;font-size:13px;background:transparent;box-shadow:none}',
 
       // 顶上那颗提示 (2.8.1 #12): 抽屉盖着的时候输入卡里那行 `#lwp-note` 在它后面, 写了也看不见 ——
       // 「开始这一趟」「刷新」按下去于是与"没接上"同形。这一颗挂在 root 上 (不在抽屉里), 重画抽屉不会
@@ -1673,7 +1673,6 @@ window.__ModuleLoader__.load({
       '#lwp-hero .lwp-hero-mark{cursor:pointer;animation:none;box-shadow:none;background:none}#lwp-hero .lwp-hero-mark img{height:112px}#lwp-hero .lwp-hero-mark[data-photo="off"] img{image-rendering:pixelated}#lwp-hero .lwp-hero-mark[data-photo="on"] img{width:124px;height:124px;box-shadow:none}',
       '#lwp-send,#lwp-send:hover:not(:disabled){width:48px;height:48px;background:#ce2026;color:white}',
       '#lwp-drawer .lwp-menu-row{min-height:48px;border:0;border-radius:0;background:none;justify-content:space-between}',
-      '#lwp-drawer .lwp-dot-tools summary{padding:14px;min-height:48px;font-size:15px;cursor:pointer}',
       '#lwp-hero .lwp-dot-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;margin-top:24px}',
       '#lwp-hero .lwp-dot-actions button{font:inherit;font-size:14px;color:inherit;min-height:48px;min-width:48px;background:none;border:none;padding:0 9px}',
       '#lwp-toast{position:absolute;left:50%;transform:translateX(-50%);top:64px;z-index:6;',
@@ -1705,7 +1704,8 @@ window.__ModuleLoader__.load({
       '#lwp-root #lwp-sticker-panel .lwp-sticker-cell[data-add="on"]{background:var(--control);color:var(--ink)}',
       '#lwp-root #lwp-history{--history-ink:var(--ink)}',
       '#lwp-root #lwp-history .lwp-history-card,#lwp-root #lwp-preview .lwp-preview-card,#lwp-root #lwp-menu{background:var(--field);color:var(--ink)}',
-      '#lwp-root #lwp-history input[type="search"],#lwp-root #lwp-history .lwp-history-row{background:var(--paper);color:var(--ink);min-height:48px}',
+      '#lwp-root #lwp-history input[type="search"]{background:var(--paper);color:var(--ink);min-height:48px}',
+      '#lwp-root #lwp-history .lwp-history-row{background:var(--paper);color:var(--ink);min-height:0;height:auto;flex:0 0 auto;overflow:visible}',
       '#lwp-root #lwp-history .lwp-history-row[data-current="on"]{background:var(--control);box-shadow:inset 3px 0 var(--ink)}',
       '#lwp-root #lwp-history input::placeholder,#lwp-root #lwp-history .lwp-history-when,#lwp-root #lwp-history .lwp-history-empty{color:var(--tone);opacity:1}',
       '#lwp-root #lwp-history .lwp-history-new{background:#be1924;color:white;min-height:48px}',
@@ -1719,8 +1719,10 @@ window.__ModuleLoader__.load({
       '#lwp-root:not([data-mode="terminal"]) #lwp-head{border:0;color:var(--ink);background:var(--paper);gap:4px;padding:4px 12px}',
       '#lwp-head #lwp-brand,#lwp-head .lwp-tab,#lwp-head .lwp-tab.lwp-tab-icon{min-width:48px;min-height:48px;display:grid;place-items:center;border:0;background:none;color:inherit}',
       '#lwp-head .lwp-tab[data-on="on"]{text-decoration:underline;text-underline-offset:6px}',
-      '#lwp-head #lwp-busy{width:16px;height:16px;bottom:-4px;right:-6px;background:var(--ink);color:var(--paper);border:1px solid var(--paper);font:bold 11px/14px monospace;animation:none}',
-      '#lwp-busy:after{content:"○"}#lwp-busy[data-state="chat"]:after{content:"✓"}#lwp-busy[data-state="busy"]:after{content:"…"}',
+      '#lwp-root #lwp-head #lwp-busy{width:10px;height:10px;bottom:0;right:0;background:#22c55e;color:transparent;border:2px solid var(--field);font:0/0 a;animation:none}',
+      '#lwp-root #lwp-head #lwp-busy[data-state="chat"]{background:#3b82f6}',
+      '#lwp-root #lwp-head #lwp-busy[data-state="busy"]{background:#f59e0b;animation:lwp-pulse 1.7s ease-in-out infinite}',
+      '#lwp-root #lwp-head #lwp-busy:after{content:none}',
       '#lwp-root:not([data-mode="terminal"]) #lwp-card{background:var(--field);border:0;border-radius:24px;box-shadow:none;color:var(--ink)}',
       '#lwp-root:not([data-mode="terminal"]) #lwp-input{font-size:16px;color:var(--ink);line-height:1.55}',
       '#lwp-root:not([data-mode="terminal"]) #lwp-input::placeholder{color:var(--tone);opacity:1}',
@@ -1734,7 +1736,8 @@ window.__ModuleLoader__.load({
       '#lwp-root #lwp-drawer .lwp-menu-row{min-height:60px;padding:12px 2px;border-bottom:1px solid var(--line);font-size:16px;color:var(--ink)}',
       '#lwp-root #lwp-drawer .lwp-menu-row em{color:var(--tone);font-size:13px}',
       '#lwp-root #lwp-drawer .lwp-menu-badge{background:var(--ink);color:var(--paper);border-radius:5px}',
-      '#lwp-root #lwp-hero .lwp-hero-mark img{border-radius:50%;object-fit:cover;width:136px;height:136px;max-width:none;box-shadow:none}',
+      '#lwp-root #lwp-hero .lwp-hero-mark img{border-radius:0;object-fit:contain;width:auto;height:136px;max-width:180px;max-height:136px;box-shadow:none}',
+      '#lwp-root #lwp-hero .lwp-hero-mark[data-photo="on"] img{border-radius:50%;object-fit:cover;width:136px;height:136px;max-width:none}',
       '#lwp-hero .lwp-dot-actions button{font-size:14px;border-bottom:1px solid var(--line);border-radius:0}',
       '#lwp-hero .lwp-hero-name:after{content:"";display:inline-block;width:6px;height:6px;background:#e62329;border-radius:50%;margin-left:5px}',
       '#lwp-root #lwp-toast{background:var(--ink);color:var(--paper);border:none;font-size:14px}',
@@ -1768,13 +1771,8 @@ window.__ModuleLoader__.load({
       var sessionId = null
       var status = null
       var drawer = ''
-      /**
-       * 判断抽屉里那一句"这一下有没有出去" (2026-11-15)
-       *
-       * `portalTick` / `portalTickEnabled` 都是同步桥调用, 但判断本身在宿主那一侧异步跑 —— 点上
-       * 之后屏上若一个字都不变, 与"按钮没接上"分不开。回执留 6 s, 之后自己收掉
-       */
-      var tickNote = ''
+      /** 主动对话开关那一句回执: 留 6 s 后自己收掉 */
+      var talkNote = ''
       // 「虚拟屏」那一项的二级项: 原生清单里的一项带 children 时暂存在这里, 抽屉切进 `screen` 态再画
       var screenItems = []
       // 这一层上一拍长什么样 (签名): 建屏那几秒里每拍只问一次, 变了才重画 (2.8.1 #F6)
@@ -1811,7 +1809,6 @@ window.__ModuleLoader__.load({
        * 那张不算 —— 原来拿 `avatar !== MARK_PNG` 判, 而换套之后 `avatar` 是 data URL, 永远不等于
        * 内嵌那个常量, 于是终端页那圈描边自己冒了出来 (`face.json` 的 `avatar` 明明还是空串)
        */
-      var dotFace = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAcCAYAAAB75n/uAAABPklEQVR4nKWWu20DQQxE1YIzV+DUVSh3P+rAmXLDpShVogaUqgcHtoMVeAAPo9nh5+wDCJz4mcf9aPd2u+bz/TsGWreuLXq+Ptq/YCzK3UfxtnglnIFS8bfDT9phNQIz0yjFvdB8HWOQhGCiF76fhrQKNAEwaatoFp8AW8UVLARY0OdQiUcgr1PNhN2rrqqRcPxl/zmm+VeJCFWQCGyAZRRZ8rhdVh++Y1z5J4D/4GIWinzobwG4WIlF/hJgw/WCp+fX1ZQgx3Gq2gDbghkA438CmC8DYHwzoLMmase1AF8fx8WqBXez3BTgDhxBtKhR3AGot/yb0YEJ3e6j+vWwU0HvNgNxHutMd4IX4BXIAtwA5z5MDT/R3evbEY3Fy88YdYl7l+pkdQiCwq8LDuIRgGLRO4IkRM05m5q2Ks+0748W0FwKmwjnAAAAAElFTkSuQmCC'
       var showHero = true
       var identity = { name: DEFAULT_NAME, avatar: '', photo: false }
       /** 历史记录窗开着没有 / 它的订阅 (`ctx.sessions.list`) */
@@ -1962,13 +1959,6 @@ window.__ModuleLoader__.load({
        */
       var echoSeen = {}
       var echoFloor = {}
-      /**
-       * 「唤醒一下」点完之后那几拍补问的定时器 (2.8.1 #8)
-       *
-       * 收纳那一拍是 3 秒一次的 `pollLedger`, 而那颗按钮要的是"按下去就有回音" —— 点完这里自己
-       * 多问几拍 (见 [watchWake]), 3 秒一到就交回定时器, 不留常驻轮询
-       */
-      var wakeTimer = null
       /** 已经取进 `outLines` 的那些 `seq` (取水位推进了也去重一次: 见 [loadOut] 里那段注释) */
       var seenSeq = {}
       var outQueue = []
@@ -2442,9 +2432,8 @@ window.__ModuleLoader__.load({
       function isProactiveStart(node) {
         if (!node || typeof node !== 'object') return false
         var source = node.source
-        // `wake` 是 2.8.1 #8 那一档: 点「唤醒一下」开的那一场, 开场同样是给模型的启动说明
         if (source && typeof source.via === 'string'
-          && (source.via === 'proactive' || source.via === 'wake' || source.via === 'explore')) return true
+          && (source.via === 'proactive' || source.via === 'explore')) return true
         var text = textOf(node.content).replace(/^\s+/u, '')
         // 探索场 (2026-11-28, R6): 它没有 `via` 落盘时就靠这一行; 三个记号逐字来自宿主那几处常量
         return text.indexOf(PROACTIVE_START_MARK_LEGACY) === 0
@@ -2816,28 +2805,6 @@ window.__ModuleLoader__.load({
           if (adoptEchoRun(runs[i])) adopted += 1
         }
         return adopted
-      }
-
-      /**
-       * 点完「唤醒一下」盯着看几拍 (2026-11-16, 2.8.1 #8)
-       *
-       * 主人要的是"按下去就有回音", 而收纳那一拍定时器是 3 秒一次 —— 这里自己连问 8 拍 (400 ms
-       * 一发, 约 3 秒): 宿主一开新的一场就换成它, 再照那一场的 `lw/out` 把应声取回来。到点就交回
-       * 定时器, 不留常驻轮询
-       */
-      function watchWake() {
-        var left = 8
-        function beat() {
-          if (!mounted) return
-          status = call('portalStatus')
-          var run = status && status.proactive ? status.proactive : null
-          if (adoptProactiveRuns(run) === 0) loadEcho(false)
-          left -= 1
-          if (left > 0) wakeTimer = setTimeout(beat, 400)
-        }
-        if (wakeTimer !== null) clearTimeout(wakeTimer)
-        wakeTimer = null
-        beat()
       }
 
       /**
@@ -3422,6 +3389,8 @@ window.__ModuleLoader__.load({
         }
         /** 电脑那头这一轮的正文 (2026-11-29): 先收着, 等看到这一轮有没有 `lw_say` 的行再决定补不补 */
         var peerRows = []
+        /** 同一轮里只留最后一条非空 assistant 正文, 中间的思考/过程步骤不补进时间线 */
+        var lastBackendRow = -1
         // 每画一次就报一行 (诊断用, 认的是"节点里到底有什么"): 档 / 节点种类 / 是否画正文
         try {
           var kinds = []
@@ -3438,6 +3407,7 @@ window.__ModuleLoader__.load({
           var node = nodes[i]
           if (!node) continue
           if (node.kind === 'user' || node.kind === 'steering') {
+            lastBackendRow = -1
             // **主动场的开场提示词不画** (2026-11-12 #38): 那一条是给模型的启动说明 (启动顺序 / 这一档
             // 能做什么 "/没有值得说的就沉默"), 主人没说过 —— 画出来就成了"她自己给自己下指令"的怪气泡。
             // 会话自己那一份历史一个字都不动 (dsh 的历史对话里点进去仍查得到), 这里只是不上门户
@@ -3482,11 +3452,10 @@ window.__ModuleLoader__.load({
             // **正文不画** (2026-11-28 口径): 只有 `lw_say` 写下的行才算她说的. 这里只记一笔"这一轮
             // dsh 那边确实有回答", 用来在"她一个字都没说"时给一行极淡的说明
             if (assistantSaid !== '') repliedOwner = users.length - 1
-            // 2026-11-29: **电脑那一场是例外** —— 手机这边这一页就是"手机管电脑"的远控终端, 那头
-            // 的回答由电脑产生, 电脑上没装 `lw_say`, 永远不会写 `lw/out`. 照 11-28 那条口径只画一行
-            // "这一轮只在后台说了话", 人就永远看不见电脑答了什么 (主人: "发送消息没有收到回复")
+            // 2026-12-19: 任何会话的后台最终正文都可以兜底显示 —— 电脑场不会写 lw/out, 本地普通会话
+            // 也可能没走 lw_say. 本轮有 lw/out 时仍以那一份为准, 下面按最后一条正文替换中间过程行
             // 身份前缀 `peer` 与 `lw/out` 的 `out\1<seq>` 不撞, 换场后 [mergeTimeline] 也去得掉重
-            if (peerZone && assistantSaid !== '') {
+            if (assistantSaid !== '') {
               var peerId = node.messageId
               if (peerId === undefined || peerId === null || String(peerId) === '') {
                 peerId = node.seq === undefined || node.seq === null ? '' : 'seq:' + String(node.seq)
@@ -3495,7 +3464,7 @@ window.__ModuleLoader__.load({
               // 从前只能看到一行路径 (attach 恒为空), 拆了之后走 [buildRow] 里"话在上、图在下"
               // 那一段, 与主人自己发过去的画法同一条
               var peerSplit = splitAttach(assistantSaid)
-              peerRows.push({
+              var backendRow = {
                 who: 'assistant',
                 id: 'peer\u0001' + String(peerId),
                 time: node.time,
@@ -3505,7 +3474,13 @@ window.__ModuleLoader__.load({
                 attach: peerSplit.names,
                 // 不是"她说的", 是电脑那头答的 (排障用, 气泡上不加字)
                 peer: true,
-              })
+              }
+              if (lastBackendRow >= 0) {
+                peerRows[lastBackendRow] = backendRow
+              } else {
+                lastBackendRow = peerRows.length
+                peerRows.push(backendRow)
+              }
             }
           } else if (node.kind === 'turn-error' || node.kind === 'error') {
             var reason = node.error || {}
@@ -3803,7 +3778,7 @@ window.__ModuleLoader__.load({
         }
         var img = document.createElement('img')
         // 空态那张脸与头栏用同一份身份 (2026-11-10: 外观里改完这两处一起变)
-        img.src = identity.photo || terminalMode ? (identity.avatar || MARK_PNG) : dotFace
+        img.src = identity.avatar || MARK_PNG
         wrap.style.display = showHero || terminalMode ? '' : 'none'
         img.alt = ''
         els.heroImg = img
@@ -4424,6 +4399,7 @@ window.__ModuleLoader__.load({
         }
         els.history.hidden = false
         renderHistory()
+        if (els.historyList) els.historyList.scrollTop = 0
         // 列表是活的: 会话表一变 (新开一场 / 别处发了一句) 就重画, 关窗时退订
         if (historyUnsub === null) {
           try {
@@ -4438,7 +4414,7 @@ window.__ModuleLoader__.load({
         if (els.historyQuery) {
           setTimeout(function () {
             if (!historyOpen || !els.historyQuery) return
-            try { els.historyQuery.focus() } catch (_noFocus) { /* 老 WebView 不给焦点就算了 */ }
+            try { els.historyQuery.focus({ preventScroll: true }) } catch (_noFocus) { /* 老 WebView 不给焦点就算了 */ }
           }, 60)
         }
       }
@@ -5596,11 +5572,12 @@ window.__ModuleLoader__.load({
         var photo = avatar !== ''
         if (els.brandName) els.brandName.textContent = name
         if (els.markImg) els.markImg.src = src
+        if (els.mark) els.mark.setAttribute('data-photo', photo ? 'on' : 'off')
         // 空态那张脸是"重新画一遍"的: 它只在没有消息时存在, 所以这里顺手把已经画着的那张也改掉
         if (els.heroName) els.heroName.textContent = name
         showHero = data.showHero !== false
         if (root) root.setAttribute('data-dot-mode', String(data.dotMode || 0))
-        if (els.heroImg) els.heroImg.src = photo || terminalMode ? src : dotFace
+        if (els.heroImg) els.heroImg.src = src
         if (els.heroMark) els.heroMark.style.display = showHero || terminalMode ? '' : 'none'
         if (els.heroMark) els.heroMark.setAttribute('data-photo', photo ? 'on' : 'off')
         identity = { name: name, avatar: src, photo: photo }
@@ -7166,27 +7143,26 @@ window.__ModuleLoader__.load({
       }
 
       function renderMenuDrawer() {
-        els.drawer.appendChild(h('h3', null, '常用'))
-        drawerRow('问这一屏', '', '›', false, true, function () { askThisScreen() })
-        drawerRow('快捷指令', '', '›', false, true, function () { dotDestination('dot-quick') })
-        drawerRow('自动任务', '', '›', false, true, function () { dotDestination('dot-automation') })
-        drawerRow('能力', '', '›', false, true, function () { openDrawer('abilities') })
+        els.drawer.appendChild(h('h3', null, '更多'))
         var menu = call('portalMenu')
+        // 固定顺序: 回到后台, 主动对话, 探索记录, 开发台, 自动任务, 快捷指令, 能力, 设置, 意见反馈
         if (Array.isArray(menu)) menu.forEach(function (item) {
-          if (item && (item.id === 'settings' || item.id === 'portal')) portalRow(item)
+          if (item && item.id === 'portal') portalRow(item)
         })
-        var tools = h('details', 'lwp-dot-tools')
-        tools.appendChild(h('summary', null, '记录与开发'))
-        tools.appendChild(drawerRow('主动回复记录', '', '›', false, true, function () { openDrawer('router') }))
-        tools.appendChild(drawerRow('探索记录', '', '›', false, true, function () { openDrawer('work') }))
-        tools.appendChild(drawerRow('开发台', '', '›', false, true, function () { openDrawer('dev') }))
-        els.drawer.appendChild(tools)
+        drawerRow('主动对话', '', '›', false, true, function () { openDrawer('router') })
+        drawerRow('探索记录', '', '›', false, true, function () { openDrawer('work') })
+        drawerRow('开发台', '', '›', false, true, function () { openDrawer('dev') })
+        drawerRow('自动任务', '', '›', false, true, function () { dotDestination('dot-automation') })
+        drawerRow('快捷指令', '', '›', false, true, function () { dotDestination('dot-quick') })
+        drawerRow('能力', '', '›', false, true, function () { openDrawer('abilities') })
+        if (Array.isArray(menu)) menu.forEach(function (item) {
+          if (item && item.id === 'settings') portalRow(item)
+        })
         if (Array.isArray(menu)) menu.forEach(function (item) {
           if (item && item.id === 'feedback') portalRow(item)
         })
         // 头栏那颗「终端」的文案与开关态跟着这份清单走 (每次开抽屉顺手对齐一次)
         applySyncState(menu)
-        drawerRow('收起', '', '', false, true, function () { openDrawer('') })
       }
 
       /**
@@ -7832,8 +7808,9 @@ window.__ModuleLoader__.load({
       function renderRouterDrawer() {
         var data = status || {}
         var router = data.router || {}
-        var last = router.last || {}
-        els.drawer.appendChild(h('h3', null, '判断'))
+        // 手动唤醒已删除: 旧 router.json 里 kind=wake 的历史记录不再冒充最近一次判断
+        var last = router.last && router.last.kind !== 'wake' ? router.last : {}
+        els.drawer.appendChild(h('h3', null, '主动对话'))
         els.drawer.appendChild(kv('上一次判断', last.say === true
           ? '开口了' + (last.kind ? ' (' + last.kind + ')' : '')
           : (last.why || '还没判过')))
@@ -7847,17 +7824,14 @@ window.__ModuleLoader__.load({
         els.drawer.appendChild(kv('沉睡前等待', router.rules && router.rules.preSleepWaitMs
           ? Math.round(Number(router.rules.preSleepWaitMs) / 60000) + ' 分'
           : '—'))
-        // 这一行叫「唤醒」: 2026-11-13 主人把叫法统一了, 与 `sim.json` 的 `wake` 段一个口径
-        // 2026-11-20: `sim.json` 的「潜水 / 活跃」那一格删了, 开关态只剩 `router.json` 一个来源
-        // (页面不再有"更多设置里选的活跃"那种第二档说法)
+        // 主动对话状态只看 router.json 的 tick.enabled
         var tickOn = router.tick && router.tick.enabled === true
-        els.drawer.appendChild(kv('唤醒', tickOn ? '开着 (25-55 分一次)' : '关着'))
+        els.drawer.appendChild(kv('主动对话', tickOn ? '开着 (25-55 分一次)' : '关着'))
         // 真读数 (2026-11-28, R10): 下一拍与今日开口都来自宿主写的 `router.json`
         els.drawer.appendChild(kv('下一拍', router.nextAt ? clock(router.nextAt) : '还没排'))
         els.drawer.appendChild(kv('今天开口', String(Number(router.todaySpoken) || 0)
           + '/' + String(Number(router.cap) || 0)))
-        // 点了之后那一句回执: 判断在宿主那一侧异步跑, 不写一行的话按下去与"没接上"同形
-        if (tickNote !== '') els.drawer.appendChild(kv('回执', tickNote))
+        if (talkNote !== '') els.drawer.appendChild(kv('回执', talkNote))
 
         // 2026-11-14 主人: "checks 改成检测项, 后面的数字只显示已有检测项即可" —— 那个 `/ 3`
         // 从来没当过闸 (宿主只按 12 截断库存), 摆在面板上只会被读成"还差三条", 所以整格去掉
@@ -7894,42 +7868,8 @@ window.__ModuleLoader__.load({
         }
 
         var actions = h('div', 'lwp-actions')
-        var tick = h('button', null, '唤醒一下')
-        tick.onclick = function () {
-          // 回执先落屏 (2026-11-15 主人: 「唤醒一下」点不动): 判断在宿主那一侧异步跑, 这一拍
-          // 屏上什么都不变的话, 按下去与"没接上"是同一个样子
-          //
-          // 2026-11-16 (#8, 主人: "点击唤醒一下时, 必须主动说话"): 这一下投的是 `source:"wake"`,
-          // 宿主不再过判断层那几道闸, 先应一声再开一场 —— 所以回执写"她这就说", 并且点完自己
-          // 盯几拍 ([watchWake]), 3 s 内必有一颗气泡 (不等 3 s 那一拍定时器)
-          var result = call('portalTick')
-          if (result === null) {
-            tickNote = ''
-            showNote('请更新应用后重试', true)
-            return
-          }
-          if (result.queued === false) {
-            tickNote = '这一下没投出去 (收件箱写不进去)'
-            showNote('这一下没投出去', true)
-          } else if (result.host === 'starting') {
-            tickNote = '宿主在起, 起好她就会应一声'
-          } else {
-            tickNote = '已投出去 (第 ' + String(result.seq || 0) + ' 行), 她这就说'
-          }
-          renderDrawer()
-          watchWake()
-          // 6 s 后收掉那一行: 回执是"这一下有没有出去", 不是常驻读数
-          setTimeout(function () {
-            if (drawer !== 'router' || tickNote === '') return
-            tickNote = ''
-            renderDrawer()
-          }, 6000)
-          setTimeout(refresh, 600)
-        }
-        actions.appendChild(tick)
         // 开关: 它回的就是**写完之后**的那一份快照, 于是就地重画, 不必等下一次补拍
-        // (2026-11-15: 关掉唤醒要连 sim.json 的"活跃"一起收, 否则合成值仍开, 按钮看着没反应)
-        var toggle = h('button', null, tickOn ? '关掉唤醒' : '打开唤醒')
+        var toggle = h('button', null, tickOn ? '关掉主动对话' : '打开主动对话')
         toggle.onclick = function () {
           var fresh = call('portalTickEnabled', !tickOn)
           if (fresh === null) {
@@ -7937,11 +7877,11 @@ window.__ModuleLoader__.load({
             return
           }
           status = fresh
-          tickNote = tickOn ? '唤醒关掉了 (更多设置里那一档也收了)' : '唤醒开着, 25-55 分一次'
+          talkNote = tickOn ? '主动对话关掉了 (更多设置里那一档也收了)' : '主动对话开着, 25-55 分一次'
           renderDrawer()
           setTimeout(function () {
-            if (drawer !== 'router' || tickNote === '') return
-            tickNote = ''
+            if (drawer !== 'router' || talkNote === '') return
+            talkNote = ''
             renderDrawer()
           }, 6000)
         }
@@ -9893,6 +9833,7 @@ window.__ModuleLoader__.load({
         els.brand.type = 'button'
         els.brand.setAttribute('aria-label', '历史对话')
         var mark = h('span', 'lwp-mark')
+        els.mark = mark
         els.markImg = document.createElement('img')
         els.markImg.src = MARK_PNG
         els.markImg.alt = ''
@@ -10796,8 +10737,6 @@ window.__ModuleLoader__.load({
         pollTimer = null
         // 工具链下载那一条也摘掉 (2.8.1 #49): 门户收起之后没人看进度, 再问下去只是白走桥
         stopDevTicker()
-        if (wakeTimer !== null) clearTimeout(wakeTimer)
-        wakeTimer = null
         if (noteTimer !== null) clearTimeout(noteTimer)
         noteTimer = null
         if (undoTimer !== null) clearTimeout(undoTimer)

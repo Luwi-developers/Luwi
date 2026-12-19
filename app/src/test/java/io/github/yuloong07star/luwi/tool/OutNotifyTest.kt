@@ -85,6 +85,17 @@ class OutNotifyTest {
     }
 
     @Test
+    fun `同一场同一轮共用一条通知 id, 不同轮与旧 seq 不混`() {
+        val first = LwNotify.sayTurnId("session-a", "3")
+        val again = LwNotify.sayTurnId("session-a", "3")
+        val next = LwNotify.sayTurnId("session-a", "4")
+        assertEquals(first, again)
+        assertNotEquals(first, next)
+        assertNotEquals(first, LwNotify.sayTurnId("session-b", "3"))
+        assertNotEquals(first, LwNotify.sayId("session-a", 1))
+    }
+
+    @Test
     fun `话的通知 id 不撞常驻那两条`() {
         for (seq in 1..5) {
             for (session in listOf("", "dsh-ball", "session-a", "会话-一")) {

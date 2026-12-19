@@ -52,6 +52,8 @@ export function tools(kit) {
     readLwSend,
     readLwStickerLimits,
     readStickerTags,
+    replyRecordSay,
+    replySayContext,
     reportSticker,
     request,
     resolveStickerForSay,
@@ -924,11 +926,11 @@ export function tools(kit) {
       + 'folder and drawn as a blue file name the user can tap to preview - so do not paste the contents '
       + 'into the reply, the name is the whole message. It goes out on its own bubble too. '
       + 'speak: true also reads that line out loud, when read-aloud is switched on in the app. '
-      + 'The reply body - the text written beside a tool call - is NOT a way to speak in this preset: '
-      + 'the portal does not draw it, the ball does not show it and it is not read aloud. Keep it to '
-      + 'short process notes like "(点开设置, 看到亮度条)". One line is the normal answer, and '
-      + 'the step after this call is the same turn: when nothing new came up, end it with a '
-      + 'process note instead of adding a second line.',
+      + 'After this call, the final reply body MUST repeat exactly the text sent here: text verbatim, '
+      + 'or lines joined in order with a single newline. Do not add process notes, summaries, '
+      + 'punctuation or a tool receipt, and do not write extra text blocks. The backend reply, '
+      + 'ball and notification all read that same canonical text. One call is the normal answer; '
+      + 'when nothing new came up, finish the turn without speaking again.',
     parameters: {
       text: {
         type: 'string',
@@ -1034,12 +1036,24 @@ export function tools(kit) {
       // 表情那一行以前还带一个 `[…]` 占位正文, 同样算"话与表情同进一条气泡", 一并去掉
       const images = image === '' ? [] : [image].slice(0, LW_IMAGE_MAX_PER_CALL)
       const files = file === '' ? [] : [file]
+      const sayContext = typeof replySayContext === 'function'
+        ? replySayContext(session)
+        : { turn: '', blocked: '' }
+      if (sayContext.blocked !== '') throw new Error(sayContext.blocked)
+      const replyFields = {
+        origin: 'say',
+        ...(sayContext.turn === '' ? {} : { turn: sayContext.turn }),
+      }
       const written = []
       const problems = []
       // ① 话: 一句一行, 这一行只有 kind 与 text
       for (let index = 0; index < texts.length; index += 1) {
         try {
-          written.push(await lwOutAppend(session, { kind: 'text', text: texts[index] }))
+          const row = await lwOutAppend(session, { kind: 'text', text: texts[index], ...replyFields })
+          written.push(row)
+          if (typeof replyRecordSay === 'function') {
+            replyRecordSay(session, sayContext.turn, texts[index], row.seq)
+          }
         } catch (error) {
           problems.push(`line ${index + 1}: ${error?.message ?? error}`)
           break

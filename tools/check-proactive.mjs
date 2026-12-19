@@ -237,7 +237,7 @@ check('那条支只丢弃老行, 不再走 startProactive', [
 
 const routerTickBody = host.slice(
   host.indexOf('async function routerTick(ctx)'),
-  host.indexOf('/* ── 点「唤醒一下」那一下'),
+  host.indexOf('/**\n * 一张全黑的图'),
 )
 check('判断层到点开的是一场对话 (startProactive), 不再开探索; 每日上限挡在开口之前', [
   /await startProactive\(ctx, \{[\s\S]{0,200}via: 'router'/u.test(routerTickBody),
@@ -644,7 +644,8 @@ check('附注: 结尾强调只用 lw_say 回答', [
   noteLine.endsWith(api.TURN_NOTE_TAIL),
   noteLine.includes('回复只用 lw_say'),
   noteLine.includes('一条消息只说一件事'),
-], [true, true, true])
+  noteLine.includes('最终回复正文逐字重复 lw_say 的内容, 多条用单个换行连接'),
+], [true, true, true, true])
 check('附注: 时间 / 启动顺序 / 摘要 / 五格 / 软边界 各占一段', [
   noteLine.includes('现在是 2026-12-13 12:24 周日.'),
   noteLine.includes('启动顺序'),
@@ -813,7 +814,7 @@ check('tools/README 列了这个判据', /check-proactive\.mjs/u.test(toolsReadm
 
 /* ── 七、主动对话复活 (2026-11-28, R10) ─────────────────────────────────── */
 
-const routerTick = host.slice(host.indexOf('async function routerTick('), host.indexOf('/* ── 点「唤醒一下」那一下'))
+const routerTick = host.slice(host.indexOf('async function routerTick('), host.indexOf('/**\n * 一张全黑的图'))
 const clock = host.slice(host.indexOf('function startProactiveClock('), host.indexOf('/** 读 `signals.jsonl`'))
 const settings = await read('app/src/main/java/io/github/yuloong07star/luwi/ui/SettingsScreen.kt')
 const panel = await read('app/src/main/java/io/github/yuloong07star/luwi/tool/SchedulePanel.kt')

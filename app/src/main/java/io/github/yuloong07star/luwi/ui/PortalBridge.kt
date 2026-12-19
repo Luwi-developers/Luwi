@@ -442,24 +442,14 @@ internal class PortalBridge(private val context: Context) {
     fun portalLook(wantWall: Boolean): String {
         val face = PortalFace.face(context)
         val wall = if (wantWall) PortalFace.dataUrl(context).orEmpty() else ""
-        // 头像与背景同一条规矩: 读数随时给, 图只在 wantWall 那一次搬 (2026-11-10 加的两样)
+        // 默认头像 = 当前那套图标 (2026-12-19); 自选头像仍从 face.json + lw/face 读
+        val iconSet = IconTheme.current(context)
+        val mark = if (wantWall) IconTheme.markDataUrl(context).orEmpty() else ""
         val avatar = if (!wantWall) "" else if (face.avatar.isNotEmpty()) {
             PortalFace.avatarDataUrl(context).orEmpty()
         } else {
-            runCatching {
-                context.assets.open("dot-maid.png").use { source ->
-                    val image = android.graphics.BitmapFactory.decodeStream(source) ?: return@use ""
-                    val portrait = android.graphics.Bitmap.createBitmap(image, 10, 0, 320, 320)
-                    val bytes = java.io.ByteArrayOutputStream()
-                    portrait.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bytes)
-                    "data:image/png;base64," + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP)
-                }
-            }.getOrDefault("")
+            mark
         }
-        // 缺省那张脸是"当前那套图标" (2026-11-22): 页面里内嵌的 MARK_PNG 只是最后兜底, 主人换了图标
-        // 之后头栏与空态要跟着换 —— 与头像同一条闸, 不搬图时只给 `markVer`
-        val iconSet = IconTheme.current(context)
-        val mark = if (wantWall) IconTheme.markDataUrl(context).orEmpty() else ""
         // 一行读数: 背景为什么没上屏时, 这一行能分清"没配"与"配了但没搬过去"
         Log.i(
             LOOK_TAG,
@@ -474,7 +464,7 @@ internal class PortalBridge(private val context: Context) {
             put("ver", face.wall)
             put("name", face.name)
             put("avatar", avatar)
-            put("avatarVer", face.avatar.ifEmpty { "dot-maid-1" })
+            put("avatarVer", face.avatar.ifEmpty { "icon-${iconSet.id}" })
             put("dotMode", context.getSharedPreferences("theme", 0).getInt("mode",0))
             put("showHero", context.getSharedPreferences("dotAppearance", 0).getBoolean("hero", true))
             put("mark", mark)
@@ -538,44 +528,7 @@ internal class PortalBridge(private val context: Context) {
     }
 
     /**
-     * 唤醒一下: 投一行 `source:"wake"`, 开口全在宿主那一侧 (2.8.1 #8)
-     *
-     * **为什么不再投 `router`** (2026-11-15 主人: "点击唤醒一下时, 必须主动说话"): 那个来源是闹钟
-     * 那一拍用的, 进了宿主的 `judgeRouter` 就要过静默时段 / 冷却 / 沉睡前等待, 再落到"没什么值得
-     * 说的" —— 人当面戳了一下, 屏上却一个字都没有, 正是这次要修的那件事。换成 `wake` 之后宿主
-     * 一道闸都不看 (见 `routerWakeNow`), 并且先落一句由判断层挑出来的话题 (2.8.1 #31), 于是点完
-     * 3 s 内必有一颗气泡
-     *
-     * **回执要够用** (2026-11-15 主人: 「唤醒一下」点不动): 投出去只是第一步, 宿主在不在跑决定了
-     * 这一句什么时候被看见 —— 所以回 `host`:
-     *
-     * - `running`: 她这一拍就开一场, 那一句马上落进 `lw/out`
-     * - `starting`: 宿主还没起来, 这一行已经在收件箱里, 起好了就会被消费 (异步拉起, 不等)
-     *
-     * **不在这里同步等宿主**: `ExploreSchedule.wakeHost` 会睡到就绪 (最长几十秒), 而这座桥跑在
-     * WebView 的 JavaBridge 线程上 —— 同步等就是把页面按死在那儿, 表现比"没反应"更糟
-     */
-    @JavascriptInterface
-    fun portalTick(): String {
-        val seq = runCatching { VoiceInbox.append(context, TICK_TEXT, source = VoiceInbox.SOURCE_WAKE) }.getOrNull()
-        runCatching { RouterTick.ensure(context) }
-        val running = DshHost.status is HostStatus.Running
-        if (!running) {
-            // 后台拉起来: 那一行留在收件箱里, 宿主一起来就消费 (与 RouterTick.fire 同一条路)
-            runCatching {
-                Thread({ runCatching { ExploreSchedule.wakeHost(context) } }, "lw-portal-wake").start()
-            }
-        }
-        Log.i(LOOK_TAG, "portal wake: queued #${seq ?: 0L} host=${if (running) "running" else "starting"}")
-        return JSONObject().apply {
-            put("queued", seq != null)
-            put("seq", seq ?: 0L)
-            put("host", if (running) "running" else "starting")
-        }.toString()
-    }
-
-    /**
-     * 开关那一份: 写回 `router.json` 的 `tick.enabled` (缺省关, 打开后 25-55 分钟不定长唤醒一次)
+     * 主动对话开关: 写回 `router.json` 的 `tick.enabled` (缺省关, 打开后 25-55 分钟不定长一次)
      *
      * **2026-11-20**: 只写这一处。`sim.json` 的 `wake.mode` 已删 (那一格曾经是 `RouterTick.enabled()`
      * 的第二个来源, 于是"关掉唤醒"只写前者时按钮看着点不动) —— 现在这一个开关就是全部
@@ -1238,7 +1191,6 @@ internal class PortalBridge(private val context: Context) {
         const val SESSION_ID_MAX = 128
 
         /** 唤醒那一行的正文: 宿主只看 source, 正文只是给人看的读数 */
-        const val TICK_TEXT = "tick"
 
         /** 任务卡是空的时候「开始这一趟」投的兜底正文 (空正文会被收件箱拒掉) */
         const val DEFAULT_EXPLORE_TEXT = "接着上一趟看看"

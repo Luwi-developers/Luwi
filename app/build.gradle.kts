@@ -363,8 +363,8 @@ android {
         // 2.8.1 (2026-11-21): 整合线 `agent/2.8.1-all` 的第一版 —— 门户发送看得见结果 (#33)、
         // 唤醒开场句主动找话题 (#31)、拖文件进输入区 (#34)、终端=手机管电脑 (#48)、排期场并入探索 (#49),
         // 加上 dsh 那条 refusal 停止原因不再报成协议错误; 先抬版本号, 与已装的 2.8.0 区分得开
-        versionCode = 21
-        versionName = "2.8.1"
+        versionCode = 23
+        versionName = "2.8.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

@@ -953,6 +953,19 @@ private fun mainMenu(
     )
     // 「Luwi反馈」: 与设置页 ⋮ 里那一条是同一个窗, 只是把入口也摆到球菜单 (2026-10-29 主人)
     val feedbackLabel = stringResource(R.string.settings_menu_feedback)
+    // 后台（门户没开）时「回到前台」排到虚拟屏上方；回到后台仍留在原位置
+    val portalToggleItem = DropdownItem(
+        text = if (PortalState.open) "回到后台" else "回到前台",
+        onClick = {
+            val run = PortalState.run
+            val script = if (PortalState.open) {
+                "window.__LUWI_PORTAL__ && window.__LUWI_PORTAL__.hide()"
+            } else {
+                "window.__LUWI_PORTAL__ && window.__LUWI_PORTAL__.show()"
+            }
+            run?.invoke(script)
+        },
+    )
 
     /**
      * 屏那两行点下去办什么 (2026-11-24, 2.8.1 #52)
@@ -970,6 +983,7 @@ private fun mainMenu(
     return listOf(
         DropdownEntry(
             items = listOfNotNull(
+                if (!PortalState.open) portalToggleItem else null,
                 DropdownItem(
                     // 2026-11-24 (2.8.1 #52): 头顶那一行带块数, 名字那几行按屏数走 (与门户抽屉
                     // 同一份 `ScreenMenu`: 排法 / 文案 / 点下去办什么都在那儿)
@@ -1055,23 +1069,8 @@ private fun mainMenu(
                 } else {
                     null
                 },
-                // 门户那一层的进出口 (2026-11-07 主人: "回到对话层没有按钮补一下, 和返回 dsh 这些都
-                // 加到 luwi 菜单里, 不放界面上"): 界面上不放按钮, 两个动作都在这里 —— 收起门户看 dsh,
-                // 或者从 dsh 回到门户。方向由页面报上来的 `PortalState.open` 决定
-                // 2026-11-13 (#40): 口径改成「后台 = dsh」「前台 = 门户」, 于是这两句分别是
-                // 回到后台 / 回到前台
-                DropdownItem(
-                    text = if (PortalState.open) "回到后台" else "回到前台",
-                    onClick = {
-                        val run = PortalState.run
-                        val script = if (PortalState.open) {
-                            "window.__LUWI_PORTAL__ && window.__LUWI_PORTAL__.hide()"
-                        } else {
-                            "window.__LUWI_PORTAL__ && window.__LUWI_PORTAL__.show()"
-                        }
-                        run?.invoke(script)
-                    },
-                ),
+                // 门户已经开着时「回到后台」留在原位置
+                if (PortalState.open) portalToggleItem else null,
                 // 反馈: 与设置页 ⋮ 第一条同一个对话框 (2026-10-29)
                 DropdownItem(
                     text = feedbackLabel,

@@ -102,6 +102,9 @@ internal object OutFile {
         /** `kind=file` 那一行的原文件名与字节数 (门户只写名字, 点开才预览) */
         val name: String = "",
         val bytes: Long = 0L,
+        /** 一轮回复的稳定分组键 (旧文件为空, 按旧口径独立显示/通知) */
+        val turn: String = "",
+        val origin: String = "",
     ) {
         /** 有正文才算"一句话" (表情与纯图没有) */
         val hasText: Boolean get() = text.isNotEmpty()
@@ -119,6 +122,8 @@ internal object OutFile {
             put("h", h)
             put("name", name)
             put("bytes", bytes)
+            if (turn.isNotEmpty()) put("turn", turn)
+            if (origin.isNotEmpty()) put("origin", origin)
         }
     }
 
@@ -151,6 +156,8 @@ internal object OutFile {
             h = root.intOf("h") ?: 0,
             name = root.textOf("name"),
             bytes = root.longOf("bytes") ?: 0L,
+            turn = root.textOf("turn"),
+            origin = root.textOf("origin"),
         )
     }
 

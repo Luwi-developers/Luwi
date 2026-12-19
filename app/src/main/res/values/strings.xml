@@ -143,9 +143,9 @@
     <string name="settings_luwi_icon_failed">That icon could not be applied; still on the previous one</string>
     <string name="settings_luwi_icon_desktop_note">The launcher icon may move to another screen after the switch</string>
     <string name="settings_portal_avatar">Change the avatar</string>
-    <string name="settings_portal_avatar_none">Still Luwi\'s own mark</string>
+    <string name="settings_portal_avatar_none">Using the default icon</string>
     <string name="settings_portal_avatar_ready">Using the picture you picked</string>
-    <string name="settings_portal_avatar_clear">Back to the default avatar</string>
+    <string name="settings_portal_avatar_clear">Use the default icon</string>
     <string name="settings_portal_avatar_failed">That image could not be saved; try another one</string>
     <string name="settings_portal_name">Change the name</string>
     <string name="settings_portal_name_summary">Now called %1$s</string>
@@ -1387,6 +1387,5 @@
     <string name="dot_need_location">▲ Check location access</string>
     <string name="dot_monitor_count">Used by %1$d tasks</string>
 </resources>
-
 
 
