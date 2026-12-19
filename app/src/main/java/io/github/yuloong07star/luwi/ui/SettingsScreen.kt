@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -34,7 +35,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -153,7 +153,6 @@ import io.github.yuloong07star.luwi.plugin.widget.WidgetSlot
 import io.github.yuloong07star.luwi.plugin.widget.WidgetSlots
 import io.github.yuloong07star.luwi.plugin.theme.BallTheme
 import io.github.yuloong07star.luwi.scaffolds.ArrowSlider
-import io.github.yuloong07star.luwi.scaffolds.GroupTitle
 import io.github.yuloong07star.luwi.scaffolds.LazyColumn
 import io.github.yuloong07star.luwi.scaffolds.SectionSmallTitle
 import io.github.yuloong07star.luwi.scaffolds.SectionTitle
@@ -161,8 +160,6 @@ import io.github.yuloong07star.luwi.scaffolds.SuperTextField
 import io.github.yuloong07star.luwi.scaffolds.settings.SettingsHairline
 import io.github.yuloong07star.luwi.scaffolds.settings.SettingsNote
 import io.github.yuloong07star.luwi.scaffolds.settings.SettingsPanel
-import io.github.yuloong07star.luwi.scaffolds.settings.SettingsSectionBar
-import io.github.yuloong07star.luwi.scaffolds.settings.SettingsSectionEntry
 import io.github.yuloong07star.luwi.scaffolds.settings.SettingsSpace
 import io.github.yuloong07star.luwi.scaffolds.settings.SettingsTabs
 import io.github.yuloong07star.luwi.sync.ModeModel
@@ -403,15 +400,6 @@ internal fun defaultCollapsed(
     expanded: Set<String> = SettingsSectionsAlwaysOpen,
 ): Set<String> = (all - expanded).toSet()
 
-/**
- * 这一次应用里主人手动调过的那一份 (退出设置页再进来要接着用), **进程死了回缺省**
- *
- * `rememberSaveable` 只活一次界面: 转屏兜得住, 但**退出设置页再进来**是一次新建的组合, 它手上没有
- * 上一次那份 —— 2026-10-17 在模拟器上量到的就是这个 (手动点开「通知」, 返回主页再进设置页, 它又收起
- * 来了), 而第 1 条的判据要的是"手动点开一段再退出再进, 那一段仍是开的"。所以记一份在进程里:
- * 它仍然**不是偏好** (不落盘, 冷启动就是缺省), 只是"这一眼怎么看"在这一次应用里记着
- */
-private var sessionCollapsed: Set<String>? = null
 
 /**
  * 进页面时该用那一份 `collapsed`: 主人这一次调过就照他调的, 没调过就是缺省那一份
@@ -459,6 +447,10 @@ internal fun LazyListScope.settingsSection(
     content: @Composable () -> Unit,
 ) {
     item {
+        if (collapsed.isEmpty()) {
+            content()
+            return@item
+        }
         val closed = key in collapsed
         Column {
             SectionTitle(
@@ -493,7 +485,7 @@ internal fun LazyListScope.settingsSection(
  * 原来的两个面板搬到这里, 平铺成两段, 它们要重启 host 才生效
  */
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(section: String? = null) {
     val navigator = LocalRootNavigator.current
     val context = LocalContext.current
     val settings = ThemeStore.current
@@ -506,526 +498,515 @@ fun SettingsScreen() {
     var about by remember { mutableStateOf<AboutPage?>(null) }
     // 自检与上报 (2026-11-08 主人: 出事先自检, 修不了再由他自己决定要不要发)
     var doctor by remember { mutableStateOf(false) }
-    // 捐赠页那一行要跟着"刚填过的那个地址"变, 而它在偏好里 —— 对话框关掉时重新读一次
-    // 收起来的那几段 (主人 2026-10-08: "把各设置版块设置为可折叠的"; 2026-10-16 第 1 条: 进页面只展开
-    // 省电与「常用」那六段, 能力那 13 段收着): **缺省只展开白名单那七段** ([SettingsSectionsAlwaysOpen]),
-    // 存的是"收起来的那几段"而不是"展开的那几段", 于是以后新加一段时它天然是收着的 (D2) —— 与 2026-10-08
-    // 那版相反, 那时缺省全展开, 新加的一段自然是展开的。主人手动点过的那一段 (开或收) 都记在这一份里:
-    // 转屏由 `rememberSaveable` 兜, **退出设置页再进来**由那份进程里的记忆兜 (见 [sessionCollapsed])
+    var group by rememberSaveable { mutableStateOf(if(section==null) -1 else dotChildren[section] ?: dotKeys.indexOfFirst { section in it }) }
     var collapsed by rememberSaveable(stateSaver = CollapsedSections) {
-        mutableStateOf(initialCollapsed(sessionCollapsed))
+        mutableStateOf(if(section == null) SettingsSectionKeys.toSet() else emptySet<String>())
     }
     val toggleSection: (String) -> Unit = { key ->
         collapsed = if (key in collapsed) collapsed - key else collapsed + key
-        sessionCollapsed = collapsed
     }
 
-    // 顶部那条段名索引条 (2026-11-14 主人: "顶部加上可选的版块名, 点击后跳转到对应板块, 可以左右滑"):
-    // 它要能把列表滚过去, 于是滚动位置提到这一层; 高亮再由"现在最上面那一项"反推 —— 列表与条共用
-    // 同一个 [listState], 两边才不会各说各的
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    // 高亮 = **视口最上面那一段**, 不是"上一次点了哪一颗": 点「接口」时列表已经到底, 它挤不到顶部,
-    // 这时亮着的是"现在正读的那一段" (快捷指令), 于是条上的高亮与眼睛看到的内容永远一致
-    val activeSection by remember {
-        derivedStateOf { settingsSectionAtRow(SettingsSectionKeys, listState.firstVisibleItemIndex) }
-    }
-    // 段名只在这里取一次: 条的 lambda 不在组合上下文里, stringResource 进不去
-    val sectionEntries: List<SettingsSectionEntry> = buildList {
-        SettingsSectionKeys.forEach { key ->
-            SettingsSectionTitleRes[key]?.let { add(SettingsSectionEntry(key, stringResource(it))) }
+    val goBack: () -> Unit = { if (group < 0 || section != null) navigator.pop() else group = -1 }
+    BackHandler(enabled = group >= 0 && section == null) { goBack() }
+    var indexQuery by rememberSaveable { mutableStateOf("") }
+    val menu: @Composable () -> Unit = {
+        OverlayIconDropdownMenu(
+            entry = DropdownEntry(
+                items = listOf(
+                    DropdownItem(
+                        // 2026-11-08 主人: 自检排第一条 —— 它答的是"我这一层对不对",
+                        // 而反馈答的是"我要说点什么", 先有读数再说话
+                        text = stringResource(R.string.doctor_menu),
+                        summary = stringResource(R.string.doctor_menu_summary),
+                        onClick = { doctor = true },
+                    ),
+                    DropdownItem(
+                        // 2.7.9 第 10 条 (2026-10-19 主人: 反馈入口放 ⋮ 的第一条):
+                        // 后端还没就绪, 这一条走"复制 + 打开 New Issue 页"的本地兜底
+                        text = stringResource(R.string.settings_menu_feedback),
+                        summary = stringResource(R.string.settings_menu_feedback_summary),
+                        onClick = { about = AboutPage.FEEDBACK },
+                    ),
+                    DropdownItem(
+                        text = stringResource(R.string.settings_menu_funnel),
+                        summary = stringResource(R.string.settings_menu_funnel_summary),
+                        // 只复制, 不上报: 这是给人回答"我到底卡在哪一步"用的那张表
+                        onClick = {
+                            context.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(
+                                    ClipData.newPlainText(
+                                        "Luwi funnel",
+                                        Funnel.report(context),
+                                    ),
+                                )
+                            Toast.makeText(
+                                context,
+                                R.string.settings_api_copied,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                    ),
+                    DropdownItem(
+                        text = stringResource(R.string.settings_menu_account),
+                        summary = stringResource(R.string.settings_menu_account_summary),
+                        // 2026-10-25: 文案改成「账号」—— 打开的是官网登录页,
+                        // 未登录先登录, 已登录会被那一页送去账号页, 从那里进酒馆签到或购买
+                        onClick = {
+                            openPage(context, SIGN_IN_URL)?.let { problem ->
+                                Toast.makeText(context, problem, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    ),
+                    DropdownItem(
+                        // 2026-12-06 (F16): 原来「检测更新」与「关于」是两条, 说的却是同一件事
+                        // —— 现在并成一条, 点开就是那一张版本卡 (徽标说有没有新的)
+                        text = stringResource(R.string.settings_version_menu),
+                        summary = stringResource(
+                            R.string.settings_version_menu_summary,
+                            UpdateCheck.localVersionOf(context),
+                            UpdateCheck.localCodeOf(context),
+                        ),
+                        onClick = {
+                            UpdateCheck.reset()
+                            about = AboutPage.VERSION
+                        },
+                    ),
+                    DropdownItem(
+                        text = stringResource(R.string.settings_restart_host),
+                        summary = stringResource(R.string.settings_restart_host_summary),
+                        onClick = { DshHost.restart(context) },
+                    ),
+                ),
+            ),
+        ) {
+            Icon(
+                imageVector = MiuixIcons.More,
+                contentDescription = stringResource(R.string.settings_more),
+            )
         }
     }
-    // 点段名: 收着的先展开 (跳到一条收着的标题上没有意义), 再滚到它
-    val jumpToSection: (String) -> Unit = { key ->
-        if (key in collapsed) {
-            collapsed = collapsed - key
-            sessionCollapsed = collapsed
-        }
-        settingsSectionRowIndex(SettingsSectionKeys, key)?.let { row ->
-            scope.launch { listState.animateScrollToItem(row) }
-        }
-    }
-
-    // 「检查所需依赖」那一行弹出来的那张体检表 (2026-11-04 主人 #1②/#2): 与首启那个对话框是同一个
-    // ([ReadyCardDialog]), 只是这里随时打得开
     var readyOpen by remember { mutableStateOf(false) }
 
     // 「酒馆」那一段的摘要要**在收起时就对** (未绑定 / 已绑定 / 不匹配 / 关着), 所以读一次读数这件事
-    // 挂在这一层, 不挂在段里 —— 段里的 LaunchedEffect 只有展开之后才会跑
-    // 参数是"重读的计数", 原来由右上角那个刷新按钮 +1 (2026-11-04 去掉); 现在恒为 0, 只读一次
-    LuwiTavern.summaryEffect(0)
-
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        topBar = {
-            Column {
-                TopAppBar(
-                    title = stringResource(R.string.settings_title),
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        IconButton(onClick = navigator.pop) {
-                            Icon(
-                                imageVector = MiuixIcons.Back,
-                                contentDescription = stringResource(R.string.settings_back),
-                            )
-                        }
-                    },
-                    // 这一页里"不用常驻"的事全收在这里: 反馈 / 检测更新 / 账号 / 关于 / 要重启 host 才
-                    // 生效的改动
-                    // 页面上就不必每个面板各放一个按钮 (2026-10-08 加了前三条, 见开发计划 2.4 与 2.14)
-                    // **G1-D 那几行「打开 <对端名>」2026-10-17 撤掉了** (主人: "没用就删掉"): 它载入的
-                    // 是对端名片里手填的 publicUrl, 而电脑侧填的是回环地址 —— 手机上 127.0.0.1 指的是
-                    // 自己 (实测那台真机只在 127.0.0.1:3080 上听本机 host, 也没有 adb reverse 隧道),
-                    // 点开必白页; 真要看/操作电脑那份 GUI, 走浏览器与「（PC）」影子工作区那两条路
-                    // (插件侧名片与 `/sync peers` 不受影响, 那两样是 G1-D 的读数面)
-                    actions = {
-                        // 「更多」左边那一个刷新 2026-11-04 撤了 (主人 #4): 这一页的设置各段自己会读,
-                        // 而"当场重读一遍"与「检查所需依赖」那一行说的是同一件事
-                        OverlayIconDropdownMenu(
-                            entry = DropdownEntry(
-                                items = listOf(
-                                    DropdownItem(
-                                        // 2026-11-08 主人: 自检排第一条 —— 它答的是"我这一层对不对",
-                                        // 而反馈答的是"我要说点什么", 先有读数再说话
-                                        text = stringResource(R.string.doctor_menu),
-                                        summary = stringResource(R.string.doctor_menu_summary),
-                                        onClick = { doctor = true },
-                                    ),
-                                    DropdownItem(
-                                        // 2.7.9 第 10 条 (2026-10-19 主人: 反馈入口放 ⋮ 的第一条):
-                                        // 后端还没就绪, 这一条走"复制 + 打开 New Issue 页"的本地兜底
-                                        text = stringResource(R.string.settings_menu_feedback),
-                                        summary = stringResource(R.string.settings_menu_feedback_summary),
-                                        onClick = { about = AboutPage.FEEDBACK },
-                                    ),
-                                    DropdownItem(
-                                        text = stringResource(R.string.settings_menu_funnel),
-                                        summary = stringResource(R.string.settings_menu_funnel_summary),
-                                        // 只复制, 不上报: 这是给人回答"我到底卡在哪一步"用的那张表
-                                        onClick = {
-                                            context.getSystemService(ClipboardManager::class.java)
-                                                ?.setPrimaryClip(
-                                                    ClipData.newPlainText(
-                                                        "Luwi funnel",
-                                                        Funnel.report(context),
-                                                    ),
-                                                )
-                                            Toast.makeText(
-                                                context,
-                                                R.string.settings_api_copied,
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        },
-                                    ),
-                                    DropdownItem(
-                                        text = stringResource(R.string.settings_menu_account),
-                                        summary = stringResource(R.string.settings_menu_account_summary),
-                                        // 2026-10-25: 文案改成「账号」—— 打开的是官网登录页,
-                                        // 未登录先登录, 已登录会被那一页送去账号页, 从那里进酒馆签到或购买
-                                        onClick = {
-                                            openPage(context, SIGN_IN_URL)?.let { problem ->
-                                                Toast.makeText(context, problem, Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                    ),
-                                    DropdownItem(
-                                        // 2026-12-06 (F16): 原来「检测更新」与「关于」是两条, 说的却是同一件事
-                                        // —— 现在并成一条, 点开就是那一张版本卡 (徽标说有没有新的)
-                                        text = stringResource(R.string.settings_version_menu),
-                                        summary = stringResource(
-                                            R.string.settings_version_menu_summary,
-                                            UpdateCheck.localVersionOf(context),
-                                            UpdateCheck.localCodeOf(context),
-                                        ),
-                                        onClick = {
-                                            UpdateCheck.reset()
-                                            about = AboutPage.VERSION
-                                        },
-                                    ),
-                                    DropdownItem(
-                                        text = stringResource(R.string.settings_restart_host),
-                                        summary = stringResource(R.string.settings_restart_host_summary),
-                                        onClick = { DshHost.restart(context) },
-                                    ),
-                                ),
-                            ),
-                        ) {
-                            Icon(
-                                imageVector = MiuixIcons.More,
-                                contentDescription = stringResource(R.string.settings_more),
-                            )
-                        }
-                    },
-                )
-                // 顶部段名索引条 (2026-11-14 主人): 点段名跳过去, 左右滑着看全部 ——
-                // 二十段都收着的时候, 只有它是这一页的目录
-                SettingsSectionBar(
-                    entries = sectionEntries,
-                    activeKey = activeSection,
-                    onPick = jumpToSection,
-                )
+    val openSetting: (String) -> Unit = { target ->
+        when(target) {
+            "account" -> openPage(context, SIGN_IN_URL)
+            "version" -> { UpdateCheck.reset(); about = AboutPage.VERSION }
+            "feedback" -> about = AboutPage.FEEDBACK
+            "doctor" -> doctor = true
+            "ready" -> readyOpen = true
+            "language" -> {
+                runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCALE_SETTINGS)) }
+                    .onFailure { Toast.makeText(context,"请在系统设置中更改语言",Toast.LENGTH_SHORT).show() }
             }
-        },
-    ) { innerPadding ->
-        LazyColumn(
-            contentPadding = innerPadding,
-            scrollBehavior = scrollBehavior,
-            // 顶栏那条段名索引条要能把这一页滚过去, 所以滚动位置提到外面那一层 (jumpToSection)
-            state = listState,
-            // 2026-11-08 重做排版: 段与段之间的距离改由每一段自己给 (一条细线 + 展开态那 20dp),
-            // 骨架这一层不再统一加 12dp - 否则收起态那二十行会被拉开, 一页装不下几个段, "目录"
-            // 这个形态就没了。左右缩进也从全局那 12dp 收到本页自己的 16dp (SettingsSpace.Inset)
-            itemSpacing = 0.dp,
-            horizontalPadding = SettingsSpace.Inset,
-        ) {
-            // **「检查所需依赖」放在「省电」那一段上方** (2026-11-04 主人 #1②): 一行, 点一下把那张体检表
-            // 居中弹出来 —— 与首启自动弹的那一次是同一个对话框 ([ReadyCardDialog]), 所以想再看一遍
-            // "还差什么没开"不必等下一次冷启动。它自己一条提示, 不归哪一段 (没有可收起的标题)
-            // 2026-11-08: 从 Card 改成描边块 (SettingsNote) - 它说的是一件提示, 不该长成一张设置卡
-            item {
-                SettingsNote(
-                    title = stringResource(R.string.ready_check),
-                    summary = stringResource(R.string.ready_check_summary),
-                    onClick = { readyOpen = true },
-                    modifier = Modifier.padding(bottom = SettingsSpace.GroupBottom),
-                )
-            }
+            else -> navigator.push(Screen.SettingDetail(target))
+        }
+    }
+    DotGroupPage(group) { page ->
+    if (page < 0) {
+        DotIndex(goBack, menu, indexQuery, { indexQuery = it }) { next, focus ->
+            if(focus==null) group=next else openSetting(focus)
+        }
+    } else {
+        // 页面内的 lambda 捕获 composition 当次的组号；不要把 state 的 group 留到 LazyColumn/topBar 里读，
+        // 否则 group 回到 -1 时旧 lambda 重新执行会 dotKeys[-1]
+        val currentGroup = page
+        val listState = rememberLazyListState()
+        // 挂在这一层, 不挂在段里 —— 段里的 LaunchedEffect 只有展开之后才会跑
+        // 参数是"重读的计数", 原来由右上角那个刷新按钮 +1 (2026-11-04 去掉); 现在恒为 0, 只读一次
+        LuwiTavern.summaryEffect(0)
 
-            // **省电那一段单独排在第一个** (主人 2026-10-08: "省电模式单独拿出来放第一排"): 它原本是
-            // 「唤醒词」里的三行, 而"现在别听我说话"这件事与唤醒词本身是两笔账 —— 一个是许可, 一个是
-            // 此刻的开关 (见 [PowerItems])。它自己一段之后, 要静音一次不必先展开唤醒词那一段
-            settingsSection(
-                key = "power",
-                title = R.string.settings_section_power,
-                summary = R.string.settings_section_power_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { PowerItems() }
-            }
-
-            // 两层分组的第一层 (2026-10-08 主人: "优化设置页排版"): 上面这一组是"天天要碰的",
-            // 下面那一组是"装完之后偶尔来调一次的能力", 而权限那一段仍然单独放在最后
-            item { GroupTitle(stringResource(R.string.settings_group_common)) }
-
-            settingsSection(
-                key = "appearance",
-                title = R.string.settings_section_appearance,
-                summary = R.string.settings_section_appearance_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = {
                 Column {
-                    // 只剩深浅色 (2026-11-07 主人: "外观只留深浅色, 其它默认关闭并删除选项") ——
-                    // Monet 动态配色 (连同键色 / 调色板风格 / 色彩规范三个下拉) 与「圆角矩形」那两栏
-                    // 一起撤掉了: 这一页不再给第二个旋钮, 主题色与圆角跟着 Miuix 自己的默认走
-                    //
-                    // 2026-11-08 主人: "有的有蓝底, 有的没有, 取消这个蓝底" —— Miuix 的 TabRow 会给选中
-                    // 那一格铺淡底, 而这一页别的选中态都不铺底。换成 SettingsTabs: 选中只靠主色文字
-                    // 与底下那根 18dp 短线, 与整页的"线和颜色说层级"同一个语言
-                    SettingsTabs(
-                        options = themeModes.map { stringResource(it) },
-                        selected = settings.mode.coerceIn(0, themeModes.lastIndex),
-                        onSelect = { ThemeStore.update(settings.copy(mode = it)) },
-                    )
-                    SettingsPanel { PortalFaceItems() }
-                }
-            }
-
-            settingsSection(
-                key = "channel",
-                title = R.string.settings_section_channel,
-                summary = R.string.settings_section_channel_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { ChannelItems() }
-            }
-
-            // 浮标 / 唤醒词 / 说话 三段的顺序 (2026-10-08 一起排的): 先"球在不在", 再"喊一声", 最后
-            // "回答怎么念" —— 这正是第一次用的时候会依次碰到的三件事
-            settingsSection(
-                key = "ball",
-                title = R.string.settings_section_ball,
-                summary = R.string.settings_section_ball_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { BallItems() }
-            }
-
-            settingsSection(
-                key = "wake",
-                title = R.string.settings_section_wake,
-                summary = R.string.settings_section_wake_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { WakeItems() }
-            }
-
-            settingsSection(
-                key = "speak",
-                title = R.string.settings_section_speak,
-                summary = R.string.settings_section_speak_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { SpeakItems() }
-            }
-
-            // 「模式与模型」那一段 (3.0.2 需求 2) 已并进「视频模式」那一段 (2026-10-16): 视频模式用
-            // 哪一个模型、走哪个端点, 与那台相机的参数是同一件事的两个面, 分两段反而要人两头找
-
-            item { GroupTitle(stringResource(R.string.settings_group_ability)) }
-
-            // 无障碍与 OCR 那两段 2026-10-19 并进了「特权通道」(第 7 条): 开关与后端都是"通道连上
-            // 之后才有得可开"的东西, 各占一段反而要人两头找 (见 [ChannelItems])
-
-            settingsSection(
-                key = "notifications",
-                title = R.string.settings_section_notifications,
-                summary = R.string.settings_section_notifications_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { NotificationItems() }
-            }
-
-            settingsSection(
-                key = "screenshot",
-                title = R.string.settings_section_screenshot,
-                summary = R.string.settings_section_screenshot_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { ScreenshotItems() }
-            }
-
-            settingsSection(
-                key = "look",
-                title = R.string.settings_section_look,
-                summary = R.string.settings_section_look_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                // 视频模式那几件事都住这一段 (2026-10-16 主人: "视频模式选择的 llm 的 url, api 等放
-                // 到 luwi 的视频模式设置里"): **用哪一个模型说话**在最上面 (它原来是单独一段
-                // 「模式与模型」, 归并过来是因为"视频模式用哪个模型"就是这一段的事), 后面才是那台
-                // 相机自己的参数 (抓几张 / 隔多久 / 多大 / 要不要拼网格)
-                SettingsPanel {
-                    Column {
-                        ModeItems()
-                        LookItems()
-                    }
-                }
-            }
-
-            // 锁屏这一段是批次 5 的落点 (点亮屏幕 + 按主人自己录的那一条解锁); 自动指令那一段仍是
-            // 批次 8 留下的占位 —— "先有那一段"比"功能做完了再多插一段"更不容易漏
-            settingsSection(
-                key = "lock",
-                title = R.string.settings_section_lock,
-                summary = R.string.settings_section_lock_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { LockItems() }
-            }
-
-            // 活动 (2026-11-07 主人): 原「探索」与「定时对话」合成一段 —— 她的日程、她开口的时机、
-            // 她记着的事都在同一个入口里, 不用在两段之间来回找。三段小标题分开, 各自的条目一行没改
-            //
-            // 2026-11-07 晚: 每组那一句段首读数**挪到卡片外面** (主人: "活动里第一个选项被小字挡住了"),
-            // 三个小标题与三张卡片之间由这一层的 spacedBy 统一给 8 dp
-            settingsSection(
-                key = "activity",
-                title = R.string.settings_section_activity,
-                summary = R.string.settings_section_activity_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.Medium)) {
-                    TodayRunLine()
-                    SectionSmallTitle(stringResource(R.string.settings_activity_daily))
-                    ExploreOverview()
-                    SettingsPanel { ExploreItems() }
-                    SectionSmallTitle(stringResource(R.string.settings_activity_speak))
-                    SettingsPanel { ProactiveItems() }
-                    SectionSmallTitle(stringResource(R.string.settings_activity_knows))
-                    SettingsPanel { KnowsItems() }
-                    // 更多设置 (2026-11-07 晚): 潜水与唤醒 / 开口节奏 / 判断层那一套参数 —— 与 QQ 桥接
-                    // 的二代仿真同一个口径; 唤醒之后"看什么"由探索自己加, 这一行只把入口摆出来
-                    //
-                    // 弹窗而不是二级页 (主人当天: "改成像选择权限那样的弹窗"): 它是一页参数, 不值得
-                    // 占一次跳转; 状态记在段内, 收起这一段就等于把它关掉
-                    var simOpen by remember { mutableStateOf(false) }
-                    val activityHaptic = LocalHapticFeedback.current
-                    ArrowPreference(
-                        title = stringResource(R.string.settings_activity_more),
-                        summary = stringResource(R.string.settings_activity_more_summary),
-                        onClick = {
-                            activityHaptic.contextClick()
-                            simOpen = true
+                    TopAppBar(
+                        title = section?.let { dotTitle(context,it) } ?: dotNames.getOrElse(currentGroup) { "" },
+                        scrollBehavior = scrollBehavior,
+                        navigationIcon = {
+                            IconButton(onClick = goBack) {
+                                Icon(
+                                    imageVector = MiuixIcons.Back,
+                                    contentDescription = stringResource(R.string.settings_back),
+                                )
+                            }
                         },
+                        actions = { menu() },
                     )
-                    if (simOpen) {
-                        SimSettingsDialog(onDismiss = { simOpen = false })
+                }
+            },
+        ) { innerPadding ->
+            LazyColumn(
+                contentPadding = innerPadding,
+                scrollBehavior = scrollBehavior,
+                // 顶栏那条段名索引条要能把这一页滚过去, 所以滚动位置提到外面那一层 (jumpToSection)
+                state = listState,
+                // 2026-11-08 重做排版: 段与段之间的距离改由每一段自己给 (一条细线 + 展开态那 20dp),
+                // 骨架这一层不再统一加 12dp - 否则收起态那二十行会被拉开, 一页装不下几个段, "目录"
+                // 这个形态就没了。左右缩进也从全局那 12dp 收到本页自己的 16dp (SettingsSpace.Inset)
+                itemSpacing = 0.dp,
+                horizontalPadding = SettingsSpace.Inset,
+            ) {
+                // **「检查所需依赖」放在「省电」那一段上方** (2026-11-04 主人 #1②): 一行, 点一下把那张体检表
+                // 居中弹出来 —— 与首启自动弹的那一次是同一个对话框 ([ReadyCardDialog]), 所以想再看一遍
+                // "还差什么没开"不必等下一次冷启动。它自己一条提示, 不归哪一段 (没有可收起的标题)
+                val keys = listOfNotNull(section)
+                if(section == null) {
+                    dotKeys.getOrElse(currentGroup) { emptyList() }.filter { it in SettingsSectionKeys || it in extraTitles }.forEach { target ->
+                        item {
+                            DotEntry(
+                                title = dotTitle(context,target),
+                                hint = when (target) {
+                                    "avatar" -> "助手形象、昵称、应用图标"
+                                    "channel" -> "Shizuku、Root 与无障碍服务"
+                                    "permissions" -> "查看应用授权状态"
+                                    "activity" -> "查看屏幕与主动对话"
+                                    "automation" -> "满足条件时自动执行"
+                                    "quick" -> "手动运行常用操作"
+                                    "sync" -> "在手机上继续电脑上的对话"
+                                    "doctor" -> "检查服务状态，查看诊断信息"
+                                    else -> null
+                                },
+                                action = { openSetting(target) },
+                            )
+                        }
                     }
                 }
-            }
+                if(section == "avatar" || section == "wall") item { SettingsPanel { PortalFaceItems(section=="wall") } }
+                if(section == "ocr") item { OcrRows() }
+                if(section == "monitor" || section == "history") item { AutomationItems(section) }
+                if(section == "explore") item { ExploreOverview(); SettingsPanel { ExploreItems() } }
+                if(section == "proactive") item { SettingsPanel { ProactiveItems() } }
+                if(section == "memory") item { SettingsPanel { KnowsItems() } }
+                if ("power" in keys) settingsSection(
+                    key = "power",
+                    title = R.string.settings_section_power,
+                    summary = R.string.settings_section_power_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { PowerItems() }
+                }
 
-            settingsSection(
-                key = "automation",
-                title = R.string.settings_section_automation,
-                summary = R.string.settings_section_automation_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { AutomationItems() }
-            }
+                // 两层分组的第一层 (2026-10-08 主人: "优化设置页排版"): 上面这一组是"天天要碰的",
+                // 下面那一组是"装完之后偶尔来调一次的能力", 而权限那一段仍然单独放在最后
 
-            // 快捷指令那一段 (批次 7): 与「自动指令」挨着, 因为两段都是"主人自己定的那几件事",
-            // 而这一段先做 (自动指令是批次 8)
-            settingsSection(
-                key = "quick",
-                title = R.string.settings_section_quick,
-                summary = R.string.settings_section_quick_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { QuickItems() }
-            }
 
-            // 插件那一段 (2.5.1 批次 9 的 P0 / P1): 这一段是生态的入口 —— 装 / 启用 / 停用 / 卸 /
-            // 勾能力 / 看审计都在这里, 而"能力勾了才给"这一条只有这一页能答应
-            settingsSection(
-                key = "plugin",
-                title = R.string.settings_section_plugin,
-                summary = R.string.settings_section_plugin_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { PluginItems() }
-            }
+                if ("appearance" in keys) settingsSection(
+                    key = "appearance",
+                    title = R.string.settings_section_appearance,
+                    summary = R.string.settings_section_appearance_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    Column {
+                        // 只剩深浅色 (2026-11-07 主人: "外观只留深浅色, 其它默认关闭并删除选项") ——
+                        // Monet 动态配色 (连同键色 / 调色板风格 / 色彩规范三个下拉) 与「圆角矩形」那两栏
+                        // 一起撤掉了: 这一页不再给第二个旋钮, 主题色与圆角跟着 Miuix 自己的默认走
+                        //
+                        // 2026-11-08 主人: "有的有蓝底, 有的没有, 取消这个蓝底" —— Miuix 的 TabRow 会给选中
+                        // 那一格铺淡底, 而这一页别的选中态都不铺底。换成 SettingsTabs: 选中只靠主色文字
+                        // 与底下那根 18dp 短线, 与整页的"线和颜色说层级"同一个语言
+                        SettingsTabs(
+                            options = themeModes.map { stringResource(it) },
+                            selected = settings.mode.coerceIn(0, themeModes.lastIndex),
+                            onSelect = {
+                                ThemeStore.update(settings.copy(mode = it))
+                                PortalState.run?.invoke("window.__LUWI_PORTAL__ && window.__LUWI_PORTAL__.reloadLook()")
+                            },
+                        )
 
-            // 技能那一段 (2.7.0): 与插件挨着 —— 两段都是"给这台机器加东西", 区别是技能只加提示词与
-            // 作业流程, 插件才碰得到能力。这一段的活儿只有一件: 按已安装的应用把对应技能装进 dsh
-            settingsSection(
-                key = "skills",
-                title = R.string.settings_section_skills,
-                summary = R.string.settings_section_skills_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { SkillItems() }
-            }
+                    }
+                }
 
-            // Linux 沙盒那一段 (2.7.7): 也是"给这台机器加东西", 加的是一个能装包能编译的用户空间。
-            // 活儿有三件: 看状态与占用 / 装入 (或重装) / 删掉它 —— 第三件是这一页上唯二不可逆的动作
-            // (另一件是删技能), 所以走的也是"点一下先问一句"那条路
-            settingsSection(
-                key = "linux",
-                title = R.string.settings_section_linux,
-                summary = R.string.settings_section_linux_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { LinuxItems() }
-            }
+                if ("channel" in keys) settingsSection(
+                    key = "channel",
+                    title = R.string.settings_section_channel,
+                    summary = R.string.settings_section_channel_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { ChannelItems() }
+                }
 
-            // Luwi-dsh-sync 那一段 (G1-2): 两台机器怎么连上这件事全在这里 —— 会话仓库 / 工作区仓库 /
-            // 设备名 / 本机地址 / 对端地址与连接口令。写的是 `$DSH_HOME/lw/session-sync.json`,
-            // 改完要重启 host, 所以段首把那句话摆在人眼前 (重启那一条在右上角 ⋮ 里)
-            settingsSection(
-                key = "sync",
-                title = R.string.settings_section_sync,
-                summary = R.string.settings_section_sync_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { SyncItems() }
-            }
+                // 浮标 / 唤醒词 / 说话 三段的顺序 (2026-10-08 一起排的): 先"球在不在", 再"喊一声", 最后
+                // "回答怎么念" —— 这正是第一次用的时候会依次碰到的三件事
+                if ("ball" in keys) settingsSection(
+                    key = "ball",
+                    title = R.string.settings_section_ball,
+                    summary = R.string.settings_section_ball_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { BallItems() }
+                }
 
-            // 酒馆那一段 (P1, 2026-10-24): 一场多人对谈, 一轮一个人说话。它不建 DSH 会话、不碰
-            // 记忆, 数据只写 `$DSH_HOME/lw/tavern` —— 所以这一段只有开关 / 绑定 / 两个入口,
-            // 角色卡与会话都在它自己那一页 (TavernManageScreen) 里; 段本身归 LuwiTavern
-            // (公开构建换成 stub 就不画)
-            LuwiTavern.tavernSection(this, collapsed, toggleSection)
+                if ("wake" in keys) settingsSection(
+                    key = "wake",
+                    title = R.string.settings_section_wake,
+                    summary = R.string.settings_section_wake_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { WakeItems() }
+                }
 
-            // 工作区与网络这两段已经从这里撤掉 (主人 2026-10-06): 工作区落在哪是 host 启动时按
-            // Workspace.resolve 那三档自己挑的, 网络那个开关改完也要重启 host —— 两件事都是"平时
-            // 不用动"的, 留在这里只把下面那些常用的段推得更远。**能力一个都没删**: 三档解析、
-            // Workspace.requestAllFilesAccess、HostSettings.lanAccess 与上面 ⋮ 里那条重启 host 照旧,
-            // 只是不再有这两个设置入口 (要改是 `tools/lw-install.ps1` 与重启那一步的事)
+                if ("speak" in keys) settingsSection(
+                    key = "speak",
+                    title = R.string.settings_section_speak,
+                    summary = R.string.settings_section_speak_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { SpeakItems() }
+                }
 
-            // 权限这一段放最后: 它是这一页最长的一段 (十七个能力), 放中间会把后面每一段都推到很远,
-            // 而这些权限本来就是装完之后偶尔来调一次的东西
-            settingsSection(
-                key = "permissions",
-                title = R.string.settings_section_permissions,
-                summary = R.string.settings_section_permissions_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                SettingsPanel { PermissionsItems() }
-            }
+                // 「模式与模型」那一段 (3.0.2 需求 2) 已并进「视频模式」那一段 (2026-10-16): 视频模式用
+                // 哪一个模型、走哪个端点, 与那台相机的参数是同一件事的两个面, 分两段反而要人两头找
 
-            // 开屏接口文档 (2026-10-25 主人: "不要加这个版块，你在设置末尾加个接口文档，能让用户用
-            // agent 自行设计开屏动画"): 不给一组开关, 只在最末放一份**文档** + 三个动作 (见 [ApiItems])
-            settingsSection(
-                key = "api",
-                title = R.string.settings_section_api,
-                summary = R.string.settings_section_api_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                ApiItems()
-            }
 
-            // 开发那一段 (2.8.1 #16, 主人 2026-11-16: "在 luwi 设置里加个开发板块, 上面加上可以让
-            // 用户自行下载'安卓开发工具'和'luwi 开发台'伴侣软件"): 两行下载入口, **不代装** —— 包下
-            // 下来交给系统安装器, 装不装由人在那一页点的那一下定 (见 [DevItems] 与 [DevTools])
-            settingsSection(
-                key = "dev",
-                title = R.string.settings_section_dev,
-                summary = R.string.settings_section_dev_summary,
-                collapsed = collapsed,
-                onToggle = toggleSection,
-            ) {
-                DevItems()
+
+                // 无障碍与 OCR 那两段 2026-10-19 并进了「特权通道」(第 7 条): 开关与后端都是"通道连上
+                // 之后才有得可开"的东西, 各占一段反而要人两头找 (见 [ChannelItems])
+
+                if ("notifications" in keys) settingsSection(
+                    key = "notifications",
+                    title = R.string.settings_section_notifications,
+                    summary = R.string.settings_section_notifications_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { NotificationItems() }
+                }
+
+                if ("screenshot" in keys) settingsSection(
+                    key = "screenshot",
+                    title = R.string.settings_section_screenshot,
+                    summary = R.string.settings_section_screenshot_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { ScreenshotItems() }
+                }
+
+                if ("look" in keys) settingsSection(
+                    key = "look",
+                    title = R.string.settings_section_look,
+                    summary = R.string.settings_section_look_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    // 视频模式那几件事都住这一段 (2026-10-16 主人: "视频模式选择的 llm 的 url, api 等放
+                    // 到 luwi 的视频模式设置里"): **用哪一个模型说话**在最上面 (它原来是单独一段
+                    // 「模式与模型」, 归并过来是因为"视频模式用哪个模型"就是这一段的事), 后面才是那台
+                    // 相机自己的参数 (抓几张 / 隔多久 / 多大 / 要不要拼网格)
+                    SettingsPanel {
+                        Column {
+                            ModeItems()
+                            LookItems()
+                        }
+                    }
+                }
+
+                // 锁屏这一段是批次 5 的落点 (点亮屏幕 + 按主人自己录的那一条解锁); 自动指令那一段仍是
+                // 批次 8 留下的占位 —— "先有那一段"比"功能做完了再多插一段"更不容易漏
+                if ("lock" in keys) settingsSection(
+                    key = "lock",
+                    title = R.string.settings_section_lock,
+                    summary = R.string.settings_section_lock_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { LockItems() }
+                }
+
+                // 活动 (2026-11-07 主人): 原「探索」与「定时对话」合成一段 —— 她的日程、她开口的时机、
+                // 她记着的事都在同一个入口里, 不用在两段之间来回找。三段小标题分开, 各自的条目一行没改
+                //
+                // 2026-11-07 晚: 每组那一句段首读数**挪到卡片外面** (主人: "活动里第一个选项被小字挡住了"),
+                // 三个小标题与三张卡片之间由这一层的 spacedBy 统一给 8 dp
+                if ("activity" in keys) settingsSection(
+                    key = "activity",
+                    title = R.string.settings_section_activity,
+                    summary = R.string.settings_section_activity_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.Medium)) {
+                        DotEntry(dotTitle(context,"explore")) { openSetting("explore") }
+                        DotEntry(dotTitle(context,"proactive")) { openSetting("proactive") }
+                        DotEntry(dotTitle(context,"memory")) { openSetting("memory") }
+                        // 更多设置 (2026-11-07 晚): 潜水与唤醒 / 开口节奏 / 判断层那一套参数 —— 与 QQ 桥接
+                        // 的二代仿真同一个口径; 唤醒之后"看什么"由探索自己加, 这一行只把入口摆出来
+                        //
+                        // 弹窗而不是二级页 (主人当天: "改成像选择权限那样的弹窗"): 它是一页参数, 不值得
+                        // 占一次跳转; 状态记在段内, 收起这一段就等于把它关掉
+                        var simOpen by remember { mutableStateOf(false) }
+                        val activityHaptic = LocalHapticFeedback.current
+                        ArrowPreference(
+                            title = stringResource(R.string.settings_activity_more),
+                            summary = stringResource(R.string.settings_activity_more_summary),
+                            onClick = {
+                                activityHaptic.contextClick()
+                                simOpen = true
+                            },
+                        )
+                        if (simOpen) {
+                            SimSettingsDialog(onDismiss = { simOpen = false })
+                        }
+                    }
+                }
+
+                if ("automation" in keys) settingsSection(
+                    key = "automation",
+                    title = R.string.settings_section_automation,
+                    summary = R.string.settings_section_automation_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { AutomationItems() }
+                }
+
+                // 快捷指令那一段 (批次 7): 与「自动指令」挨着, 因为两段都是"主人自己定的那几件事",
+                // 而这一段先做 (自动指令是批次 8)
+                if ("quick" in keys) settingsSection(
+                    key = "quick",
+                    title = R.string.settings_section_quick,
+                    summary = R.string.settings_section_quick_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { QuickItems() }
+                }
+
+                // 插件那一段 (2.5.1 批次 9 的 P0 / P1): 这一段是生态的入口 —— 装 / 启用 / 停用 / 卸 /
+                // 勾能力 / 看审计都在这里, 而"能力勾了才给"这一条只有这一页能答应
+                if ("plugin" in keys) settingsSection(
+                    key = "plugin",
+                    title = R.string.settings_section_plugin,
+                    summary = R.string.settings_section_plugin_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    BundledPluginNoticePrompt()
+                    SettingsPanel { PluginItems() }
+                }
+
+                // 技能那一段 (2.7.0): 与插件挨着 —— 两段都是"给这台机器加东西", 区别是技能只加提示词与
+                // 作业流程, 插件才碰得到能力。这一段的活儿只有一件: 按已安装的应用把对应技能装进 dsh
+                if ("skills" in keys) settingsSection(
+                    key = "skills",
+                    title = R.string.settings_section_skills,
+                    summary = R.string.settings_section_skills_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { SkillItems() }
+                }
+
+                // Linux 沙盒那一段 (2.7.7): 也是"给这台机器加东西", 加的是一个能装包能编译的用户空间。
+                // 活儿有三件: 看状态与占用 / 装入 (或重装) / 删掉它 —— 第三件是这一页上唯二不可逆的动作
+                // (另一件是删技能), 所以走的也是"点一下先问一句"那条路
+                if ("linux" in keys) settingsSection(
+                    key = "linux",
+                    title = R.string.settings_section_linux,
+                    summary = R.string.settings_section_linux_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { LinuxItems() }
+                }
+
+                // Luwi-dsh-sync 那一段 (G1-2): 两台机器怎么连上这件事全在这里 —— 会话仓库 / 工作区仓库 /
+                // 设备名 / 本机地址 / 对端地址与连接口令。写的是 `$DSH_HOME/lw/session-sync.json`,
+                // 改完要重启 host, 所以段首把那句话摆在人眼前 (重启那一条在右上角 ⋮ 里)
+                if ("sync" in keys) settingsSection(
+                    key = "sync",
+                    title = R.string.settings_section_sync,
+                    summary = R.string.settings_section_sync_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { SyncItems() }
+                }
+
+                // 酒馆那一段 (P1, 2026-10-24): 一场多人对谈, 一轮一个人说话。它不建 DSH 会话、不碰
+                // 记忆, 数据只写 `$DSH_HOME/lw/tavern` —— 所以这一段只有开关 / 绑定 / 两个入口,
+                // 角色卡与会话都在它自己那一页 (TavernManageScreen) 里; 段本身归 LuwiTavern
+                // (公开构建换成 stub 就不画)
+                if ("tavern" in keys) LuwiTavern.tavernSection(this, collapsed, toggleSection)
+
+                // 工作区与网络这两段已经从这里撤掉 (主人 2026-10-06): 工作区落在哪是 host 启动时按
+                // Workspace.resolve 那三档自己挑的, 网络那个开关改完也要重启 host —— 两件事都是"平时
+                // 不用动"的, 留在这里只把下面那些常用的段推得更远。**能力一个都没删**: 三档解析、
+                // Workspace.requestAllFilesAccess、HostSettings.lanAccess 与上面 ⋮ 里那条重启 host 照旧,
+                // 只是不再有这两个设置入口 (要改是 `tools/lw-install.ps1` 与重启那一步的事)
+
+                // 权限这一段放最后: 它是这一页最长的一段 (十七个能力), 放中间会把后面每一段都推到很远,
+                // 而这些权限本来就是装完之后偶尔来调一次的东西
+                if ("permissions" in keys) settingsSection(
+                    key = "permissions",
+                    title = R.string.settings_section_permissions,
+                    summary = R.string.settings_section_permissions_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    SettingsPanel { PermissionsItems() }
+                }
+
+                // 开屏接口文档 (2026-10-25 主人: "不要加这个版块，你在设置末尾加个接口文档，能让用户用
+                // agent 自行设计开屏动画"): 不给一组开关, 只在最末放一份**文档** + 三个动作 (见 [ApiItems])
+                if ("api" in keys) settingsSection(
+                    key = "api",
+                    title = R.string.settings_section_api,
+                    summary = R.string.settings_section_api_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    ApiItems()
+                }
+
+                // 开发那一段 (2.8.1 #16, 主人 2026-11-16: "在 luwi 设置里加个开发板块, 上面加上可以让
+                // 用户自行下载'安卓开发工具'和'luwi 开发台'伴侣软件"): 两行下载入口, **不代装** —— 包下
+                // 下来交给系统安装器, 装不装由人在那一页点的那一下定 (见 [DevItems] 与 [DevTools])
+                if ("dev" in keys) settingsSection(
+                    key = "dev",
+                    title = R.string.settings_section_dev,
+                    summary = R.string.settings_section_dev_summary,
+                    collapsed = collapsed,
+                    onToggle = toggleSection,
+                ) {
+                    DevItems()
+                }
             }
         }
+    }
+    }
+    if (readyOpen) {
+        ReadyCardDialog(
+            onDismiss = { readyOpen = false },
+            onReport = {
+                readyOpen = false
+                doctor = true
+            },
+        )
+    }
 
-        // 最上面那一行「检查所需依赖」点出来的那张体检表 (2026-11-04 主人 #1②): 与首启自动弹的
-        // 那一次是同一个对话框, 只是这里随时打得开
-        if (readyOpen) {
-            ReadyCardDialog(
-                onDismiss = { readyOpen = false },
-                onReport = {
-                    readyOpen = false
-                    doctor = true
-                },
-            )
-        }
+    // ⋮ 第一条那颗自检: 八项读数全在本机, 点上报才发
+    if (doctor) DoctorDialog(onDismissRequest = { doctor = false })
 
-        // ⋮ 第一条那颗自检: 八项读数全在本机, 点上报才发
-        if (doctor) DoctorDialog(onDismissRequest = { doctor = false })
+    // ⋮ 里那几件事的对话框: 同一刻只画一个, 由那一个 [about] 记号决定是哪一页 (见 AboutDialogs)
+    when (about) {
+        AboutPage.FEEDBACK -> FeedbackDialog(onDismissRequest = { about = null })
 
-        // ⋮ 里那几件事的对话框: 同一刻只画一个, 由那一个 [about] 记号决定是哪一页 (见 AboutDialogs)
-        when (about) {
-            AboutPage.FEEDBACK -> FeedbackDialog(onDismissRequest = { about = null })
+        AboutPage.VERSION -> VersionDialog(
+            onDismissRequest = { about = null },
+            onOpen = { about = it },
+        )
 
-            AboutPage.VERSION -> VersionDialog(
-                onDismissRequest = { about = null },
-                onOpen = { about = it },
-            )
+        AboutPage.SOURCE -> SourceDialog(onDismissRequest = { about = null })
 
-            AboutPage.SOURCE -> SourceDialog(onDismissRequest = { about = null })
-
-            null -> Unit
-        }
+        null -> Unit
     }
 }
 
@@ -1040,7 +1021,7 @@ fun SettingsScreen() {
  * 自然用上新的
  */
 @Composable
-private fun PortalFaceItems() {
+private fun PortalFaceItems(wallOnly:Boolean) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -1133,6 +1114,49 @@ private fun PortalFaceItems() {
     }
     var editingName by rememberSaveable { mutableStateOf(false) }
 
+    if (!wallOnly) {
+    Row(Modifier.fillMaxWidth().padding(vertical=20.dp), horizontalArrangement=Arrangement.Center) {
+        Column(Modifier.clickable(onClickLabel="从相册选择头像") { avatarPicker.launch("image/*") }) {
+            DotPortrait(144,revision)
+        }
+    }
+    // 头像与昵称 (2026-11-10 主人: "对话层的 luwi 图标和 luwi 名可在外观设置中修改")
+    ArrowPreference(
+        title = stringResource(R.string.settings_portal_avatar),
+        summary = if (face.avatar.isEmpty()) {
+            stringResource(R.string.settings_portal_avatar_none)
+        } else {
+            stringResource(R.string.settings_portal_avatar_ready)
+        },
+        onClick = {
+            haptic.contextClick()
+            avatarPicker.launch("image/*")
+        },
+    )
+    if (face.avatar.isNotEmpty()) {
+        ArrowPreference(
+            title = stringResource(R.string.settings_portal_avatar_clear),
+            summary = null,
+            onClick = {
+                haptic.contextClick()
+                val next = PortalFace.clearAvatar(context)
+                message = if (next == null) context.getString(R.string.settings_portal_avatar_failed) else null
+                revision += 1
+                pushLook()
+            },
+        )
+    }
+    val dotPrefs = remember(context) { context.getSharedPreferences("dotAppearance", 0) }
+    var showAvatar by remember { mutableStateOf(dotPrefs.getBoolean("hero",true)) }
+    SwitchPreference(
+        title = "主页显示头像",
+        checked = showAvatar,
+        onCheckedChange = {
+            showAvatar = it
+            dotPrefs.edit().putBoolean("hero", it).apply()
+            pushLook()
+        },
+    )
     // Luwi 图标 (2026-11-22 主人: "在设置的外观里加上切换 luwi 图标的选项"): 桌面图标 / 球 / 开屏 /
     // 桌面组件 / 门户头像五类位置一起换。桌面那一条靠 activity-alias (见 [IconTheme.apply]), 所以
     // 切完不必重启 —— 球与开屏各自在心跳里读 `icon.json` 的 stamp
@@ -1169,32 +1193,6 @@ private fun PortalFaceItems() {
         )
     }
 
-    // 头像与昵称 (2026-11-10 主人: "对话层的 luwi 图标和 luwi 名可在外观设置中修改")
-    ArrowPreference(
-        title = stringResource(R.string.settings_portal_avatar),
-        summary = if (face.avatar.isEmpty()) {
-            stringResource(R.string.settings_portal_avatar_none)
-        } else {
-            stringResource(R.string.settings_portal_avatar_ready)
-        },
-        onClick = {
-            haptic.contextClick()
-            avatarPicker.launch("image/*")
-        },
-    )
-    if (face.avatar.isNotEmpty()) {
-        ArrowPreference(
-            title = stringResource(R.string.settings_portal_avatar_clear),
-            summary = null,
-            onClick = {
-                haptic.contextClick()
-                val next = PortalFace.clearAvatar(context)
-                message = if (next == null) context.getString(R.string.settings_portal_avatar_failed) else null
-                revision += 1
-                pushLook()
-            },
-        )
-    }
     ArrowPreference(
         title = stringResource(R.string.settings_portal_name),
         summary = stringResource(
@@ -1224,6 +1222,7 @@ private fun PortalFaceItems() {
         )
     }
 
+    } else {
     ArrowPreference(
         title = stringResource(R.string.settings_portal_wall),
         summary = if (face.wall.isEmpty()) {
@@ -1272,6 +1271,7 @@ private fun PortalFaceItems() {
             }
         },
     )
+    }
     message?.let { PlaceholderItems(it) }
 }
 
@@ -1428,44 +1428,34 @@ private fun ChannelItems() {
     // fillMaxWidth 是必要的: 这一段的子项里有纯文字, 撑不满宽度, 而 Miuix 的 Card 是包着内容的 ——
     // 不填满, 卡片就比这一页别的卡片窄一截 (设置项自己会撑开, 所以别处不用管)。
     // **这一列不能加整体内边距**: 设置项自带 16dp, 再套一层就是 32dp; 纯文字与按钮各自缩进
+    val navigator = LocalRootNavigator.current
+    val connected = state?.connected == true
     Column(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = UiSpacing.Large, end = UiSpacing.Large, top = UiSpacing.Large),
-        ) {
-            Text(
-                text = when {
-                    state == null -> stringResource(R.string.settings_channel_reading)
-                    state.connected -> stringResource(
-                        R.string.settings_channel_connected,
-                        state.backend.orEmpty(),
-                        state.uid ?: -1,
-                    )
-
-                    else -> stringResource(
-                        R.string.settings_channel_disconnected,
-                        state.error.orEmpty(),
-                    )
-                },
-            )
-            routes.forEach { route ->
-                Text(
-                    text = stringResource(
-                        R.string.settings_channel_route,
-                        route.backend.label,
-                        stringResource(routeState(route)),
-                    ),
-                    modifier = Modifier.padding(top = UiSpacing.Medium),
-                )
-            }
-        }
-        // 「刷新状态」按钮 (2026-11-19 主人: 不要「用 root 连接」那个开关, 改成在「允许 DSH 通过
-        // 无障碍服务读取屏幕内容」上方一颗按钮 —— 点一下确认 root 与 shizuku 的可用状态, 优先 shizuku)
-        RefreshRow()
+        DotStatus(
+            stringResource(if (state == null) R.string.dot_pending else if(connected) R.string.dot_online else R.string.dot_offline),
+            if (connected) state?.backend.orEmpty() else if (state == null) "" else stringResource(R.string.ready_channel_off),
+        )
+        if (!connected) RefreshRow()
         AccessibilityRows()
-        OcrRows()
         ApprovalGateRow()
+        DotEntry(dotTitle(context,"ocr")) { navigator.push(Screen.SettingDetail("ocr")) }
+        DotEntry(dotTitle(context,"screenshot")) { navigator.push(Screen.SettingDetail("screenshot")) }
+        DotEntry(dotTitle(context,"power")) { navigator.push(Screen.SettingDetail("power")) }
+        DotFold(stringResource(R.string.dot_diagnostics)) {
+            state?.uid?.let { PlaceholderItems("UID $it") }
+            routes.forEach { route ->
+                PlaceholderItems(stringResource(R.string.settings_channel_route,route.backend.label,stringResource(routeState(route))))
+            }
+            state?.error?.takeIf { it.isNotBlank() }?.let { PlaceholderItems(it) }
+            if (connected) RefreshRow()
+        }
+    }
+}
+
+@Composable
+private fun BackgroundItems() {
+    val context = LocalContext.current
+    Column {
         ArrowPreference(
             title = stringResource(R.string.settings_channel_autostart),
             summary = stringResource(R.string.settings_channel_autostart_summary),
@@ -2199,7 +2189,7 @@ private fun SyncItems() {
         restartAsk = pairDone
     }
 
-    PlaceholderItems(stringResource(R.string.settings_sync_note))
+    DotFold(stringResource(R.string.dot_sync_info)) { PlaceholderItems(stringResource(R.string.settings_sync_note)) }
 
     // ---- 「同步」总开关: **默认关** (没有仓库地址 = 关), 打开与关掉都当场重启 host ----
     SwitchPreference(
@@ -2333,15 +2323,17 @@ private fun SyncItems() {
     if (!snapshot.syncOn) {
         PlaceholderItems(stringResource(R.string.settings_sync_status_off))
     } else if (snapshot.paired) {
-        PlaceholderItems(
-            stringResource(
-                R.string.settings_sync_status_paired,
-                pairedName,
-                repoWhere.ifBlank { "?" },
-                snapshot.branch.ifBlank { "main" },
-                interval,
-            ),
-        )
+    DotFold(stringResource(R.string.dot_sync_details)) {
+            PlaceholderItems(
+                stringResource(
+                    R.string.settings_sync_status_paired,
+                    pairedName,
+                    repoWhere.ifBlank { "?" },
+                    snapshot.branch.ifBlank { "main" },
+                    interval,
+                ),
+            )
+    }
     } else {
         PlaceholderItems(stringResource(R.string.settings_sync_status_unpaired))
     }
@@ -2621,7 +2613,7 @@ private fun QuickItems() {
 
     if (entries.isEmpty()) {
         PlaceholderItems(
-            stringResource(R.string.settings_quick_empty, LwQuick.directory(context).absolutePath),
+            stringResource(R.string.dot_no_quick),
         )
     } else {
         entries.forEach { entry ->
@@ -2643,7 +2635,7 @@ private fun QuickItems() {
             creating = true
         },
     )
-    PlaceholderItems(message ?: stringResource(R.string.settings_quick_note))
+    message?.let { PlaceholderItems(it) }
 
     acting?.let { name ->
         QuickActionDialog(
@@ -2748,7 +2740,7 @@ private fun PluginItems() {
     } else if (entries.isEmpty()) {
         // 空态拆两句 (2026-12-06): 一句说"没有", 一句说"从哪来" —— 原来一句太长, 半行折断看不出重点
         PlaceholderItems(stringResource(R.string.settings_plugin_empty))
-        PlaceholderItems(stringResource(R.string.settings_plugin_empty_hint, PluginStore.root(context).absolutePath))
+
     } else {
         val states = entries.map { pluginStateOf(it) }
         // 段顶先给一行汇总: 四种状态各有几个 —— 列表长了也能一眼看出"有几个在岗"
@@ -2831,17 +2823,20 @@ private fun PluginItems() {
             browsing = true
         },
     )
-    SwitchPreference(
-        title = stringResource(R.string.settings_plugin_developer),
-        summary = stringResource(R.string.settings_plugin_developer_summary),
-        checked = developer,
-        onCheckedChange = { on ->
-            developer = on
-            LwPlugin.setDeveloperMode(context, on)
-            revision += 1
-        },
-    )
-    PlaceholderItems(message ?: stringResource(R.string.settings_plugin_note))
+    DotFold(stringResource(R.string.dot_advanced_plugin), if (developer) stringResource(R.string.dot_unsigned_on) else null) {
+        SwitchPreference(
+            title = stringResource(R.string.settings_plugin_developer),
+            summary = stringResource(R.string.settings_plugin_developer_summary),
+            checked = developer,
+            onCheckedChange = { on ->
+                developer = on
+                LwPlugin.setDeveloperMode(context, on)
+                revision += 1
+            },
+        )
+    }
+    message?.let { PlaceholderItems(it) }
+    PlaceholderItems(stringResource(R.string.settings_plugin_note))
 
     if (linking) {
         PluginLinkDialog(
@@ -4140,13 +4135,15 @@ internal fun ExploreItems() {
     // 宿主那四项读数 (2.7.9 T5): 预设 / 为什么是它 / 省电探针读没读到 / 上一次出错 —— 它们原来只在
     // `lw_explore op=status` 里, 现在宿主每次落盘都写进 `lw/explore.json` 的 `status` 段
     val status = remember(revision) { ExploreStatus.read(context) }
-    status?.let { reading ->
-        reading.preset?.let { PlaceholderItems(context.getString(R.string.settings_explore_preset, it)) }
-        reading.presetWhy?.let { PlaceholderItems(context.getString(R.string.settings_explore_preset_why, it)) }
-        if (reading.powerSaveUnknown) {
-            PlaceholderItems(context.getString(R.string.settings_explore_power_unknown))
+    DotFold(stringResource(R.string.dot_diagnostics)) {
+        status?.let { reading ->
+            reading.preset?.let { PlaceholderItems(context.getString(R.string.settings_explore_preset, it)) }
+            reading.presetWhy?.let { PlaceholderItems(context.getString(R.string.settings_explore_preset_why, it)) }
+            if (reading.powerSaveUnknown) {
+                PlaceholderItems(context.getString(R.string.settings_explore_power_unknown))
+            }
+            reading.lastError?.let { PlaceholderItems(context.getString(R.string.settings_explore_reading_error, it)) }
         }
-        reading.lastError?.let { PlaceholderItems(context.getString(R.string.settings_explore_reading_error, it)) }
     }
     // 最近一份摘要 (轻量档, 施工单 §2.6 T4): 摘要在 `lw/explore/<yyyyMMdd-HHmm>.md`, 这里只读最新那份
     val summaryFile = remember(revision) { ExploreStatus.latestSummary(context) }
@@ -4158,8 +4155,8 @@ internal fun ExploreItems() {
             if (summaryFile != null) editingSummary = true
         },
     )
-    PlaceholderItems(message ?: stringResource(R.string.settings_explore_card_note))
-    PlaceholderItems(stringResource(R.string.settings_explore_note))
+    message?.let { PlaceholderItems(it) }
+
 
     if (editingCard) {
         ExploreCardDialog(
@@ -4346,7 +4343,7 @@ internal fun ProactiveItems() {
             pickingActing = true
         },
     )
-    PlaceholderItems(stringResource(R.string.settings_proactive_acting_note))
+
 
     if (pickingActing) {
         ProactiveActingPicker(
@@ -4374,50 +4371,53 @@ internal fun ProactiveItems() {
         )
     }
 
-    // 最近一次被拦 (⑪): 排期那一路已撤, 现在只看自动指令从历史上取的那一笔
-    val autoBlock = reading.autoBlocked
-    if (autoBlock == null) {
-        PlaceholderItems(stringResource(R.string.settings_proactive_blocked_none))
-    } else {
-        PlaceholderItems(
-            context.getString(R.string.settings_proactive_rules_blocked, scheduleStamp(autoBlock.at), autoBlock.reason),
-        )
-    }
-
-    // 30 分钟闸此刻开没开 (与自动指令共用的那一笔账)
-    when {
-        reading.gateLastAt <= 0L -> PlaceholderItems(stringResource(R.string.settings_proactive_gate_none))
-        ProactiveGate.open(reading.gateLastAt, reading.at) -> PlaceholderItems(
-            context.getString(R.string.settings_proactive_gate_open, scheduleStamp(reading.gateLastAt)),
-        )
-
-        else -> PlaceholderItems(
-            context.getString(R.string.settings_proactive_gate_closed, scheduleStamp(reading.gateLastAt)),
-        )
-    }
-
-    // 规则那一半: 名字与开关就够看"它会不会开口", 正文仍在「自动指令」那一段
-    PlaceholderItems(stringResource(R.string.settings_proactive_rules))
-    if (reading.rules.isEmpty()) {
-        PlaceholderItems(stringResource(R.string.settings_proactive_rules_empty))
-    } else {
-        PlaceholderItems(
-            context.getString(
-                R.string.settings_proactive_rules_count,
-                reading.rules.size,
-                reading.rules.count { it.enabled },
-            ),
-        )
-        reading.rules.forEach { rule ->
+    DotFold(stringResource(R.string.dot_delivery)) {
+        // 最近一次被拦 (⑪): 排期那一路已撤, 现在只看自动指令从历史上取的那一笔
+        val autoBlock = reading.autoBlocked
+        if (autoBlock == null) {
+            PlaceholderItems(stringResource(R.string.settings_proactive_blocked_none))
+        } else {
             PlaceholderItems(
-                rule.name + " · " + rule.summary + " · " + context.getString(
-                    if (rule.enabled) R.string.settings_proactive_rule_on else R.string.settings_proactive_rule_off,
-                ),
+                context.getString(R.string.settings_proactive_rules_blocked, scheduleStamp(autoBlock.at), autoBlock.reason),
+            )
+        }
+
+        // 30 分钟闸此刻开没开 (与自动指令共用的那一笔账)
+        when {
+            reading.gateLastAt <= 0L -> PlaceholderItems(stringResource(R.string.settings_proactive_gate_none))
+            ProactiveGate.open(reading.gateLastAt, reading.at) -> PlaceholderItems(
+                context.getString(R.string.settings_proactive_gate_open, scheduleStamp(reading.gateLastAt)),
+            )
+
+            else -> PlaceholderItems(
+                context.getString(R.string.settings_proactive_gate_closed, scheduleStamp(reading.gateLastAt)),
             )
         }
     }
 
-    PlaceholderItems(message ?: stringResource(R.string.settings_proactive_note))
+    // 规则那一半: 名字与开关就够看"它会不会开口", 正文仍在「自动指令」那一段
+    DotFold(stringResource(R.string.settings_proactive_rules), reading.rules.size.toString()) {
+        if (reading.rules.isEmpty()) {
+            PlaceholderItems(stringResource(R.string.settings_proactive_rules_empty))
+        } else {
+            PlaceholderItems(
+                context.getString(
+                    R.string.settings_proactive_rules_count,
+                    reading.rules.size,
+                    reading.rules.count { it.enabled },
+                ),
+            )
+            reading.rules.forEach { rule ->
+                PlaceholderItems(
+                    rule.name + " · " + rule.summary + " · " + context.getString(
+                        if (rule.enabled) R.string.settings_proactive_rule_on else R.string.settings_proactive_rule_off,
+                    ),
+                )
+            }
+        }
+    }
+
+    message?.let { PlaceholderItems(it) }
 }
 
 /**
@@ -4529,12 +4529,13 @@ private fun ProactiveActingConfirm(onDismiss: () -> Unit, onConfirm: () -> Unit)
  * 规则删掉或关掉, 下一拍监测器就跟着摘 —— "没启用的规则一个都不注册"那句口径的落点就在这里
  */
 @Composable
-private fun AutomationItems() {
+private fun AutomationItems(page:String="automation") {
+    val nav = LocalRootNavigator.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var revision by remember { mutableIntStateOf(0) }
     var creating by rememberSaveable { mutableStateOf(false) }
-    var managing by rememberSaveable { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<String?>(null) }
     var editingQuiet by rememberSaveable { mutableStateOf(false) }
     var acting by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<String?>(null) }
@@ -4548,7 +4549,7 @@ private fun AutomationItems() {
     val entries = remember(revision) { LwAutomation.entries(context) }
     val rules = entries.mapNotNull { it.rule }
     val settings = remember(revision) { LwAutomation.settings(context) }
-    val overview = remember(revision) { LwAutomation.overview(context) }
+
     val monitors = remember(revision) { LwAutomation.monitorStates(context) }
     val history = remember(revision) { LwAutomation.history(context, 10) }
 
@@ -4557,16 +4558,16 @@ private fun AutomationItems() {
         revision += 1
     }
 
-    PlaceholderItems(overview)
-
-    if (entries.isEmpty()) {
-        PlaceholderItems(
-            stringResource(
-                R.string.settings_automation_empty,
-                LwAutomation.rulesDirectory(context).absolutePath,
-            ),
+    if (page == "automation") {
+        TextButton(
+            text = stringResource(R.string.settings_automation_new),
+            onClick = { creating = true },
+            colors = ButtonDefaults.textButtonColorsPrimary(),
+            modifier = Modifier.fillMaxWidth().padding(vertical=12.dp),
         )
-    } else {
+        if (entries.isEmpty()) {
+            PlaceholderItems(stringResource(R.string.dot_no_tasks))
+        }
         entries.forEach { entry ->
             val rule = entry.rule
             if (rule == null) {
@@ -4580,104 +4581,14 @@ private fun AutomationItems() {
                     },
                 )
             } else {
-                val parts = mutableListOf(rule.summary())
-                parts += context.getString(
-                    R.string.settings_automation_rule_state,
-                    AutomationEngine.firedTodayCount(entry.name),
-                    rule.dailyLimit,
-                )
-                // 冷却也要摆在规则那一行上: 它是主人自己定的那个数, 而"它怎么又响了 / 怎么不响"看的就是它
-                parts += if (rule.cooldownMinutes <= 0) {
-                    context.getString(R.string.settings_automation_rule_no_cooldown)
-                } else {
-                    context.getString(R.string.settings_automation_rule_cooldown, rule.cooldownMinutes)
-                }
-                AutomationEngine.lastFiredAt(entry.name)?.let { at ->
-                    parts += context.getString(
-                        R.string.settings_automation_last,
-                        SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(at)),
-                    )
-                }
-                SwitchPreference(
-                    title = entry.name,
-                    summary = parts.joinToString(" · "),
-                    checked = rule.enabled,
-                    onCheckedChange = { on ->
-                        LwAutomation.setEnabled(context, entry.name, on)
-                        revision += 1
-                    },
-                )
+                DotEntry(entry.name, rule.summary(),
+                    stringResource(if (rule.enabled) R.string.dot_enabled else R.string.dot_disabled)) { acting = entry.name }
             }
         }
+        DotEntry(dotTitle(context,"monitor")) { nav.push(Screen.SettingDetail("monitor")) }
+        DotEntry(dotTitle(context,"history")) { nav.push(Screen.SettingDetail("history")) }
     }
-
-    ArrowPreference(
-        title = stringResource(R.string.settings_automation_new),
-        summary = stringResource(R.string.settings_automation_new_summary),
-        onClick = {
-            haptic.contextClick()
-            creating = true
-        },
-    )
-    if (rules.isNotEmpty()) {
-        ArrowPreference(
-            title = stringResource(R.string.settings_automation_manage),
-            summary = stringResource(R.string.settings_automation_manage_summary),
-            onClick = {
-                haptic.contextClick()
-                managing = true
-            },
-        )
-    }
-
-    PlaceholderItems(stringResource(R.string.settings_automation_monitors))
-    AutomationMonitorTitles.forEach { (kind, title) ->
-        SwitchPreference(
-            title = stringResource(title),
-            summary = monitors.firstOrNull { it.first == kind }?.second.orEmpty(),
-            checked = settings.monitor(kind),
-            onCheckedChange = { on ->
-                save(settings.copy(monitors = settings.monitors + (kind to on)))
-            },
-        )
-    }
-    // 频率那三个数都能改: 它们是"低功耗"与"及时"之间那根绳子, 而主人自己知道要哪一头
-    OverlayDropdownPreference(
-        title = stringResource(R.string.settings_automation_weather_every),
-        summary = stringResource(R.string.settings_automation_weather_every_summary),
-        items = AutomationStore.WEATHER_CHOICES.map {
-            context.getString(R.string.settings_automation_every_minutes, it)
-        },
-        selectedIndex = AutomationStore.WEATHER_CHOICES.indexOf(settings.weatherMinutes)
-            .coerceAtLeast(0),
-        onSelectedIndexChange = { index ->
-            save(settings.copy(weatherMinutes = AutomationStore.WEATHER_CHOICES[index]))
-        },
-    )
-    OverlayDropdownPreference(
-        title = stringResource(R.string.settings_automation_place_every),
-        summary = stringResource(R.string.settings_automation_place_every_summary),
-        items = AutomationStore.PLACE_MINUTE_CHOICES.map {
-            context.getString(R.string.settings_automation_every_minutes, it)
-        },
-        selectedIndex = AutomationStore.PLACE_MINUTE_CHOICES.indexOf(settings.placeMinutes)
-            .coerceAtLeast(0),
-        onSelectedIndexChange = { index ->
-            save(settings.copy(placeMinutes = AutomationStore.PLACE_MINUTE_CHOICES[index]))
-        },
-    )
-    OverlayDropdownPreference(
-        title = stringResource(R.string.settings_automation_place_meters),
-        summary = stringResource(R.string.settings_automation_place_meters_summary),
-        items = AutomationStore.PLACE_METER_CHOICES.map {
-            context.getString(R.string.settings_automation_every_meters, it)
-        },
-        selectedIndex = AutomationStore.PLACE_METER_CHOICES.indexOf(settings.placeMeters)
-            .coerceAtLeast(0),
-        onSelectedIndexChange = { index ->
-            save(settings.copy(placeMeters = AutomationStore.PLACE_METER_CHOICES[index]))
-        },
-    )
+    if (page == "monitor") {
     SwitchPreference(
         title = stringResource(R.string.settings_automation_quiet),
         summary = stringResource(R.string.settings_automation_quiet_summary),
@@ -4692,14 +4603,106 @@ private fun AutomationItems() {
             editingQuiet = true
         },
     )
+    val counts = rules.filter { it.enabled }.flatMap { rule ->
+            if (rule.whenKind in AutomationRule.COMBO_KINDS) rule.subKinds.distinct() else listOf(rule.whenKind)
+        }.groupingBy { it }.eachCount()
+    DotFold(stringResource(R.string.dot_conditions)) {
+        PlaceholderItems(stringResource(R.string.settings_automation_monitors))
+        val readings = monitors.toMap()
+        AutomationMonitorTitles.forEach { (kind, title) ->
+            val count = counts[kind] ?: 0
+            val note = readings[kind].orEmpty()
+            // Preserve raw engine output in diagnostics, including unfamiliar errors.
+            val hint = when {
+                count == 0 -> null
+                !settings.monitor(kind) -> stringResource(R.string.dot_monitor_disabled, count)
+                note.startsWith("缺通知使用权") -> stringResource(R.string.dot_need_notice)
+                note.startsWith("缺日历权限") -> stringResource(R.string.dot_need_calendar)
+                "无障碍关着" in note -> stringResource(R.string.dot_need_access)
+                note.startsWith("省电中") -> stringResource(R.string.dot_monitor_paused)
+                "挂不上" in note || "没挂上" in note || "没有光感" in note -> stringResource(R.string.dot_monitor_failed)
+                kind == "place" && !note.startsWith("每 ") -> stringResource(R.string.dot_need_location)
+                else -> stringResource(R.string.dot_monitor_count, count)
+            }
+            SwitchPreference(
+                title = stringResource(title),
+                summary = hint,
+                checked = settings.monitor(kind),
+                onCheckedChange = { on ->
+                    save(settings.copy(monitors = settings.monitors + (kind to on)))
+                },
+            )
+        }
+    }
+    DotFold(stringResource(R.string.dot_frequency)) {
+        // 频率那三个数都能改: 它们是"低功耗"与"及时"之间那根绳子, 而主人自己知道要哪一头
+        OverlayDropdownPreference(
+            title = stringResource(R.string.settings_automation_weather_every),
+            summary = stringResource(R.string.settings_automation_weather_every_summary),
+            items = AutomationStore.WEATHER_CHOICES.map {
+                context.getString(R.string.settings_automation_every_minutes, it)
+            },
+            selectedIndex = AutomationStore.WEATHER_CHOICES.indexOf(settings.weatherMinutes)
+                .coerceAtLeast(0),
+            onSelectedIndexChange = { index ->
+                save(settings.copy(weatherMinutes = AutomationStore.WEATHER_CHOICES[index]))
+            },
+        )
+        OverlayDropdownPreference(
+            title = stringResource(R.string.settings_automation_place_every),
+            summary = stringResource(R.string.settings_automation_place_every_summary),
+            items = AutomationStore.PLACE_MINUTE_CHOICES.map {
+                context.getString(R.string.settings_automation_every_minutes, it)
+            },
+            selectedIndex = AutomationStore.PLACE_MINUTE_CHOICES.indexOf(settings.placeMinutes)
+                .coerceAtLeast(0),
+            onSelectedIndexChange = { index ->
+                save(settings.copy(placeMinutes = AutomationStore.PLACE_MINUTE_CHOICES[index]))
+            },
+        )
+        OverlayDropdownPreference(
+            title = stringResource(R.string.settings_automation_place_meters),
+            summary = stringResource(R.string.settings_automation_place_meters_summary),
+            items = AutomationStore.PLACE_METER_CHOICES.map {
+                context.getString(R.string.settings_automation_every_meters, it)
+            },
+            selectedIndex = AutomationStore.PLACE_METER_CHOICES.indexOf(settings.placeMeters)
+                .coerceAtLeast(0),
+            onSelectedIndexChange = { index ->
+                save(settings.copy(placeMeters = AutomationStore.PLACE_METER_CHOICES[index]))
+            },
+        )
+    }
 
-    PlaceholderItems(stringResource(R.string.settings_automation_history))
+
+    val active = AutomationMonitorTitles.filter { (kind, _) -> kind in counts }
+    if (active.isNotEmpty()) DotFold(stringResource(R.string.dot_diagnostics)) {
+        active.forEach { (kind, title) ->
+            val detail = monitors.firstOrNull { it.first == kind }?.second
+            if (!detail.isNullOrBlank()) PlaceholderItems(stringResource(title) + " · " + detail)
+        }
+    }
+    }
+    if (page == "history") {
     if (history.isEmpty()) {
         PlaceholderItems(stringResource(R.string.settings_automation_history_empty))
     } else {
-        PlaceholderItems(history.joinToString("\n") { AutomationStore.line(it) })
+        history.forEach { event ->
+            val stamp = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(event.at))
+            val outcome = when {
+                !event.hit -> R.string.dot_missed
+                event.blocked != null -> R.string.dot_blocked
+                else -> R.string.dot_triggered
+            }
+            val source = if (event.manual) stringResource(R.string.dot_manual) else ""
+            DotFold(event.rule, "$stamp · " + stringResource(outcome) + source) {
+                PlaceholderItems(listOfNotNull(event.blocked, event.reason).filter { it.isNotBlank() }
+                    .distinct().joinToString(" · ").ifBlank { stringResource(outcome) })
+            }
+        }
     }
-    PlaceholderItems(message ?: stringResource(R.string.settings_automation_note))
+    }
+    message?.let { PlaceholderItems(it) }
 
     if (creating) {
         AutomationCreateDialog(
@@ -4714,20 +4717,19 @@ private fun AutomationItems() {
         )
     }
 
-    if (managing) {
-        AutomationPickDialog(
-            names = rules.map { it.name },
-            onDismiss = { managing = false },
-            onPick = { name ->
-                managing = false
-                acting = name
-            },
-        )
-    }
-
     acting?.let { name ->
+        val rule = rules.firstOrNull { it.name == name }
         AutomationActionDialog(
             name = name,
+            status = rule?.let {
+                listOfNotNull(
+                    stringResource(R.string.settings_automation_rule_state, AutomationEngine.firedTodayCount(name), it.dailyLimit),
+                    if(it.cooldownMinutes > 0) stringResource(R.string.settings_automation_rule_cooldown,it.cooldownMinutes) else stringResource(R.string.settings_automation_rule_no_cooldown),
+                    AutomationEngine.lastFiredAt(name)?.let { at -> stringResource(R.string.settings_automation_last,SimpleDateFormat("MM-dd HH:mm",Locale.US).format(Date(at))) }
+                ).joinToString(" · ")
+            }.orEmpty(),
+            enabled = rule?.enabled == true,
+            toggle = { on -> LwAutomation.setEnabled(context,name,on); revision += 1 },
             onDismiss = { acting = null },
             onRun = {
                 acting = null
@@ -4742,18 +4744,22 @@ private fun AutomationItems() {
                 acting = null
                 cooling = name
             },
-            onDelete = {
-                acting = null
-                message = if (LwAutomation.delete(context, name)) {
-                    context.getString(R.string.settings_automation_deleted, name)
-                } else {
-                    context.getString(R.string.settings_automation_delete_failed, name)
-                }
-                revision += 1
-            },
+            onDelete = { acting = null; deleting = name },
         )
     }
-
+    deleting?.let { name ->
+        OverlayDialog(show = true, title = stringResource(R.string.settings_automation_delete),
+            summary = stringResource(R.string.settings_automation_delete_summary,name),
+            defaultWindowInsetsPadding = false, onDismissRequest = { deleting=null }) {
+            TextButton(text=stringResource(R.string.button_cancel),onClick={ deleting=null },modifier=Modifier.fillMaxWidth())
+            TextButton(text=stringResource(R.string.settings_automation_delete),onClick={
+                deleting=null
+                val ok=LwAutomation.delete(context,name)
+                message=context.getString(if(ok) R.string.settings_automation_deleted else R.string.settings_automation_delete_failed,name)
+                revision += 1
+            },modifier=Modifier.fillMaxWidth())
+        }
+    }
     broken?.let { name ->
         AutomationBrokenDialog(
             name = name,
@@ -4937,6 +4943,9 @@ private fun AutomationPickDialog(
 @Composable
 private fun AutomationActionDialog(
     name: String,
+    status: String,
+    enabled: Boolean,
+    toggle: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onRun: () -> Unit,
     onEdit: () -> Unit,
@@ -4947,10 +4956,11 @@ private fun AutomationActionDialog(
     OverlayDialog(
         show = true,
         title = name,
-        summary = stringResource(R.string.settings_automation_open_title),
+        summary = status,
         defaultWindowInsetsPadding = false,
         onDismissRequest = onDismiss,
     ) {
+        SwitchPreference(title = stringResource(R.string.dot_enable_task), checked = enabled, onCheckedChange = toggle)
         TextButton(
             text = stringResource(R.string.settings_automation_run),
             onClick = {
@@ -6615,36 +6625,38 @@ private fun BallItems() {
 @Composable
 private fun BallSizeSlider() {
     val context = LocalContext.current
-    val stored = remember { BallSize.sizeDp(context) }
-    // 当前主题 (内部有缓存, 不是每次读盘)
     val themeMin = remember { runCatching { BallTheme.active(context)?.spec?.minDp ?: 0 }.getOrDefault(0) }
-    val showing = remember { BallSize.resolve(context, themeMin) }
-    val summary =
-        if (themeMin > stored) {
-            stringResource(R.string.settings_ball_size_summary_theme, stored, themeMin, showing)
-        } else {
-            stringResource(R.string.settings_ball_size_summary, stored)
-        }
+    val lower = themeMin.coerceIn(BallSize.range.start.toInt(), BallSize.range.endInclusive.toInt())
+    var showing by remember(themeMin) { mutableStateOf(BallSize.resolve(context, themeMin)) }
+    if (lower == BallSize.range.endInclusive.toInt()) {
+        Text(text = stringResource(R.string.settings_ball_size) + " · " + showing + " dp")
+        return
+    }
+    fun setSize(dp: Int) {
+        BallSize.set(context, dp.coerceAtLeast(lower))
+        showing = BallSize.resolve(context, themeMin)
+    }
+    val summary = if (lower > BallSize.range.start) "当前外观最小尺寸为 $lower dp" else "调整浮标直径"
     ArrowSlider(
         title = stringResource(R.string.settings_ball_size),
         summary = summary,
-        value = stored.toFloat(),
-        onValueChange = { BallSize.set(context, it.roundToInt()) },
-        valueRange = BallSize.range,
+        value = showing.toFloat(),
+        onValueChange = { setSize(it.roundToInt()) },
+        valueRange = lower.toFloat()..BallSize.range.endInclusive,
         // 连续滑动: 吸附交给 keyPoints 与 magnetThreshold (设了 steps 反而滑不到中间那些值)
         steps = 0,
         showKeyPoints = true,
-        keyPoints = BallSize.keyPoints,
+        keyPoints = BallSize.keyPoints.filter { it >= lower },
         magnetThreshold = BallSize.MAGNET,
         unit = "dp",
         inputSummary = stringResource(
             R.string.settings_ball_size_dialog,
-            BallSize.range.start.toInt(),
+            lower,
             BallSize.range.endInclusive.toInt(),
         ),
         inputLabel = "dp",
         // 打字按 dp 收, 范围与滑块同一份 —— 越界的值由 BallSize.set 自己夹回范围内
-        onInputConfirm = { raw -> raw.toIntOrNull()?.let { BallSize.set(context, it) } },
+        onInputConfirm = { raw -> raw.toIntOrNull()?.let { setSize(it) } },
     )
 }
 
@@ -6671,6 +6683,7 @@ private fun BallSizeSlider() {
  */
 @Composable
 private fun PowerItems() {
+    BackgroundItems()
     val context = LocalContext.current
     var manual by remember { mutableStateOf(LwWakeWord.powerSaveManual(context)) }
     var active by remember { mutableStateOf(LwWakeWord.powerSave(context)) }
@@ -6855,12 +6868,12 @@ private fun WakeItems() {
                 // 省电模式开着时, 下面那两句说的都不是真相 (服务活着而麦克风是关着的) —— 这一档最先说
                 powerSave -> stringResource(R.string.settings_wake_state_power_save)
                 // 常驻那一档只会在视频模式里出现 (识别链留着 = 常驻语音在跑)
-                listening && resident -> stringResource(R.string.settings_wake_state_voice)
+                listening && resident -> stringResource(R.string.settings_wake_state_voice,names.joinToString("、").ifEmpty { WakeWordWords.displayName(WakeWordWords.DEFAULT) })
                 listening -> stringResource(
                     R.string.settings_wake_state_listening,
                     // **念的是 `keywords.txt` 里那几个词** (真正在守的那一份), 不是偏好里那一份:
                     // 2026-10-06 主人报的"设置说明的唤醒词和真实的不一致"就是这里念错了来源
-                    names.joinToString("」「").ifEmpty { WakeWordWords.displayName(WakeWordWords.DEFAULT) },
+                    names.joinToString("、").ifEmpty { WakeWordWords.displayName(WakeWordWords.DEFAULT) },
                 )
                 // 许可开着而服务没起: 这一句与"许可关着"必须分得开, 否则人不知道是许可没给还是没起来
                 allowWake && microphone && ready == total ->
@@ -6868,7 +6881,11 @@ private fun WakeItems() {
                 else -> stringResource(R.string.settings_wake_state_idle)
             },
         )
-        if (hits > 0) {
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        if (hits > 0 || WakeWordState.lastError != null || note != null) {
+            DotEntry(stringResource(if(expanded) R.string.dot_less else R.string.dot_diagnostics)) { expanded = !expanded }
+        }
+        DotReveal(hits > 0 && expanded) {
             Text(
                 text = stringResource(R.string.settings_wake_hits, hits),
                 modifier = Modifier.padding(top = UiSpacing.Medium),
@@ -6879,7 +6896,7 @@ private fun WakeItems() {
         }
         val problem = WakeWordState.lastError ?: note
         if (problem != null) {
-            Text(text = problem, modifier = Modifier.padding(top = UiSpacing.Medium))
+            Text(text = if(expanded) problem else stringResource(R.string.dot_wake_error), modifier = Modifier.padding(top = UiSpacing.Medium))
         }
     }
     // 第一个开关是**许可**, 不是"现在就常驻": 它只决定服务起不起来听唤醒词
@@ -7370,7 +7387,7 @@ private fun OcrRows() {
             .fillMaxWidth()
             .padding(horizontal = UiSpacing.Large, vertical = UiSpacing.Medium),
     ) {
-        Text(text = stringResource(R.string.settings_ocr_backend, unit))
+
         // 云 OCR (2.8.1 #55): 一行说明 + 一颗开关。缺省关, 打开之后**只有主人自己挑过的那一份**
         // (那个 `+` 落进 `lw-in/` 的文件) 才可能被送到云端; 读屏那三档无论开关如何都留在本机
         SwitchPreference(
@@ -7394,15 +7411,20 @@ private fun OcrRows() {
                 ).show()
             },
         )
-        if (LwOcr.note.isNotEmpty()) {
-            Text(text = LwOcr.note, modifier = Modifier.padding(top = UiSpacing.Medium))
+        var details by rememberSaveable { mutableStateOf(false) }
+        DotEntry(stringResource(if(details) R.string.dot_less else R.string.dot_diagnostics)) { details = !details }
+        DotReveal(details) {
+            Text(text = stringResource(R.string.settings_ocr_backend, unit))
+            if (LwOcr.note.isNotEmpty()) Text(text = LwOcr.note, modifier = Modifier.padding(top = UiSpacing.Medium))
         }
         Button(
             onClick = {
                 working = true
                 scope.launch {
-                    withContext(Dispatchers.IO) { LwOcr.probe(3, null, false, "burst") }
-                    working = false
+                    try {
+                        withContext(Dispatchers.IO) { LwOcr.probe(3, null, false, "burst") }
+                        details = true
+                    } finally { working = false }
                 }
             },
             enabled = !working,
@@ -7416,5 +7438,3 @@ private fun OcrRows() {
         }
     }
 }
-
-

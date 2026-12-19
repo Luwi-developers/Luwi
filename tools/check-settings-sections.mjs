@@ -82,16 +82,18 @@ check('缺省那一份按"全部 - 白名单"算', /\(all - expanded\)\.toSet\(\
 
 check('缺省的默认参数就是白名单', /expanded: Set<String> = SettingsSectionsAlwaysOpen,/u.test(screen), true)
 
-check('`collapsed` 的初值走那个函数, 不是空集', [
-  /mutableStateOf\(initialCollapsed\(sessionCollapsed\)\)/u.test(screen),
-  /mutableStateOf\(emptySet<String>\(\)\)/u.test(screen),
-], [true, false])
-
-check('退出再进那一份记在进程里 (点一下顺手写回去)', [
-  /private var sessionCollapsed: Set<String>\? = null/u.test(screen),
-  /sessionCollapsed = collapsed/u.test(screen),
-  /session: Set<String>\?,\s*\n\s*all: List<String> = SettingsSectionKeys,\s*\n\): Set<String> = session \?: defaultCollapsed\(all\)/u.test(screen),
-], [true, true, true])
+const dot = await readFile(new URL('app/src/main/java/io/github/yuloong07star/luwi/ui/DotIndex.kt', root), 'utf8')
+check('分组进入独立详情，搜索结果直达，私有模块按构建过滤', [
+  screen.includes('navigator.push(Screen.SettingDetail(target))'),
+  screen.includes('if(focus==null) group=next else openSetting(focus)'),
+  screen.includes('it in SettingsSectionKeys || it in extraTitles'),
+  dot.includes('k in SettingsSectionKeys'),
+  dot.includes('open(i,target.ifEmpty { null })'),
+], [true, true, true, true, true])
+check('分组返回总览，保留搜索词', [
+  screen.includes('BackHandler(enabled = group >= 0 && section == null)'),
+  screen.includes('var indexQuery by rememberSaveable') && dot.includes('BasicTextField(query,setQuery'),
+], [true, true])
 
 check('白名单的集合形态由那份名单算出来 (不是又抄一遍)', [
   /internal val SettingsSectionsAlwaysOpen: Set<String> = SettingsSectionsAlwaysOpenKeys\.toSet\(\)/u.test(screen),
@@ -126,19 +128,19 @@ check('索引条的段名表与段名表逐个对齐 (键与顺序都管)', titl
 
 check('段名表的项数与段数一样', titles.length, page.length)
 
-check('页面上只有两处组标题, 分别在常用与能力那两组之前', groupFollows, ['appearance', 'notifications'])
-
-check('Kotlin 里那份组标题名单与页面实况一致', beforeLiteral, groupFollows)
+const keys = [...dot.slice(dot.indexOf('val dotKeys'), dot.indexOf('val dotChildren')).matchAll(/"([a-z]+)"/gu)].map(x => x[1])
+check('六个分类覆盖全部分区且没有重复', keys.sort(), [...titles,'wall','ocr','avatar','language','doctor','ready','account','feedback','version'].sort())
+check('总览不再插入旧组标题', groupFollows, [])
 
 check('顶上那条提示占的下标数只写一处', /internal const val SettingsListLeadingItems = 1/u.test(screen), true)
 
-check('索引条与列表共用同一个滚动位置', [
-  /val listState = rememberLazyListState\(\)/u.test(screen),
-  /state = listState,/u.test(screen),
-  /animateScrollToItem\(row\)/u.test(screen),
-  /settingsSectionAtRow\(SettingsSectionKeys, listState\.firstVisibleItemIndex\)/u.test(screen),
-  /SettingsSectionBar\(/u.test(screen),
-], [true, true, true, true, true])
+check('每组独立列表，退出详情恢复可搜索的六组总览', [
+  screen.includes('DotGroupPage(group) { page ->') && dot.includes('targetState = group,') && screen.includes('val listState = rememberLazyListState()'),
+  screen.includes('state = listState,'),
+  screen.includes('SettingsSectionBar('),
+  dot.includes('BasicTextField(query'),
+  dot.includes('dotNames.indices.flatMap'),
+], [true, true, false, true, true])
 
 check('索引条不另抄一份段名表 (只吃调用方给的那一份)', [
   /settings_section_/u.test(bar),

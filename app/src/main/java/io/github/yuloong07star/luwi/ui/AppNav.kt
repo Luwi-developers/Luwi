@@ -41,6 +41,9 @@ sealed interface Screen : NavKey {
     @Serializable
     data object Settings : Screen
 
+    @Serializable
+    data class SettingDetail(val section: String) : Screen
+
     /** 设置 → 技能 → 已装的那一页 (2.7.8 批次 5): 检测更新 / 一键升级 / 卸载 */
     @Serializable
     data object SkillsInstalled : Screen
@@ -197,6 +200,7 @@ fun LuwiApp() {
             ) {
                 entry<Screen.Home>(swipeDismiss = swipe) { HostScreen() }
                 entry<Screen.Settings>(swipeDismiss = swipe) { SettingsScreen() }
+                entry<Screen.SettingDetail>(swipeDismiss = swipe) { key -> SettingsScreen(key.section) }
                 entry<Screen.SkillsInstalled>(swipeDismiss = swipe) { SkillsInstalledScreen() }
                 entry<Screen.SkillsAvailable>(swipeDismiss = swipe) { SkillsAvailableScreen() }
                 entry<Screen.PluginDetail>(swipeDismiss = swipe) { key -> PluginDetailScreen(key.id) }
@@ -232,9 +236,6 @@ fun LuwiApp() {
             // 挂在最外层 (与上面那条同一个位置), 于是它盖得住这一页; 轮得到它的时候**加载界面已经走完**
             // (2.8.0 #44: 开屏与页面加载在前, 这一窗在后, 见 [GettingStarted])
             ReadyPrompt()
-            // 首启那张「别自己更新随包插件」的告示 (2026-10-30 主人): 一辈子只弹一次, 摆在
-            // **所有弹窗之上** —— 所以它排在模型说明后面 (窗口按创建次序叠, 后建的在上面)
-            BundledPluginNoticePrompt()
             // **返回键的最后一道**: 没被接住的那一下是平台的默认行为 —— 把这个 activity 关掉, 于是
             // host 与虚拟屏一起没了。所以这里兜底: 要么弹提示, 要么把任务放到后台, 两者都不结束任何
             // 东西

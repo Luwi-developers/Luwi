@@ -547,8 +547,8 @@ if (!client.includes("'lwp-tab', '判断层'") && !client.includes("'lwp-tab', '
   failures.push('client.js: 头栏还挂着「判断层」/「工作」两颗按钮')
 }
 // 菜单那两行与点进去的面板标题同口径: 点进去前后看到的是同一个词
-expect('client.js', client, "drawerRow('判断', '她什么时候开口那一套读数'")
-expect('client.js', client, "drawerRow('探索', '她挑时机开的那一场与最近一份摘要'")
+expect('client.js', client, "drawerRow('主动回复记录', ''")
+expect('client.js', client, "drawerRow('探索记录', ''")
 expect('client.js', client, "h('h3', null, '判断')")
 expect('client.js', client, "h('h3', null, '探索')")
 expect('client.js', client, 'id = \'lwp-more-btn\'')
@@ -2016,7 +2016,7 @@ if (settingsSource === '') failures.push('client.js: 抽不出 settingsButton')
 else {
   expect('settingsButton 按钮字', settingsSource, "'设置'")
   expect('settingsButton 桥方法', settingsSource, "call('portalActivitySettings', focus)")
-  expect('settingsButton 桥不在时留话', settingsSource, "showNote('这一版宿主还不支持'")
+  expect('settingsButton 桥不在时留话', settingsSource, "showNote('请更新应用后重试'")
   notes.push('ok   settingsButton: 只翻一个开关, 桥不在时留一句')
 }
 
@@ -2228,10 +2228,10 @@ if (panelSignatureSource === '') {
 } else {
   failures.push('client.js: screenPanelSignature 漏了 title 或 enabled —— 那一行改名 / 置灰时抽屉不会重画')
 }
-expect('client.js', client, "drawerRow('判断'")
-expect('client.js', client, "drawerRow('探索'")
+expect('client.js', client, "drawerRow('主动回复记录'")
+expect('client.js', client, "drawerRow('探索记录'")
 // 2026-11-17 主人: 探索下面多一行「开发」, 点进去是原生开发面板
-expect('client.js', client, "drawerRow('开发'")
+expect('client.js', client, "drawerRow('开发台'")
 expect('client.js', client, "openDrawer('dev')")
 expect('client.js', client, 'function renderDevDrawer')
 expect('client.js', client, "drawerRow('新建开发应用'")
@@ -2316,7 +2316,7 @@ expect('设置页那几处写入点共用同一问', settingsScreen, 'RestartHos
 expect('回到后台走页面那条入口', portalMenu, 'window.__LUWI_PORTAL__')
 expect('PortalBridge.kt', portalBridge, 'fun portalMenu(): String')
 expect('PortalBridge.kt', portalBridge, 'fun portalMenuPick(id: String): String')
-expect('PortalAsk.kt', portalAsk, 'enum class Target { SETTINGS, TAVERN, FEEDBACK, DEV, DEV_NEW, DEV_IMPORT, MIC, PAIR, PC_INSTALL }')
+expect('PortalAsk.kt', portalAsk, 'enum class Target { SETTINGS, AVATAR, WAKE_SETTINGS, VIDEO_SETTINGS, AUTOMATION, QUICK, PLUGINS, SKILLS, LINUX, PAIRING, CHANNEL, TAVERN, FEEDBACK, DEV, DEV_NEW, DEV_IMPORT, MIC, PAIR, PC_INSTALL }')
 expect('PortalAsk.kt', portalAsk, 'val pending = mutableStateOf<Target?>(null)')
 expect('前台浮球让位', hostScreen, 'if (!PortalState.open) {')
 expect('小窗那一格挪到进程里', hostScreen, 'ScreenWindow.hidden')
@@ -3124,7 +3124,7 @@ expect('client.js', client, 'function pickSync')
 expect('client.js', client, 'openTerminal()')
 expect('client.js', client, String(!client.includes("call('portalMenuPick', 'sync')")), 'true')
 // 抽屉不再画那一行 (球菜单那一份仍是原生下拉: `PortalMenu.kt` 一个字节没改)
-expect('client.js', client, "if (menu[i] && menu[i].id === 'sync') continue")
+expect('client.js', client, "item.id === 'settings' || item.id === 'portal'")
 expect('PortalMenu.kt 仍带 sync 那一行', portalMenu, 'id = "sync"')
 
 // ③ 语音输入那一套: 长按当场开录 → 桥 → LwSpeech → 回推
@@ -3328,8 +3328,8 @@ const zhMenu = /<string name="menu_sync">([^<]*)<\/string>/u.exec(stringsZh)?.[1
 const enMenu = /<string name="menu_sync">([^<]*)<\/string>/u.exec(stringsEn)?.[1] ?? ''
 const zhSection = /<string name="settings_section_sync">([^<]*)<\/string>/u.exec(stringsZh)?.[1] ?? ''
 const enSection = /<string name="settings_section_sync">([^<]*)<\/string>/u.exec(stringsEn)?.[1] ?? ''
-if (zhMenu === '终端' && zhSection === '终端') notes.push('ok   zh: 球菜单那一行与设置段名都叫「终端」')
-else failures.push(`zh 里还叫「${zhMenu}」/「${zhSection}」(应当是「终端」)`)
+if (zhMenu === '终端' && zhSection === '电脑会话同步') notes.push('ok   zh: 终端与电脑会话同步分别命名')
+else failures.push(`zh 里还叫「${zhMenu}」/「${zhSection}」(应当是终端与电脑会话同步)`)
 if (enMenu === 'Terminal' && enSection === 'Terminal') notes.push('ok   en: 同一个名字是 Terminal')
 else failures.push(`en 里还叫「${enMenu}」/「${enSection}」`)
 // 电脑上那个插件与那份基线仍按技术名叫「同步」—— 改名不误伤它们

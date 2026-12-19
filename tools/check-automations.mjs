@@ -250,8 +250,8 @@ check('坏规则在设置页能删 (点了把原件与 rejected/ 副本一起删
   en.includes('name="settings_automation_broken_delete_summary"'),
 ], [true, true, true, true, true])
 
-check('设置页的空态指向新写目录 (rules/)', [
-  /settings_automation_empty,[\s\S]{0,120}LwAutomation\.rulesDirectory\(context\)/.test(screen),
+check('任务空态不显示内部路径，直接提供新建入口', [
+  screen.includes('R.string.dot_no_tasks') && screen.includes('R.string.settings_automation_new') && !screen.includes('LwAutomation.rulesDirectory(context).absolutePath'),
 ], [true])
 
 check('插件说明写清新写目录与坏规则的去处', [
@@ -358,7 +358,7 @@ check('那本上限账也从设置与历史里删掉了', [
 
 check('自动指令投递走共享闸, 排期那一侧也走同一个口', [
   /ProactiveGate\.deliver\(context, now, VoiceInbox\.SOURCE_AUTOMATION\)/.test(engine),
-  /ProactiveGate\.deliver\(context, System\.currentTimeMillis\(\), VoiceInbox\.SOURCE_PROACTIVE\)/.test(proactive),
+  /ProactiveGate\.deliver\(context, LwTimeBase\.now\(\), VoiceInbox\.SOURCE_PROACTIVE\)/.test(proactive),
   /const val GAP_MINUTES = 30/u.test(gate),
   /fun open\(lastAt: Long, now: Long, gapMs: Long = GAP_MS\): Boolean/u.test(gate),
 ], [true, true, true, true])

@@ -511,7 +511,7 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
                     R.string.ready_channel_ok,
                     channel.backend.orEmpty(),
                 )
-                else -> channel.error.orEmpty().ifEmpty { stringResource(R.string.ready_channel_off) }
+                else -> stringResource(R.string.ready_channel_off)
             },
             action = ReadyAction.Connect,
         ),
@@ -627,7 +627,17 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
         return
     }
 
-    ReadyHead(done = done, total = total, missing = missing)
+    if (missing == 0) {
+        ReadyHead(done = done, total = total, missing = missing)
+    } else {
+        Text(text = "STEP 0" + (firstPending + 1) + " / 0" + total)
+        Row(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+            repeat(total) { i ->
+                val tone = if (i <= firstPending) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                Spacer(Modifier.weight(1f).padding(horizontal = 2.dp).height(if (i <= firstPending) 6.dp else 2.dp).background(tone))
+            }
+        }
+    }
 
     // 模型那两件的下载动作: 底部那颗按钮 / 行自己 (下载中点一下 = 暂停) / 继续 都走同一条
     val startDownload: (ReadyAction) -> Unit = { action ->
@@ -657,6 +667,7 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
     // 竖轨按 [rail] 那个顺序画: 四件里的下标只是"第几件依赖" (顺序仍是通道 → 无障碍 → 唤醒 → 语音),
     // 摆在第几行由清单说; 两个入口行 (账号 / 选择权限) 与四件走**同一份** [ReadyRailRow]
     rail.forEachIndexed { index, entry ->
+        if (index != firstPending) return@forEachIndexed
         when (entry) {
             is ReadyRail.Slot -> {
                 val step = steps[entry.index]
@@ -668,7 +679,7 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
                     step = step,
                     index = index,
                     // 轨道要接着往下走到下一个节点, 所以这些行都不收口 (只有清单末行收)
-                    last = false,
+                    last = true,
                     // 前面的都办完了, 路才铺到这一行 (上面有缺口就停在那儿)
                     reached = index <= firstPending,
                     // 下载中点这一行 = 暂停; 暂停后再点 = 接着下 (主人 2026-11-15: "点击正在下载可暂停")
@@ -760,7 +771,7 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
     //
     // 两档都画在同一个位置: 没选账号那条时它是「使用 DeepSeek 语音输入」; 选了以后它翻成「改用本地语音
     // 模型」, 于是这一步可来可回 —— 只给一次入口的话, 选错了就只能去设置页里找
-    if ((next?.action == ReadyAction.SpeechDownload && !speechBusy) || speechByAccount) {
+    if ((next?.action == ReadyAction.SpeechDownload && !speechBusy) || (speechByAccount && firstPending >= 4)) {
         val signedIn = PortalAccount.phase == AccountPhase.SIGNED_IN
         ReadyVoiceChoice(
             byAccount = speechByAccount,
@@ -787,6 +798,9 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
         )
     }
 
+    if (next?.action == ReadyAction.Connect) {
+        TextButton(text = "重新检测", onClick = { ChannelSetting.refresh() }, modifier = Modifier.fillMaxWidth())
+    }
     // 修不好也得有个出口: 这一行点开就是八项读数 + 一个 "要不要发" 的岔路
     // (窗由 [ReadyCardDialog] 叠在上面, 不能在这张表里再开一个 Dialog)
     Text(
@@ -1337,18 +1351,7 @@ private fun ReadyActionRow(next: ReadyStep, onAction: (ReadyAction) -> Unit) {
             .fillMaxWidth()
             .padding(top = UiSpacing.Large)
             .clip(shape)
-            .background(accent.copy(alpha = if (running) 0.10f else 0.06f))
-            .border(
-                width = 1.dp,
-                color = accent.copy(
-                    alpha = when {
-                        running -> 0.25f
-                        clickable -> 0.45f
-                        else -> 0.16f
-                    },
-                ),
-                shape = shape,
-            ),
+            .background(accent),
     ) {
         // 下载中这块方框就是进度条: 底色按比例长, 位置与高度一点不动
         if (running) {
@@ -1356,7 +1359,7 @@ private fun ReadyActionRow(next: ReadyStep, onAction: (ReadyAction) -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth(fill.coerceIn(0f, 1f))
                     .height(ActionHeight)
-                    .background(accent.copy(alpha = 0.16f)),
+                    .background(colors.onPrimary.copy(alpha = 0.12f)),
             )
         }
         Row(
@@ -1371,22 +1374,20 @@ private fun ReadyActionRow(next: ReadyStep, onAction: (ReadyAction) -> Unit) {
                     },
                 )
                 .padding(horizontal = UiSpacing.Large, vertical = 14.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = label,
                 style = MiuixTheme.textStyles.body1,
-                color = when {
-                    running || clickable -> accent
-                    else -> colors.onSurfaceVariantSummary
-                },
+                color = colors.onPrimary,
             )
-            Spacer(Modifier.weight(1f))
+            if (hint.isNotEmpty()) Spacer(Modifier.weight(1f))
             if (hint.isNotEmpty()) {
                 Text(
                     text = hint,
                     style = MiuixTheme.textStyles.footnote1,
-                    color = colors.onSurfaceVariantSummary,
+                    color = colors.onPrimary,
                 )
             }
         }
