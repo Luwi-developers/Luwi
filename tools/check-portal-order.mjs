@@ -192,7 +192,7 @@ if (!source.includes('sortAt') && !source.includes('sortFloor')) {
 }
 
 // 2026-11-14: 排好的那一串**不再** `appendRecord` 盲接在记录前面 —— 按时间合并 (`mergeTimeline`)
-if (source.includes('return mergeTimeline(carried, orderTimeline(users, rows, extras))')) {
+if (source.includes('return mergeTimeline(carried, orderTimeline(users, rows, extras))') || /var live = orderTimeline\(users, rows, extras\)[\s\S]{0,1500}return mergeTimeline\(carried, live\)/u.test(source)) {
   notes.push('ok   nodesOf: 交给 orderTimeline 按轮排, 再与门户记录按时间合并')
 } else {
   failures.push('client.js: nodesOf 没走 mergeTimeline (记录那一段会整组压在她的消息上面)')
