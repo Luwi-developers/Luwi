@@ -320,6 +320,10 @@ internal object OverlayState {
     @Volatile
     var pendingReplySession: String? = null
 
+    /** 与 [pendingReply] 一起攒着的轮次: 同轮多条在框张开后仍按一个完整回复块补画 */
+    @Volatile
+    var pendingReplyTurn: String? = null
+
     /**
      * 宿主推来、而通道还没开着的那一条提示 (不是回答)
      *
@@ -1116,6 +1120,7 @@ class OverlayService : Service() {
                     },
                     fileRel = if (line.kind == "file") line.rel else "",
                     fileBytes = if (line.kind == "file") line.bytes else 0L,
+                    turn = line.turn,
                 ),
             )
         }
@@ -1446,7 +1451,9 @@ class OverlayService : Service() {
                 OverlayState.pendingReply = null
                 val from = OverlayState.pendingReplySession
                 OverlayState.pendingReplySession = null
-                handler.post { deliverReply(waiting, from) }
+                val turn = OverlayState.pendingReplyTurn.orEmpty()
+                OverlayState.pendingReplyTurn = null
+                handler.post { deliverReplyTurnNow(waiting, from, turn) }
             }
             OverlayState.pendingNote?.let { waiting ->
                 OverlayState.pendingNote = null
@@ -2822,7 +2829,9 @@ class OverlayService : Service() {
             OverlayState.pendingReply = null
             val from = OverlayState.pendingReplySession
             OverlayState.pendingReplySession = null
-            appendReply(waiting, from)
+            val turn = OverlayState.pendingReplyTurn.orEmpty()
+            OverlayState.pendingReplyTurn = null
+            if (turn.isNotEmpty()) appendReplyPart(waiting, from, turn) else appendReply(waiting, from)
         }
         OverlayState.pendingNote?.let { waiting ->
             OverlayState.pendingNote = null
@@ -3297,6 +3306,11 @@ class OverlayService : Service() {
                 deliverFileNow(item.file, item.fileRel, item.fileBytes, item.text)
             }
             item.say -> deliverSayNow(item.text)
+            item.turn.isNotEmpty() -> deliverReplyTurnNow(
+                item.text,
+                item.session.takeIf { it.isNotEmpty() },
+                item.turn,
+            )
             else -> deliverReplyNow(item.text, item.session.takeIf { it.isNotEmpty() })
         }
     }
@@ -3310,7 +3324,27 @@ class OverlayService : Service() {
     private fun deliverReplyNow(line: String, from: String?) {
         OverlayState.pendingReply = line
         OverlayState.pendingReplySession = from
+        OverlayState.pendingReplyTurn = null
         if (boxOnScreen) appendReply(line, from) else openChannel(focus = false)
+    }
+
+    /** 同一轮的文字先攒进一个块, 多条之间用单换行, 通道开着时继续补进同一块 */
+    private fun deliverReplyTurnNow(line: String, from: String?, turn: String) {
+        val part = line.trim()
+        if (part.isEmpty()) return
+        if (boxOnScreen) {
+            appendReplyPart(part, from, turn)
+            return
+        }
+        val merged = if (OverlayState.pendingReplyTurn == turn && OverlayState.pendingReply != null) {
+            OverlayState.pendingReply + "\n" + part
+        } else {
+            part
+        }
+        OverlayState.pendingReply = merged
+        OverlayState.pendingReplyTurn = turn
+        OverlayState.pendingReplySession = from
+        openChannel(focus = false)
     }
 
     /**
@@ -3564,6 +3598,7 @@ class OverlayService : Service() {
         view.appendReply(text)
         OverlayState.pendingReply = null
         OverlayState.pendingReplySession = null
+        OverlayState.pendingReplyTurn = null
         // **这一条是谁说的**: 回复一条条落进来, 后一条顶掉前一条 (见 [OverlayState.replySession])。
         // 它只管"框里显示的是谁的话"与"下一刻该把话投给谁"那条兜底, **不动开框目标**
         // ([OverlayState.inputSession], 那是"我发给了谁"那笔账, 见 [ask])。没带 `session` 的推送
@@ -3575,6 +3610,24 @@ class OverlayService : Service() {
         }
         OverlayState.replies = view.replyCount()
         // 新的一句回答落进框里 = 有人该看它一眼, 那一笔"没人碰"的账从这里重新起算
+        OverlayState.noteBoxActivity()
+        noteActivity()
+        layoutChannel()
+    }
+
+    /** 把一轮回复的一段画进同一个浮标回复块 (不截断、不丢同轮前文) */
+    private fun appendReplyPart(text: String, session: String?, turn: String) {
+        val view = boxView
+        if (view == null || !OverlayState.channel) return
+        view.appendReplyPart(turn, text)
+        OverlayState.pendingReply = null
+        OverlayState.pendingReplySession = null
+        OverlayState.pendingReplyTurn = null
+        session?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            OverlayState.replySession = it
+            OverlayState.boxSession = it
+        }
+        OverlayState.replies = view.replyCount()
         OverlayState.noteBoxActivity()
         noteActivity()
         layoutChannel()

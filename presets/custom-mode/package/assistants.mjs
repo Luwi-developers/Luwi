@@ -33,8 +33,8 @@ import { dshHome, PRESET_DIR } from './paths.mjs'
 // 磁盘上留下改了一半的 order。少一个导入就能让一整段安全网变成死代码（外部评审复现）。
 import { readPresetMeta, writePresetMeta, presetMetaPath } from './meta.mjs'
 import { restoreBackups, writeAtomic } from './atomic.mjs'
-import { unresolvableRows } from './composition.mjs'
-import { seedPreset, seedPresetWithLog, dropShippedDescription, applyShippedIdentity, PRESET_NAME } from './seed.mjs'
+import { adaptSavedComposition, unresolvableRows } from './composition.mjs'
+import { seedPreset, seedPresetWithLog, dropShippedDescription } from './seed.mjs'
 
 /**
  * Preset ids a directory may use, mirrored from
@@ -346,15 +346,6 @@ export function seedOnActivation({ root, templateDir, composition, log = console
     } catch (error) {
       log(`custom-mode: 描述迁移失败（已忽略）—— ${describe(error)}`)
     }
-    // 名字与简介：Luwi 那一份（详见 seed.mjs 的 applyShippedIdentity）—— 与描述迁移同一条道理，
-    // 必须在这个循环里跑：isSeeded(root) 为真时那条路已经 return 了。
-    try {
-      if (applyShippedIdentity(dir).migrated === true) {
-        info(`custom-mode: 已把 ${dir} 的名字/简介订正成「${PRESET_NAME}」`)
-      }
-    } catch (error) {
-      log(`custom-mode: 名字与简介迁移失败（已忽略）—— ${describe(error)}`)
-    }
   }
 
   // 启动告警：组成文件里有本机这条线解析不到的行时，平台会把整个预设判为 broken 并从选择器里**静默丢弃**。
@@ -363,7 +354,7 @@ export function seedOnActivation({ root, templateDir, composition, log = console
     try {
       const file = join(dir, 'agent.cordis.yml')
       if (existsSync(file) === false) continue
-      const bad = unresolvableRows(readFileSync(file, 'utf8'))
+      const bad = unresolvableRows(adaptSavedComposition(readFileSync(file, 'utf8')))
       if (bad.length > 0) {
         log(
           `custom-mode: ${dir} 的组成文件里有 ${String(bad.length)} 行在这条 dsh 线上无法解析` +

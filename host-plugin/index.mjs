@@ -190,6 +190,13 @@ export function apply(ctx) {
     warn(ctx, `reading replies aloud was not started: ${error?.message ?? error}`)
   }
 
+  // 后台最终回复与 lw_say 同源: 有 lw_say 时校对后台正文, 没有时把后台正文补进 lw/out
+  try {
+    startReplySync(ctx)
+  } catch (error) {
+    warn(ctx, `reply synchronization was not started: ${error?.message ?? error}`)
+  }
+
   // 浮标上那三个字里的「正在想」(批次 4): 一轮在跑就推 thinking, 跑完推 idle —— 只有宿主知道这件事
   try {
     startBallPhase(ctx)
@@ -6233,24 +6240,38 @@ async function lwOutMark(path) {
  * 写盘那一刻, 而它是 `void` 异步写的 —— 补得慢一点, 这一句就比下一条 user 消息还新, 门户按时间把它
  * 拼进时间轴时会排到新消息后面 (`at` 只做显示与拼轴, 顺序仍由 `seq` 保证, 见 `OutFile.kt`)
  */
+const lwOutWriteQueues = new Map()
+
 async function lwOutAppend(sessionId, fields, prepare, atHint) {
   const path = lwOutPath(sessionId)
   if (path === null) throw new Error('this profile has no DSH_HOME, so there is nowhere to write what she says')
-  const mark = await lwOutMark(path)
-  const send = await readLwSend()
-  const seq = mark.seq + 1
-  const extra = typeof prepare === 'function' ? ((await prepare(seq)) ?? {}) : {}
-  // 会话第一行恒为 0 (§3.3): 打开一场旧会话时它是"从这一句开始", 不是"先说一句再等"
-  const roll = seq === 1 ? 0 : Math.random()
-  const gapMs = seq === 1 ? 0 : lwGapFor(mark.chars, send, roll)
-  const base = Number.isFinite(atHint) ? atHint : Date.now()
-  const at = Math.max(base, mark.at + 1)
-  const row = { seq, at, gapMs, ...(seq === 1 ? {} : { roll: Math.round(roll * 10_000) / 10_000 }), ...fields, ...extra }
-  await appendFile(path, `${JSON.stringify(row)}\n`)
-  mark.seq = seq
-  mark.at = at
-  mark.chars = lwOutChars(row)
-  return row
+  // 同一场的追加必须串行: 后台补行与下一次 lw_say 并发时, 共用一份 mark 才不会撞 seq
+  const previous = lwOutWriteQueues.get(path) ?? Promise.resolve()
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const tail = previous.catch(() => {}).then(() => gate)
+  lwOutWriteQueues.set(path, tail)
+  await previous.catch(() => {})
+  try {
+    const mark = await lwOutMark(path)
+    const send = await readLwSend()
+    const seq = mark.seq + 1
+    const extra = typeof prepare === 'function' ? ((await prepare(seq)) ?? {}) : {}
+    // 会话第一行恒为 0 (§3.3): 打开一场旧会话时它是"从这一句开始", 不是"先说一句再等"
+    const roll = seq === 1 ? 0 : Math.random()
+    const gapMs = seq === 1 ? 0 : lwGapFor(mark.chars, send, roll)
+    const base = Number.isFinite(atHint) ? atHint : Date.now()
+    const at = Math.max(base, mark.at + 1)
+    const row = { seq, at, gapMs, ...(seq === 1 ? {} : { roll: Math.round(roll * 10_000) / 10_000 }), ...fields, ...extra }
+    await appendFile(path, `${JSON.stringify(row)}\n`)
+    mark.seq = seq
+    mark.at = at
+    mark.chars = lwOutChars(row)
+    return row
+  } finally {
+    release()
+    if (lwOutWriteQueues.get(path) === tail) lwOutWriteQueues.delete(path)
+  }
 }
 
 /**
@@ -6269,6 +6290,176 @@ async function sayToConversation(sessionId, fields) {
   if (fields?.kind === 'text' && typeof fields.text === 'string') void writeDesktopChat('assistant', fields.text)
   console.log(`luwi-channel: said one ${fields?.kind ?? 'text'} line #${row.seq} into ${id}`)
   return row
+}
+
+/* ── 每轮回复同源: lw_say、后台正文、门户、浮标、通知共用一份文字 ───────────── */
+
+/** 一轮的回复状态 (只留当前轮, turn/start 重置) */
+const replySyncTurns = new Map()
+
+/** 只统一换行与整段首尾空白, 内部每一行原样保留 */
+function normalizeReplyText(text) {
+  return String(text ?? '').replace(/\r\n?/g, '\n').trim()
+}
+
+/** lw_say 的文字行按写入顺序拼成这一轮唯一回复, 多条之间只放一个换行 */
+function canonicalSayReply(rows) {
+  return normalizeReplyText((Array.isArray(rows) ? rows : [])
+    .map((row) => String(row?.text ?? ''))
+    .filter((text) => text.trim() !== '')
+    .join('\n'))
+}
+
+function replyTurnKey(turn) {
+  return turn === undefined || turn === null ? '' : String(turn)
+}
+
+function startReplySync(ctx) {
+  const ensure = (sessionId, turn) => {
+    const key = replyTurnKey(turn)
+    const current = replySyncTurns.get(sessionId)
+    if (current && key !== '' && current.turn === key) return current
+    const state = {
+      turn: key,
+      said: [],
+      hadSay: false,
+      assistantText: '',
+      messageId: '',
+      corrected: false,
+      syncing: false,
+      synced: false,
+    }
+    replySyncTurns.set(sessionId, state)
+    return state
+  }
+  onSessionEvent(ctx, (session, event) => {
+    const sessionId = String(session?.id ?? '')
+    if (sessionId === '') return
+    if (session.meta?.origin === 'subagent') return
+    const preset = String(session.agentPreset ?? session.meta?.agentPreset ?? '')
+    if (preset === 'explore' || preset === 'tavern') return
+    if (event.type === 'turn/start') {
+      ensure(sessionId, event.data?.turn)
+      return
+    }
+    if (event.type === 'assistant/message') {
+      if (event.data?.interrupted === true) return
+      const content = Array.isArray(event.data?.message?.content) ? event.data.message.content : []
+      const text = normalizeReplyText(content
+        .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+        .map((block) => block.text)
+        .join('\n'))
+      if (text === '') return
+      const state = ensure(sessionId, event.data?.turn)
+      state.assistantText = text
+      state.messageId = String(event.data?.message?.id ?? event.data?.messageId ?? '')
+      return
+    }
+    if (event.type !== 'turn/end') return
+    const key = replyTurnKey(event.data?.turn)
+    const state = replySyncTurns.get(sessionId)
+    if (!state || (key !== '' && state.turn !== key)) return
+    if (event.data?.reason?.kind !== 'completed') return
+    // 有 lw_say 的轮: 回复已由工具写入 lw/out, 后台正文只由 turn-stopping 校对, 这里绝不重复补行
+    if (state.hadSay) return
+    const text = normalizeReplyText(state.assistantText)
+    if (text === '' || state.syncing || state.synced) return
+    state.syncing = true
+    void (async () => {
+      try {
+        if (key !== '' && await lwOutHasBackendTurn(sessionId, key)) {
+          state.synced = true
+          return
+        }
+        const row = await lwOutAppend(sessionId, {
+          kind: 'text',
+          text,
+          origin: 'backend',
+          ...(key === '' ? {} : { turn: key }),
+        }, undefined, Number(event.time) || Date.now())
+        state.synced = true
+        console.log(`luwi-channel: [lw-reply-sync] session=${shortSession(sessionId)} turn=${key || '-'}`
+          + ` source=backend chars=${text.length} lines=${text.split('\n').length} seq=${row.seq}`)
+      } catch (error) {
+        ctx.logger?.warn?.(`the backend reply could not be mirrored into lw/out: ${error?.message ?? error}`)
+      } finally {
+        state.syncing = false
+      }
+    })()
+  })
+
+  // 本轮走了 lw_say, 后台最终正文必须逐字相同; 缺失或不同时在同一轮纠正一次
+  try {
+    ctx.on('agent/created', ({ agent }) => {
+      if (!agent?.ctx?.on) return
+      agent.ctx.on('agent/turn-stopping', async ({ agent: subject, turn, signal }) => {
+        const state = replySyncTurns.get(String(subject?.id ?? ''))
+        if (!state || state.corrected || state.said.length === 0) return
+        if (replyTurnKey(turn) !== '' && state.turn !== replyTurnKey(turn)) return
+        if (signal?.aborted) return
+        const canonical = canonicalSayReply(state.said)
+        if (canonical === '') return
+        const actual = normalizeReplyText(state.assistantText)
+        if (actual === canonical) return
+        state.corrected = true
+        const note = '后台最终回复必须与 lw_say 的完整内容逐字一致. 只输出下面这段原文,'
+          + ' 多个条目各占一行, 不写过程说明 / 总结 / 标点, 不再调用任何工具:\n' + canonical
+        try {
+          // via=proactive 让门户把这条纠正指令当内部附注隐藏, 不当成主人发的一句话
+          const message = await createVoiceMessage(note, [], 'proactive')
+          subject.steer(message)
+          console.warn(`luwi-channel: [lw-reply-sync] session=${shortSession(String(subject.id))}`
+            + ` turn=${state.turn || '-'} action=correct actual=${actual.length} expected=${canonical.length}`)
+        } catch (error) {
+          ctx.logger?.warn?.(`the backend reply correction could not be sent: ${error?.message ?? error}`)
+        }
+      })
+    })
+  } catch (error) {
+    ctx.logger?.warn?.(`the reply-stopping hook was not registered: ${error?.message ?? error}`)
+  }
+}
+
+/** 当前活动轮 (没有 turn/start 时也建一个同 session 的状态, 让 lw_say 的单次调用仍可追踪) */
+function replySayContext(sessionId) {
+  const state = replySyncTurns.get(sessionId) ?? {
+    turn: '', said: [], hadSay: false, assistantText: '', messageId: '',
+    corrected: false, syncing: false, synced: false,
+  }
+  replySyncTurns.set(sessionId, state)
+  if (state.corrected) {
+    return { turn: state.turn, blocked: 'the reply was already settled; output the lw_say text only' }
+  }
+  state.hadSay = true
+  return { turn: state.turn, blocked: '' }
+}
+
+function replyRecordSay(sessionId, turn, text, seq) {
+  const state = replySyncTurns.get(sessionId)
+  if (!state) return
+  state.said.push({ seq, text: String(text ?? '') })
+}
+
+/** 当前轮是不是已经走过 lw_say (朗读与补行都要看它) */
+function replyTurnHadSay(sessionId) {
+  return replySyncTurns.get(sessionId)?.hadSay === true
+}
+
+async function lwOutHasBackendTurn(sessionId, turn) {
+  const path = lwOutPath(sessionId)
+  if (path === null) return false
+  try {
+    const raw = await readFile(path, 'utf8')
+    for (const line of raw.split('\n')) {
+      if (line.trim() === '') continue
+      let row = null
+      try { row = JSON.parse(line) } catch { continue }
+      if (row?.origin === 'backend' && String(row?.turn ?? '') === String(turn)) return true
+    }
+  } catch {
+    return false
+  }
+  return false
 }
 
 /**
@@ -8370,7 +8561,7 @@ function stripThinking(text) {
  * 自己带。不这么办的话, `stripThinking` 认不出括号过程行, 会把它画进那块 650 px 的框里, 开着自动
  * 朗读时还会念出来 —— persona 第 14 条要的"正文只写过程"就整个失效
  */
-const BALL_SILENT_PRESETS = new Set(['explore', 'luwi'])
+const BALL_SILENT_PRESETS = new Set(['explore'])
 
 /**
  * 这一轮是从哪一刻开始的 (`turn/start` 的 `event.time`) —— 只服务一件事: turn end 判"她这一轮
@@ -8427,7 +8618,7 @@ const ROUTER_DEFAULTS = Object.freeze({
    *
    * 以前那是**一条常数**概率: 到了"太久没说话"那条线之后, 每一拍都拿 0.35 再抽一次, 抽不中就再等
    * 25~55 分钟. 主人要的是**越来越想说** —— 连着几拍都没说出口, 下一拍就多 20%, 顶到 1.0 为止;
-   * 任意一次开口 (提醒 / 未了的事 / 检测项 / 随口一句 / 点「唤醒一下」) 都把这笔账清零
+   * 任意一次自动开口 (提醒 / 未了的事 / 检测项 / 随口一句) 都把这笔账清零
    *
    * 写 0 = 不递增, 与 2.8.0 那条常数概率逐字一致 (老 `sim.json` 里没有这一格, 缺省就是 0.2)
    */
@@ -10661,11 +10852,6 @@ async function voiceDeliver(ctx, line) {
   if (line.source === 'router') {
     return routerTick(ctx)
   }
-  // 判断层那颗「唤醒一下」(2.8.1 #8): 主人亲手点的, 不走上面那道判断 —— 他等了, 就得有回音
-  // (见 [routerWakeNow]: 先应一声落进 `lw/out`, 再开一场主动对话)
-  if (line.source === 'wake') {
-    return routerWakeNow(ctx)
-  }
   // 按时间的主动对话排期已撤 (2026-11-21): 主动开口改由判断层挑时机, 排期场那一路不再存在.
   // 老版本遗留的 `source:"proactive"` 行直接丢掉, 不按普通一句话走 (那会误开一场对话或切模式).
   if (line.source === 'proactive') {
@@ -10932,6 +11118,8 @@ function startReadAloud(ctx) {
     const text = pending.get(session.id)
     pending.delete(session.id)
     if (text === undefined || event.data.reason?.kind !== 'completed') return
+    // 这一轮她自己用 lw_say 说过话 (包括 speak:true) —— 自动朗读不再重念一遍后台正文
+    if (replyTurnHadSay(session.id)) return
     // 念的是"这一轮的稿子" (2026-11-10): [readAloudScript] 内部先过 [readAloudText] 那套 Markdown 规则,
     // 再补括号 / 文件名那两步 —— 这里不再自己洗一遍, 两套规则不许分叉
     const spoken = readAloudScript(text)
@@ -10948,11 +11136,6 @@ function startReadAloud(ctx) {
       return
     }
     const speakable = policy.text
-    // **没走 `lw_say` 的轮次不再补行** (2026-11-28 口径): 正文不是"她说的", 一个字都不落 `lw/out`.
-    // 这里只留一行读数 (哪一场、正文多少字), 屏上那一行极淡的说明由门户自己画 —— 见推送口径正本
-    const turnStart = turnStartAt.get(session.id)
-    turnStartAt.delete(session.id)
-    void noteSilentTurn(ctx, session.id, turnStart, speakable)
     // 设置页那个「自动朗读回答」关掉之后就不念 —— 开关在应用那一侧 (它与音色/语速放在一起),
     // 所以这里先问一句。**读不到设定时照念**: 桥出错不该让这个功能静默消失, 只记一行
     void call('speak', { op: 'status' })
@@ -12148,331 +12331,6 @@ async function routerTick(ctx) {
   }
 }
 
-/* ── 点「唤醒一下」那一下 (2.8.1 #8 / #31) ───────────────────────────────────
- *
- * 主人 2026-11-15: "点击唤醒一下时, 必须主动说话". 那一颗按钮在判断层 (门户 `⋯ → 判断`), 投的是
- * `source:"wake"`, 与闹钟那一拍 `router` 分开 —— 见 [routerWakeNow] 与应用的 `VoiceInbox.SOURCE_WAKE`
- *
- * 2026-11-18 (#31, 主人: "发送的内容不能是'怎么了''嗯?'这种疑问句 ... 要求必须主动找话题, 话题必须
- * 依据判断层内容展开"): 先应一声的那一池被动话整池撤掉, 换成"从判断层里挑一件说出来" —— 检测项 /
- * 未了的事有就按它的原话开场 (像"你之前提到的「开会前提醒」, 我还记着呢~"), 一件都没有才回到
- * [ROUTER_WAKE_TOPICS] 那一池闲话; 那一场的开场正文同时把整张话题单子交给她, 让她接着聊
- */
-
-/**
- * 判断层里一件能聊的事都没有时, 她先抛的那一句 (轮转池)
- *
- * 只有**主动找话题**的句子: 被动应一声的那几句 ("我在, 怎么啦?" / "嗯? 叫我?") 在 #31 里整池撤掉,
- * 主人点一下要的是"她来找你聊", 不是"她等你开口"
- */
-const ROUTER_WAKE_TOPICS = Object.freeze([
-  '今天过得怎么样呀',
-  '今天有什么想跟我说的吗',
-  '在忙什么呢, 跟我说说呗.',
-  '今天有什么开心的事吗',
-  '吃饭了没, 今天吃了什么好吃的',
-  '今天累不累, 要不要聊会儿天.',
-])
-
-/** 拿判断层记着的事开场时套的句式: `{what}` 换成那件事的原话 (检测项 / 未了的事) */
-const ROUTER_WAKE_TOPIC_LINES = Object.freeze([
-  '你之前提到的「{what}」, 我还记着呢, 别忘了哦~',
-  '对了, 「{what}」这件事我一直帮你记着, 后来怎么样啦?',
-  '想起你之前说的「{what}」, 现在要不要聊两句?',
-])
-
-/** 池子空 / 三次重选都不合格时那一句 (点了没回音比一句平淡话更糟, 但它仍带一个话题) */
-const ROUTER_WAKE_FALLBACK = '我在呢, 今天过得怎么样呀'
-
-/**
- * 下一次点「唤醒一下」先应哪一句 (纯函数, 判据 `check-luwi-portal` 真跑)
- *
- * **轮转不随机**: 随机连着抽中同一句是常有的事, 而主人连点三下看见两个"嗯?"会以为又卡住了。
- * 游标落在 `router.json` 的 `wake.cursor`, 于是宿主重启之后也记得上一句是谁
- *
- * @param {string[]} lines 池子
- * @param {number} cursor 上一次用到哪一格 (负数 / 坏值都夹回来)
- * @returns {{text: string, cursor: number}} 这一句与下一次的游标
- */
-function wakeLineFor(lines, cursor) {
-  const pool = (Array.isArray(lines) ? lines : [])
-    .filter((one) => typeof one === 'string')
-    .map((one) => one.trim())
-    .filter((one) => one !== '')
-  if (pool.length === 0) return { text: ROUTER_WAKE_FALLBACK, cursor: 0 }
-  const raw = Number(cursor)
-  const wanted = Number.isFinite(raw) ? Math.floor(raw) : 0
-  const at = ((wanted % pool.length) + pool.length) % pool.length
-  return { text: pool[at], cursor: (at + 1) % pool.length }
-}
-
-/**
- * 判断层里现在能拿来开场的话题 (纯函数, 判据 `check-luwi-portal` 真跑)
- *
- * 两处来源就是判断层自己读的那两份: `router.json` 的 `checks` (探索交来的检测项) 与
- * `wishes.json` 的 `items` (主人亲口交代的未了的事). **关掉的检测项不算** —— 他关过一次就是不想提.
- * 今天说过的沉到后面 (检测项看 `checksSaid`, 未了的事看 `said`), 于是连点两下先聊没提过的那件;
- * 同一句话在两份里都出现时只留前面那份
- *
- * `source` 是这条信号的门类 (2.8.1 #31): `usage` / `schedule` / `check` / `wish` —— 门户把它透传成
- * 那句气泡的 `meta.topicSource`, 排障时一眼看出这句是从哪条信号里来的
- *
- * @param {object} state `router.json` 那一份 (坏 / 没有就当空)
- * @param {object[]} wishes `wishes.json` 的 items
- * @param {number} now 现在 (今天按这台机器的本地日期算, 与判断层同一把尺子)
- * @returns {{id: string, kind: string, source: string, what: string, saidToday: boolean}[]}
- */
-function wakeTopicsOf(state, wishes, now) {
-  const day = routerDayKey(now)
-  const said = state?.checksSaid && typeof state.checksSaid === 'object' ? state.checksSaid : {}
-  const checks = (Array.isArray(state?.checks) ? state.checks : [])
-    .filter((one) => one && one.enabled !== false && String(one?.what ?? '').trim() !== '')
-    .map((one) => {
-      const key = String(said[String(one?.id ?? '')] ?? '')
-      return {
-        id: String(one?.id ?? ''),
-        kind: 'check',
-        source: wakeSourceOf(one?.when),
-        what: String(one.what).trim(),
-        saidToday: key !== '' && key.startsWith(day),
-      }
-    })
-  const items = (Array.isArray(wishes) ? wishes : [])
-    .filter((one) => one && String(one?.what ?? '').trim() !== '')
-    .map((one) => ({
-      id: String(one?.id ?? ''),
-      kind: 'wish',
-      source: 'wish',
-      what: String(one.what).trim(),
-      saidToday: Array.isArray(one?.said) && one.said.map(String).includes(day),
-    }))
-  const seen = new Set()
-  const all = [...checks, ...items].filter((one) => {
-    if (seen.has(one.what)) return false
-    seen.add(one.what)
-    return true
-  })
-  return [...all.filter((one) => !one.saidToday), ...all.filter((one) => one.saidToday)]
-}
-
-/**
- * 一条检测项的判法归到哪个信号门类 (纯函数)
- *
- * 只用来给门户那一格 `meta.topicSource` 一个稳定的词, 不参与选句 —— 三档判法在判断层里本来就是
- * 同一张 `checks` 表, 分门只是让人看得出这句是"用久了" / "到点" / "日历前"哪一种
- */
-function wakeSourceOf(when) {
-  const kind = String(when?.kind ?? '')
-  if (kind === 'usage') return 'usage'
-  if (kind === 'time' || kind === 'event') return 'schedule'
-  return 'check'
-}
-
-/**
- * 这一句是不是"被动等她开口" (纯函数, 2.8.1 #31)
- *
- * 主人口径: "发送的内容不能是'怎么了''嗯?'这种疑问句, 这还是相当于被动唤醒" —— 于是两类判被动:
- * ① 以那几句应答语开头 (`怎么了` / `嗯?` / `在吗` / `有啥事` / `叫我` …)
- * ② 以问号结尾且短于 [ROUTER_WAKE_PASSIVE_CHARS] 个字 (光秃秃一个问句, 没有话题)
- *
- * **主动开场那几句不带问号**: "今天过得怎么样呀" 这类按 ② 会被判被动, 而它恰恰是主人点名的样子 ——
- * 所以池子里的句子都写成不带问号的口语, "长问句" (带具体那件事的) 一律放行
- */
-const ROUTER_WAKE_PASSIVE_PREFIXES = Object.freeze([
-  '怎么了',
-  '怎么啦',
-  '嗯?',
-  '嗯？',
-  '嗯嗯',
-  '在吗',
-  '在不在',
-  '有啥事',
-  '叫我',
-  '我听着呢',
-])
-
-/** 以问号结尾且不到这么多字的, 算"光秃秃一个问句" */
-const ROUTER_WAKE_PASSIVE_CHARS = 12
-
-/** 判被动时最多重选几条 (重选满了就用 [ROUTER_WAKE_FALLBACK] 并记 `opener:"fallback"`) */
-const ROUTER_WAKE_RESELECT_MAX = 3
-
-function isPassiveOpener(text) {
-  const line = String(text ?? '').trim()
-  if (line === '') return true
-  if (ROUTER_WAKE_PASSIVE_PREFIXES.some((one) => line.startsWith(one))) return true
-  const asked = line.endsWith('?') || line.endsWith('？')
-  return asked && Array.from(line).length < ROUTER_WAKE_PASSIVE_CHARS
-}
-
-/**
- * 点「唤醒一下」先开口的那一句 (纯函数, 判据 `check-luwi-portal` 真跑)
- *
- * 2.8.1 #31: 这一句必须**主动找话题**. 判断层里有记着的事就把它说出来 —— 原话带在「」里, 于是
- * "话题依据判断层展开"在**他看见的第一颗气泡**上就成立, 不靠模型那一轮赶上来; 一件都没有才退回
- * [ROUTER_WAKE_TOPICS] 那一池. 轮转跨"话题 x 句式"两维: 连点三下既不是同一句, 也不会拿同一个
- * 句式连着说同一件事 (与 #8 那条"连点不是同一句"同一条验收)
- *
- * 台词闸: 候选过一遍 [isPassiveOpener], 被判被动的往下一格重选 (最多 [ROUTER_WAKE_RESELECT_MAX]
- * 次); 三次都不合格才用 [ROUTER_WAKE_FALLBACK] 并回 `opener:"fallback"` —— 点了没回音比一句平淡话
- * 更糟, 但"等你开口"那一类句子一次都不许自己发出去
- *
- * @param {object} state `router.json` 那一份
- * @param {object[]} wishes `wishes.json` 的 items
- * @param {number} now 现在
- * @param {number} cursor 上一次用到哪一格 (负数 / 坏值都夹回来)
- * @returns {{text: string, cursor: number, kind: string, source: string, opener: string, id: string, what: string, topics: object[], saidToday: boolean}}
- */
-function wakeTopicFor(state, wishes, now, cursor) {
-  const topics = wakeTopicsOf(state, wishes, now)
-  const raw = Number(cursor)
-  const wanted = Number.isFinite(raw) ? Math.floor(raw) : 0
-  const slots = topics.length === 0
-    ? ROUTER_WAKE_TOPICS.length
-    : topics.length * ROUTER_WAKE_TOPIC_LINES.length
-  const cycle = Math.max(1, slots)
-  const start = ((wanted % cycle) + cycle) % cycle
-  for (let step = 0; step < ROUTER_WAKE_RESELECT_MAX; step += 1) {
-    const at = (start + step) % cycle
-    let text = ''
-    let topic = null
-    if (topics.length === 0) {
-      text = wakeLineFor(ROUTER_WAKE_TOPICS, at).text
-    } else {
-      topic = topics[at % topics.length]
-      const line = ROUTER_WAKE_TOPIC_LINES[Math.floor(at / topics.length) % ROUTER_WAKE_TOPIC_LINES.length]
-      text = line.split('{what}').join(topic.what)
-    }
-    if (isPassiveOpener(text)) continue
-    return {
-      text,
-      cursor: (start + step + 1) % cycle,
-      kind: topic === null ? 'chat' : topic.kind,
-      source: topic === null ? 'fallback' : topic.source,
-      opener: 'active',
-      id: topic === null ? '' : topic.id,
-      what: topic === null ? '' : topic.what,
-      topics,
-      saidToday: topic === null ? false : topic.saidToday,
-    }
-  }
-  return {
-    text: ROUTER_WAKE_FALLBACK,
-    cursor: (start + ROUTER_WAKE_RESELECT_MAX) % cycle,
-    kind: 'fallback',
-    source: 'fallback',
-    opener: 'fallback',
-    id: '',
-    what: '',
-    topics,
-    saidToday: false,
-  }
-}
-
-/**
- * 点「唤醒一下」那一场的开场正文 (纯函数)
- *
- * 与 `proactiveStartLine` 分开: 那一份允许"没有值得说的就保持沉默", 而这一颗是主人亲手点的 ——
- * 第一句已经由宿主先落了, 这里只交代三件事: 那一句已经说出去 (别重复), **接着说下去** (2.8.1 #31:
- * 不许再回 "怎么了" "嗯?" 这类等他开口的话), 判断层里还有哪些事可以聊.
- * **不说来路**: 按钮 / 面板 / 判断层 / 指令这些字一个都不进她的嘴 (与 #43 同一条口径)
- *
- * @param {string} alreadySaid 宿主先开口出去的那一句
- * @param {{topics?: {what: string, saidToday?: boolean}[]}} material 判断层里能聊的事 (由 [wakeTopicFor] 带出来)
- */
-function wakeStartLine(alreadySaid, material = {}) {
-  const said = String(alreadySaid ?? '').trim()
-  const rows = (Array.isArray(material?.topics) ? material.topics : [])
-    .filter((one) => one && String(one?.what ?? '').trim() !== '')
-    .map((one) => {
-      const hint = one?.saidToday === true ? ' · 今天已经提过' : ''
-      return `- ${String(one.what).trim()}${hint}`
-    })
-  return [
-    '主人刚在手机上戳了你一下, 想听你说句话.',
-    said === '' ? '' : `你先开口说的那一句是: ${said}`,
-    said === '' ? '' : '那一句已经发出去了, 不要重复它.',
-    '这一下要你**主动找话题**: 不要只回「怎么了」「嗯?」这类等他开口的话, 顺着你刚说的那句往下聊, 把话递到他手里.',
-    rows.length > 0
-      ? ['话题从他记着的这些事里长出来 (挑一件真的与他有关的):', ...rows].join('\n')
-      : '一件记着的事都没有, 那就挑一件此刻能聊的: 今天过得怎么样 / 在忙什么 / 吃饭了没.',
-    '还想补就再补一句 (lw_say), 没有别的就保持沉默, 一条都不写.',
-    '别说按钮 / 面板 / 判断层 / 指令 / 系统这类来路, 就像平时随口接着说.',
-  ].filter((one) => one !== '').join('\n')
-}
-
-/**
- * 判断层那颗「唤醒一下」: 人亲手点的, 不是闹钟 (2.8.1 #8 / #31)
- *
- * 与 [routerTick] 分两支是刻意的: 那一支是她自己在挑时机, 静默时段 / 冷却 / 沉睡前等待 /
- * "没什么值得说的"每一道都能让它不出声; 而这一颗是人当面戳她 —— 他等了, 就得有回音。所以这里
- * **一道闸都不看**: 直接开一场主动对话 (那一场照旧归 `proactive` 预设与三张表), 并把第一句先落进
- * 它的 `lw/out`
- *
- * #31 起那一句**不是应声**: 从 `router.json` 的检测项 / `wishes.json` 的未了的事里挑一件说出来
- * ([wakeTopicFor]), 一件都没有才用闲话池; 挑中的是哪一件也写进 `wake`, 面板与判据读同一份
- */
-async function routerWakeNow(ctx) {
-  const before = (await readRouterJson(routerStatePath())) ?? {}
-  const cursor = Number(before?.wake?.cursor ?? 0)
-  const now = Date.now()
-  const chosen = wakeTopicFor(before, await readWishes(), now, Number.isFinite(cursor) ? cursor : 0)
-  const started = await startProactive(ctx, {
-    text: wakeStartLine(chosen.text, chosen),
-    via: 'wake',
-    openLine: chosen.text,
-    openTopic: chosen.source,
-  })
-  // 这一笔只记"开口了"与游标: `awaiting` 不写 (点了按钮不等于要主人再回一句), 冷却那一格照旧归
-  // 自动那一支; `lastSpokenAt` 要写 —— 面板上「上一次开口」读的就是它, 刚说完却显示「—」也是错的
-  const state = (await readRouterJson(routerStatePath())) ?? {}
-  await writeRouterJson(routerStatePath(), {
-    ...state,
-    v: 1,
-    at: now,
-    lastSpokenAt: now,
-    last: {
-      say: true,
-      kind: 'wake',
-      brief: chosen.what === ''
-        ? '主人在判断层点了「唤醒一下」'
-        : `主人在判断层点了「唤醒一下」: ${chosen.what}`,
-      why: '点了一下',
-    },
-    // 人亲手戳了一下也是"开口" (2.8.1 #11): 错过那笔账一样清零
-    chatMisses: 0,
-    // `from` / `source` / `opener` / `what` 是 #31 那一句"从哪一条信号开的口": 面板与判据读同一份
-    wake: {
-      at: now,
-      cursor: chosen.cursor,
-      text: chosen.text,
-      from: chosen.kind,
-      source: chosen.source,
-      opener: chosen.opener,
-      what: chosen.what,
-      session: started?.session ?? null,
-    },
-  })
-  console.log(
-    `luwi-channel: the router spoke (wake: ${chosen.source}):`
-      + ` conversation ${String(started?.session ?? '').slice(0, 8)} pulled up,`
-      + ` first line #${Number(started?.open ?? 0) || 0}`
-      + ` (${chosen.opener}${chosen.what === '' ? '' : `: ${chosen.what}`}) "${chosen.text}"`,
-  )
-  return {
-    said: true,
-    kind: 'wake',
-    brief: 'the wake button',
-    topic: chosen.kind,
-    source: chosen.source,
-    opener: chosen.opener,
-    what: chosen.what,
-    session: started?.session ?? null,
-    line: chosen.text,
-    via: 'wake',
-  }
-}
-
 /**
  * 一张全黑的图是不是"这块屏上什么都没有"
  *
@@ -13219,9 +13077,8 @@ let proactiveStarts = 0
 /**
  * 最近开过的那几场 (`{session, startedAt, via}`), 给门户补漏用 (2.8.1 #8)
  *
- * `run` 只有**最新一场**: 连点三次「唤醒一下」时, 两场之间那一场会被下一次覆盖掉, 门户光看 `run`
- * 就只收得到最后那一句。这一串跟着 `proactive.json` 一起落盘 (最多 [PROACTIVE_RECENT_MAX] 条),
- * 门户按 `startedAt` 把还没收过的逐场补进来 —— 于是"连点三次"三条都在
+ * `run` 只有**最新一场**: 连续开几场时, 中间那场会被下一次覆盖掉, 门户光看 `run` 就只收得到最后那一句。
+ * 这一串跟着 `proactive.json` 一起落盘 (最多 [PROACTIVE_RECENT_MAX] 条), 门户按 `startedAt` 把还没收过的逐场补进来
  */
 const proactiveRecent = []
 
@@ -14212,7 +14069,7 @@ function portalTurnLine(options = {}) {
     // 门户这一侧自己读一次, 于是"两种情况都加"不用两套字面量
     ...(manners === '' ? [] : [manners]),
     ...(boundaries === '' ? [] : [boundaries]),
-    '回复只用 lw_say: 一次调用一条消息, 一条消息只说一件事; 正文不写回答, 也不复述这一段.',
+    '回复只用 lw_say: 一次调用一条消息, 一条消息只说一件事; 最终回复正文逐字重复 lw_say 的内容, 多条用单个换行连接, 不复述这一段.',
     TURN_NOTE_TAIL,
   ].join('\n')
 }
@@ -14332,8 +14189,7 @@ async function chooseProactivePreset(ctx) {
  * 三张表的工具由 [proactiveGate] 按 `sim.json` 的 `proactive.acting` 判 —— `remind` / `act` 两档
  * 从头到尾碰不到虚拟屏, `full` 档才放开 (主人 2026-11-10 的决定)
  *
- * **`openLine`** (2.8.1 #8): 给了就先把它当第一句落进这一场的 `lw/out`, 再开轮 —— 只有人亲手点的
- * 「唤醒一下」用它 (见 [routerWakeNow]), 到点那一档不传
+ * **`openLine`**: 给了就先把它当第一句落进这一场的 `lw/out`, 再开轮; 自动主动对话到点那一档会传
  */
 async function startProactive(ctx, options = {}) {
   const via = typeof options?.via === 'string' && options.via !== '' ? options.via : 'inbox'
@@ -14494,7 +14350,7 @@ async function startProactive(ctx, options = {}) {
   // 这一场也记进"最近几场" (2.8.1 #8): `run` 会被下一场覆盖, 连点那几下里中间那一场就靠这一串
   rememberRecent(sessionId)
   await proactiveStateWrite()
-  // 「唤醒一下」那一路: **先把那一句落进这一场的 jsonl, 再开轮** (2.8.1 #8)
+  // 自动主动对话: **先把那一句落进这一场的 jsonl, 再开轮**
   // 门户画的是 `lw/out` 那份文件, 于是这一行落完就有一颗气泡, 不必等模型那一轮跑完; 写不进去只
   // 记一行 —— 那一场照旧开, 不许因为这一句把整场拖死
   // `topicSource` (2.8.1 #31) 跟着行一起落盘: 门户把它透传成气泡的 `meta.topicSource`, 排障时看
@@ -14548,7 +14404,7 @@ async function startProactive(ctx, options = {}) {
     acting,
     // 这一档有没有屏: 只有 `full` 才有 (`remind` / `act` 都碰不到)
     screen: acting === PROACTIVE_ACTING_FULL,
-    // 先落进去的那一句 (`openLine` 那一路才有): 宿主日志与「唤醒一下」的回执读它
+    // 先落进去的那一句 (`openLine` 那一路才有): 宿主日志读它
     open: openRow === null ? null : openRow.seq,
   }
 }
@@ -17436,6 +17292,8 @@ const TOOL_KIT = {
   readStickerTags,
   readWishes,
   renderSlang,
+  replyRecordSay,
+  replySayContext,
   reportSay,
   reportSticker,
   request,

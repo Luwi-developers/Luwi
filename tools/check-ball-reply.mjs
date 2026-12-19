@@ -33,6 +33,7 @@ function check(name, got, want) {
 const host = await read('host-plugin/index.mjs')
 const overlay = await read('app/src/main/java/io/github/yuloong07star/luwi/overlay/OverlayService.kt')
 const boxView = await read('app/src/main/java/io/github/yuloong07star/luwi/overlay/BoxView.kt')
+const outbox = await read('app/src/main/java/io/github/yuloong07star/luwi/overlay/BallOutbox.kt')
 
 /* ── 抽那一段纯函数 ─────────────────────────────────────────────────────── */
 
@@ -140,67 +141,63 @@ check(
 // 球与门户读同一份 jsonl; turn end 只在"这一轮一条 lw_say 都没有"时补一行, 而且补进 jsonl,
 // 不再另开一条 op=reply 的显示通道。回复区本身必须是换行多行的 (TYPE_NULL 会把它压成单行)
 
-check('turn end 不再补行 (2026-11-28 口径: 正文不是她说的)', [
-  host.includes('const turnOutCount'),
-  host.includes('if (saidLines === 0) {'),
-  host.includes('noteSilentTurn('),
-], [false, false, true])
+check('回复同步已接线: 有 lw_say 校对后台, 无 lw_say 补一行且按轮去重', [
+  /startReplySync\(ctx\)/.test(host),
+  /origin: 'backend'/.test(host),
+  /lwOutHasBackendTurn\(/.test(host),
+  /canonicalSayReply\(/.test(host),
+  /replyTurnHadSay\(/.test(host),
+], [true, true, true, true, true])
 check('球换场先清框 (框里只回一场的话)', [
   overlay.includes('session != outboxSession'),
   overlay.includes('boxView?.clearReplies()'),
   boxView.includes('fun clearReplies()'),
 ], [true, true, true])
-check('回复区是换行的多行框 (TYPE_NULL 之后显式 setSingleLine(false))', [
-  boxView.includes('inputType = InputType.TYPE_NULL'),
+check('回复区保留多行并按屏高扩展, 取消固定 5 行与省略号', [
+  /inputType = InputType\.TYPE_NULL/.test(boxView),
   /inputType = InputType\.TYPE_NULL[\s\S]{0,400}?setSingleLine\(false\)/.test(boxView),
-  boxView.includes('maxLines = BallBox.REPLY_LINES'),
-], [true, true, true])
+  /BallBox\.replyLinesFor\(resources\.displayMetrics\.heightPixels, linePx\)/.test(boxView),
+  /isVerticalScrollBarEnabled = true/.test(boxView),
+], [true, true, true, true])
 check('回复之间只换行、不留空白行 (kept 用单 \\n 合并)', [
   /kept\.joinToString\("\\n"\)/.test(boxView),
   !/kept\.joinToString\("\\n\\n"\)/.test(boxView),
 ], [true, true])
+check('同轮 lw_say 多段合成一个回复块, 新轮才替换, 不丢早期行', [
+  /fun appendReplyPart\(turn: String, text: String\)/.test(boxView),
+  /kept\[activeReplyIndex\] = kept\[activeReplyIndex\] \+ "\\n" \+ line/.test(boxView),
+  /activeReplyTurn == turn && activeReplyIndex in kept\.indices/.test(boxView),
+  /view\.appendReplyPart\(turn, text\)/.test(overlay),
+  /turn = line\.turn/.test(overlay),
+  /val turn: String = ""/.test(outbox),
+], [true, true, true, true, true, true])
 
-/* ── 五、唤醒那一句进气泡之前先过台词闸 (2.8.1 #31) ──────────────────────────── */
-//
-// 「唤醒一下」那一句也落在 `lw/out` 里, 由球那块框画出来 —— 于是"不能是被动应声"在这里也守一道:
-// 抽宿主那一段纯函数真跑, 池子 / 句式 / 兜底三处挑出来的句子一句都不许判被动
+/* ── 四之二、canonical 文本 (host 真函数) ─────────────────────────────────── */
+const normAt = host.indexOf('function normalizeReplyText')
+const canonicalAt = host.indexOf('function canonicalSayReply')
+const replyKeyAt = host.indexOf('function replyTurnKey', canonicalAt)
+if (normAt < 0 || canonicalAt < 0 || replyKeyAt < 0) {
+  check('host canonical 回复函数存在', false, true)
+} else {
+  const helpers = new Function(
+    `${host.slice(normAt, replyKeyAt)}\nreturn { normalizeReplyText, canonicalSayReply }`,
+  )()
+  check('CRLF 归一但内部换行与文字不变', helpers.normalizeReplyText('第一行\r\n\r\n第二行  '), '第一行\n\n第二行')
+  check('多条 lw_say 逐行拼接且不省略', helpers.canonicalSayReply([
+    { text: '第一句' }, { text: '第二句' }, { text: '第三句' },
+  ]), '第一句\n第二句\n第三句')
+  check('空行与长文本不被截断', helpers.canonicalSayReply([{ text: '开头\n\n结尾' }]).length, '开头\n\n结尾'.length)
+}
 
-const wakeAt = host.indexOf('const ROUTER_WAKE_TOPICS')
-const wakeEnd = host.indexOf('async function routerWakeNow', wakeAt)
-const dayAt = host.indexOf('function routerDayKey(now) {')
-const dayEnd = dayAt < 0 ? -1 : host.indexOf('\n}\n', dayAt)
-if (wakeAt < 0 || wakeEnd < 0 || dayAt < 0 || dayEnd < 0) {
-  console.error('FAIL the wake block is not in host-plugin/index.mjs any more')
-  process.exit(1)
-}
-const wakeDayKey = new Function(`${host.slice(dayAt, dayEnd + 3)}\nreturn routerDayKey`)()
-const { wakeTopicFor, isPassiveOpener, ROUTER_WAKE_TOPICS } = new Function(
-  'routerDayKey',
-  `${host.slice(wakeAt, wakeEnd)}\nreturn { wakeTopicFor, isPassiveOpener, ROUTER_WAKE_TOPICS }`,
-)(wakeDayKey)
-const wakeNow = Date.parse('2026-11-19T21:00:00+08:00')
-const wakeState = {
-  checks: [
-    { id: 'c1', what: '开会前提醒', when: { kind: 'event', beforeMinutes: 30 }, enabled: true },
-  ],
-  checksSaid: {},
-}
-const wakeLines = []
-let wakeCursor = 0
-for (let i = 0; i < 12; i += 1) {
-  const one = wakeTopicFor(wakeState, [], wakeNow, wakeCursor)
-  wakeLines.push(one.text)
-  wakeCursor = one.cursor
-}
-for (let i = 0; i < 6; i += 1) wakeLines.push(wakeTopicFor({}, [], wakeNow, i).text)
-check('唤醒开场十二拍 + 空判断层六拍里没有一句被动应声', wakeLines.filter((one) => isPassiveOpener(one)), [])
-check('被动台词本身照样拦得住 (怎么了 / 嗯? / 在吗 / 短问句)', [
-  isPassiveOpener('怎么了?'),
-  isPassiveOpener('嗯? 叫我?'),
-  isPassiveOpener('在吗'),
-  isPassiveOpener('今天怎么样?'),
-  ROUTER_WAKE_TOPICS.includes('怎么了?'),
-], [true, true, true, true, false])
+/* ── 五、手动「唤醒一下」及其专用函数已删除 ─────────────────────────────────── */
+
+check('host 不再保留手动唤醒分支与话题函数', [
+  host.includes("line.source === 'wake'"),
+  host.includes('routerWakeNow'),
+  host.includes('ROUTER_WAKE_TOPICS'),
+  host.includes('wakeTopicFor'),
+  host.includes('wakeStartLine'),
+], [false, false, false, false, false])
 
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) process.exit(1)

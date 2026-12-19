@@ -37,6 +37,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 活动界面是否真在前台 (浮标窗口可见也会把进程 importance 拉到 FOREGROUND) */
+internal object AppForeground {
+    @Volatile
+    var visible: Boolean = false
+}
+
 class MainActivity : ComponentActivity() {
 
     /**
@@ -147,9 +153,15 @@ class MainActivity : ComponentActivity() {
      */
     override fun onResume() {
         super.onResume()
+        AppForeground.visible = true
         runCatching { DshHostService.start(this) }
             .onFailure { Log.w(TAG, "the host service did not come back: ${it.message}") }
         Log.i(TAG, "resumed with host ${DshHost.status}")
+    }
+
+    override fun onPause() {
+        AppForeground.visible = false
+        super.onPause()
     }
 
     /**

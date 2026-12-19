@@ -8,6 +8,9 @@
 
 - 全在 `host-plugin/index.mjs`, 现 73 个 (`lw_probe` / `lw_screen*` / `lw_tap` / `lw_ocr` / `lw_wait_text` /
   `lw_capabilities` / `lw_quickapp` / `lw_persona` …), 每个一次桥调用 (人格卡这类纯宿主读写不走桥)
+- **`lw_say` 与后台最终回复同源** (2026-12-19): 工具说明与 persona 要求最终正文逐字重复 `lw_say` 的完整文字,
+  多条用单个换行连接; `startReplySync` 在 `agent/turn-stopping` 校对, 缺失/不同时同轮纠正一次; 没走 `lw_say`
+  的正常完成轮由宿主把后台最终正文原样补进 `lw/out`, 门户/浮标/通知读同一份全文
 - **她自己的记忆是 `lw_memory`** (2026-11-20, 方案 `docs/Luwi-活动板块情感化-主动对话方案-2026-11-20.md`):
   op = `add` / `list` / `profile` / `forget` / `boundary` / `mute` / `status`; 三层落 `$DSH_HOME/lw/memory/`
   (`episodes.jsonl` 情节 / `profile.json` 画像 / `relation.json` 关系 —— 最后一份**宿主单写**, 她只能读),

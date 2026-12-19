@@ -3,6 +3,7 @@ package io.github.yuloong07star.luwi.tool
 import android.app.ActivityManager
 import android.content.Context
 import android.util.Log
+import io.github.yuloong07star.luwi.AppForeground
 import io.github.yuloong07star.luwi.R
 
 /**
@@ -32,6 +33,14 @@ internal object OutNotify {
 
     /** 挂上那个听众 ("摘掉它"的函数, 这里只当记号: 非空就是挂过了) */
     private var outWatch: (() -> Unit)? = null
+
+    /** 同一场同一轮的文字聚合: 多条 lw_say 更新同一条通知, 不拆成多条也不丢前文 */
+    private data class ReplyAgg(
+        var text: String = "",
+        var posted: Boolean = false,
+    )
+
+    private val replies = HashMap<String, ReplyAgg>()
 
     /**
      * 挂上 (幂等), 由宿主服务起来那一下调一次
@@ -68,10 +77,32 @@ internal object OutNotify {
             if (page.max <= mark) continue
             // **先推进水位再看要不要弹**: 前台那一屏已经画过的那几句不该在切出去之后补弹一遍
             synchronized(marks) { marks[id] = page.max }
-            if (!wants(importance)) continue
+            // 浮标浮窗可见时进程 importance 也会是 FOREGROUND, 所以还要看活动界面是否真在前台
+            val show = wants(importance) || !AppForeground.visible
             val title = title(context)
             for (line in page.lines) {
                 if (!sayable(line)) continue
+                val textLine = (line.kind == "text" || line.kind == "voice") && line.turn.isNotEmpty()
+                if (textLine) {
+                    val key = "$id\u0001${line.turn}"
+                    val part = line.text.trim()
+                    if (part.isEmpty()) continue
+                    val agg = synchronized(replies) {
+                        replies.getOrPut(key) { ReplyAgg() }.also {
+                            it.text = if (it.text.isEmpty()) part else it.text + "\n" + part
+                        }
+                    }
+                    // 前台已经看过的行也累积: 下一行到达时若已切后台, 通知仍带这一整轮全文
+                    if (!show) continue
+                    val first = !agg.posted
+                    if (LwNotify.say(context, id, line.seq, line.at, title, agg.text, line.turn, first)) {
+                        agg.posted = true
+                        Log.i(TAG, "posted a notification for $id turn ${line.turn}"
+                            + " seq ${line.seq} chars ${agg.text.length}")
+                    }
+                    continue
+                }
+                if (!show) continue
                 if (LwNotify.say(context, id, line.seq, line.at, title, body(context, line))) {
                     Log.i(TAG, "posted a notification for $id seq ${line.seq}")
                 }

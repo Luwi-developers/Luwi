@@ -142,9 +142,9 @@
     <string name="settings_luwi_icon_failed">这个图标这次换不过来, 还是原来那个</string>
     <string name="settings_luwi_icon_desktop_note">换完之后桌面图标可能挪到另一屏</string>
     <string name="settings_portal_avatar">从相册选择头像</string>
-    <string name="settings_portal_avatar_none">当前使用默认头像</string>
+    <string name="settings_portal_avatar_none">当前使用默认图标</string>
     <string name="settings_portal_avatar_ready">已使用自选图片</string>
-    <string name="settings_portal_avatar_clear">恢复默认头像</string>
+    <string name="settings_portal_avatar_clear">使用默认图标</string>
     <string name="settings_portal_avatar_failed">无法保存头像，请换一张图片</string>
     <string name="settings_portal_name">助手昵称</string>
     <string name="settings_portal_name_summary">%1$s</string>
@@ -1386,5 +1386,4 @@
     <string name="dot_need_location">▲ 请检查定位服务和权限</string>
     <string name="dot_monitor_count">关联 %1$d 个任务</string>
 </resources>
-
 

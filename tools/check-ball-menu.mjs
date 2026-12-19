@@ -454,13 +454,13 @@ check(
 /* ── 七、会话事件看得见本机的轮次 (2026-10-15 真机: 「正在想」与回复框都是空的) ── */
 
 check(
-  '七条 session/event 订阅一律走 onSessionEvent, 而且真的带 { global: true } (第六条是余额缓存刷新, 第七条是 2.8.2 的静默刷新)',
+  '八条 session/event 订阅一律走 onSessionEvent, 而且真的带 { global: true } (第八条是回复同步)',
   [
     [...plugin.matchAll(/^\s*ctx\.on\('session\/event'/gm)].length,
     [...plugin.matchAll(/^\s*onSessionEvent\(ctx, \(session, event\) => \{/gm)].length,
     plugin.includes("ctx.on('session/event', listener, { global: true })"),
   ],
-  [0, 7, true],
+  [0, 8, true],
 )
 check(
   '投影判据两边都归一 (DSH_HOME 写 /data/user/0, 影子会话的 cwd 写 /data/data)',
@@ -490,32 +490,13 @@ check(
   [false, 6],
 )
 check(
-  '回复框排在朗读开关前面 (关掉朗读也要有框), 正文有限长',
+  '回复不再由宿主截成 2000 字推送, 改走 lw/out 全文与回复同步',
   [
-    plugin.includes('reportReply(replyChannelText(speakable), session.id)'),
-    plugin.indexOf('reportReply(replyChannelText(speakable), session.id)')
-      < plugin.indexOf("void call('speak', { op: 'status' })"),
-    plugin.includes('line.length <= 2000'),
+    !/function replyChannelText\(/.test(plugin),
+    /startReplySync\(ctx\)/.test(plugin),
+    /origin: 'backend'/.test(plugin),
   ],
   [true, true, true],
-)
-// 那一条限长得真跑一遍: 抽出来单独求值 (与 check-mode-model.mjs 同一个办法)
-const replyChannelText = new Function(
-  `${plugin.slice(
-    plugin.indexOf('function replyChannelText('),
-    plugin.indexOf('/**', plugin.indexOf('function replyChannelText(')),
-  )}; return replyChannelText`,
-)()
-check(
-  '推给框的正文: 2000 字以内原样, 超了截断加省略号',
-  [
-    replyChannelText('好的'),
-    replyChannelText('x'.repeat(2000)).length,
-    replyChannelText('x'.repeat(2001)).length,
-    replyChannelText('x'.repeat(2001)).endsWith('…'),
-    replyChannelText('  '),
-  ],
-  ['好的', 2000, 2001, true, ''],
 )
 
 /* ── 余额: 两位小数 + 关掉的框也要拿到答案 (2026-11-01 深夜) ───────────── */

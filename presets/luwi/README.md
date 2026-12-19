@@ -55,8 +55,9 @@
 **节奏只有一份**：`gapMs` 由宿主按本机 `sim.json` 的 `send` 段抽一次算出来（算式与 `BallOutbox.gapFor`
 逐行相同，`roll` 也落盘），两个界面都照那一份放 —— 同一句话不许有两种速度。
 
-**正文不进框、不念**：`BALL_SILENT_PRESETS` 里有 `luwi`，所以那一轮的正文（过程笔记）既不会被画进浮球
-那块 650 px 的框，也不会被念出来；要出声就给 `lw_say` 加 `speak: true`。
+**后台回复与 `lw_say` 同文**：调用 `lw_say` 后，后台最终回复必须逐字重复同一段文字，多条用单个换行连接；
+宿主在 `turn-stopping` 校对并最多纠正一次。没有走 `lw_say` 的后台回复则由宿主按轮原样补进 `lw/out`，
+门户、浮标和通知栏读同一份全文，避免在后台对话时收不到回复或只看到局部。
 
 | `lw_overlay op=say` | 浮球气泡 | 只在球上，**不是回答** |
 | 你发给她 | dsh 原生（`beginSubmission` 的 `attachments`） | 门户与 dsh 原生界面都能看 |

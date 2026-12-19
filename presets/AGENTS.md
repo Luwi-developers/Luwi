@@ -9,9 +9,9 @@
 - 提示词变量由宿主注入: **`{{lw_persona}}`** 后面拼情感状态那一句, **`{{lw_stickers}}`** 给"库里有哪几张 + 标签 + 用过几次"。
   这两个变量**只在同一次装机的新宿主 + 新预设上成立** —— 旧宿主 + 新预设会 fail loud（`unknown prompt variable`）
 - 表情密度 `sim.json` 的 `sticker.everyN` 由宿主换成提示词里的一句（`stickerMoodLine`）, 预设里别再写死
-- `luwi` 档在 `BALL_SILENT_PRESETS` 里: 正文不进框也不念 —— 改说话口径时两边一起看
-- **一次一行**: 标记 `luwi-2026-11-28-one-line-per-turn`。模型会把每个 step 当一轮, step 1 说完 step 2 又补一句;
-  改这条要**抬标记**, 否则老机器 profile patch 里那一行不会换（`CustomPresets.needsRefresh`）; 正本 `docs\Luwi-推送口径-一个工具-2026-11-28.md`
+- 只有 `explore` 在 `BALL_SILENT_PRESETS` 里; `luwi` 走 `lw_say` 时由工具负责显示与朗读, 没走 `lw_say` 的后台回复由宿主按轮补进 `lw/out` 并正常朗读/通知
+- **回复与 lw_say 同文**: 标记 `luwi-2026-12-19-reply-same-as-say`; 最终回复逐字重复 `lw_say`, 多条用单个换行连接;
+  改这条要**抬标记**, 否则老机器 profile patch 里那一行不会换（`CustomPresets.needsRefresh`）
 
 ## 门户前端（`presets/luwi-portal`）
 

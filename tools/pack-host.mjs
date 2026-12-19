@@ -62,6 +62,10 @@ function dropOrphanPackages(root) {
   for (const pattern of PACKAGE_TIERS) {
     for (const directory of expand(root, pattern)) {
       if (existsSync(join(directory, 'package.json'))) continue
+      // 0.3.0: vendor/im 这类是分组目录 (包在下一层), 不能当成丢了 manifest 的孤儿包删掉
+      if (readdirSync(directory, { withFileTypes: true }).some(entry => (
+        entry.isDirectory() && existsSync(join(directory, entry.name, 'package.json'))
+      ))) continue
       rmSync(directory, { recursive: true, force: true })
       removed += 1
     }
@@ -631,7 +635,7 @@ if (!values['skip-build']) {
   // 原生 bundler 偶发崩溃时补跑一次 (见 [runRetryOnNativeCrash]): 这一趟不重试, 一次失败就白等十分钟
   runRetryOnNativeCrash(
     process.execPath,
-    ['--import', 'tsx/esm', 'scripts/build.ts', '--profile', 'official', '--scope', 'artifacts'],
+    ['--import', 'tsx/esm', 'scripts/build.ts', '--profile', 'official', '--scope', 'artifacts', '--stage-dsh-docs'],
     dsh,
   )
   runRetryOnNativeCrash(process.execPath, ['--import', 'tsx/esm', 'scripts/build.ts', '--scope', 'check'], dsh)
@@ -751,7 +755,7 @@ mkdirSync(webuiStage, { recursive: true })
 writeFileSync(join(webuiStage, 'package.json'), `${JSON.stringify({ name: 'lw-webui-stage', private: true }, null, 2)}\n`)
 run(
   'npm',
-  ['install', `${webui}@3.3.6`, '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional', '--legacy-peer-deps'],
+  ['install', `${webui}@3.4.1`, '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional', '--legacy-peer-deps'],
   webuiStage,
 )
 cpSync(join(webuiStage, 'node_modules', webui), join(out, 'node_modules', webui), { recursive: true })
@@ -806,7 +810,7 @@ console.log(`pack-host: ${webui} imports cleanly`)
 // —— 三处 homedir 仍**恰好 3 次**、`src/templates/` 仍是 5 个离线快照、工具名仍是
 // `generate_image` / `edit_image`、依赖仍是 `schemastery ^3.18.4` + `lucide-react ^1.41.0`。
 // 真机读数见本轮落实报告 (装完开生图面板 / 模板栏)
-const imagePlugin = { name: '@dickpy/dsh-imagegen', version: '1.19.0' }
+const imagePlugin = { name: '@dickpy/dsh-imagegen', version: '1.27.1' }
 
 /** 拉 npm 的那条 registry: 这台开发机上 registry.npmjs.org 不通, 缺省走 npmmirror */
 const npmRegistry = process.env.LW_NPM_REGISTRY ?? 'https://registry.npmmirror.com'
@@ -857,14 +861,14 @@ rmSync(join(imageRoot, 'docs'), { recursive: true, force: true })
  * 而那件事没人会去查
  */
 const imageLibEntry = join(imageLib, 'index.js')
-const workspaceHome = 'path.join(homedir(), ".dsh", "dsh-imagegen")'
-const knownHome = 'path.join(process.env.DSH_HOME?.trim() || path.join(homedir(), ".dsh"), "dsh-imagegen")'
+const workspaceHome = 'path.join(homedir(), ".dsh", "dsh-imagegen"'
+const knownHome = 'path.join(process.env.DSH_HOME?.trim() || path.join(homedir(), ".dsh"), "dsh-imagegen"'
 const imageBundle = readFileSync(imageLibEntry, 'utf8')
 const rewritten = imageBundle.split(workspaceHome).length - 1
-if (rewritten !== 3) {
+if (rewritten !== 2) {
   throw new Error(
-    `${imagePlugin.name}: expected 3 occurrences of ${workspaceHome} in lib/index.js (templates,`
-      + ` favorites, data folder), found ${String(rewritten)}; the upstream layout changed, so the`
+    `${imagePlugin.name}: expected 2 occurrences of ${workspaceHome} in lib/index.js (data folder`
+      + ` and legacy favorites), found ${String(rewritten)}; the upstream layout changed, so the`
       + ' rewrite that keeps its data inside $DSH_HOME has to be revisited',
   )
 }
@@ -933,7 +937,7 @@ console.log(
 // 仍 PASS (applied 3 / already 1 / failed 0), 真机 /api/dsh-mneme/list 回 200 {"items":[],"total":0}
 // **2026-12-09 升到 0.18.1** (18:30 轮, 本轮落实表无待办行): 四条补丁面照旧各命中一次,
 // 判据 `check-mneme-patches --from npm --version 0.18.1` → PASS (applied 3 / already 1 / failed 0)
-const mnemePlugin = { name: '@modusensus/dsh-mneme', version: '0.18.1' }
+const mnemePlugin = { name: '@modusensus/dsh-mneme', version: '0.18.2' }
 
 const mnemeStage = join(out, '.mneme-stage')
 mkdirSync(mnemeStage, { recursive: true })

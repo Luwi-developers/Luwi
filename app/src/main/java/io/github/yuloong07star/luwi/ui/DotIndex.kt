@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import io.github.yuloong07star.luwi.tool.PortalFace
+import io.github.yuloong07star.luwi.tool.IconTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.*
@@ -72,22 +73,30 @@ internal fun dotTitle(context: android.content.Context, key: String): String =
 @Composable
 internal fun DotPortrait(edge:Int, revision:Int=0) {
     val context=LocalContext.current
+    val portrait=remember(revision) { PortalFace.face(context) }
+    val custom=portrait.avatar.isNotBlank()
     val image by produceState<android.graphics.Bitmap?>(null,revision) {
         value=withContext(Dispatchers.IO) {
-            val name=PortalFace.face(context).avatar
-            if (name.isBlank()) {
-                context.assets.open("dot-maid.png").use { input ->
-                    android.graphics.BitmapFactory.decodeStream(input)?.let { sheet ->
-                        android.graphics.Bitmap.createBitmap(sheet, 10, 0, 320, 320)
-                    }
-                }
+            if (!custom) {
+                IconTheme.markTightBitmap(context, IconTheme.current(context), 512)
             } else android.graphics.BitmapFactory.decodeFile(
-                java.io.File(PortalFace.imageDirectory(context),name).absolutePath)
+                java.io.File(PortalFace.imageDirectory(context),portrait.avatar).absolutePath)
         }
     }
-    Box(Modifier.size(edge.dp).clip(CircleShape).background(Color(0xff151515)),contentAlignment=Alignment.Center) {
+    Box(
+        Modifier.size(edge.dp)
+            .clip(if (custom) CircleShape else RoundedCornerShape(0.dp))
+            .background(if (custom) Color(0xff151515) else Color.Transparent),
+        contentAlignment=Alignment.Center,
+    ) {
         val photo=image
-        if(photo!=null) Image(photo.asImageBitmap(),"助手头像",Modifier.fillMaxSize(),contentScale=androidx.compose.ui.layout.ContentScale.Crop)
+        if(photo!=null) Image(
+            photo.asImageBitmap(),
+            "助手头像",
+            Modifier.fillMaxSize(),
+            contentScale=if (custom) androidx.compose.ui.layout.ContentScale.Crop
+            else androidx.compose.ui.layout.ContentScale.Fit,
+        )
         else Matrix(face,Color.White,edge*3/4,edge*7/8,true)
     }
 }

@@ -75,6 +75,20 @@ internal object BallBox {
      */
     const val REPLY_LINES = 5
 
+    /**
+     * 回复区最高占可用屏高的比例
+     *
+     * 取消固定 5 行: 回复先随内容长高, 到安全上限后整段在上面的只读区里滚动, 不截字也不丢行
+     */
+    const val REPLY_MAX_HEIGHT_PERCENT = 42
+
+    /** 给当前屏高留出输入区和安全边距后, 回复区最多显示几行 (至少 6 行) */
+    fun replyLinesFor(screenHeightPx: Int, lineHeightPx: Float): Int {
+        if (screenHeightPx <= 0 || lineHeightPx <= 0f) return 8
+        val wanted = screenHeightPx * REPLY_MAX_HEIGHT_PERCENT / 100f
+        return (wanted / lineHeightPx).toInt().coerceAtLeast(6)
+    }
+
     /** 行距: 14 sp 的 1.35 倍, 七行加两个内边距正好是一块好按的框 */
     const val LINE_SPACING = 1.35f
 
@@ -343,7 +357,12 @@ internal class BoxView(context: Context, private val listener: Listener) : Frame
         // 几条回复于是糊成一行、只剩末尾那一截露在框里 (截图里那句"儿待着。 嗯。 嗯。")。这里显式解掉,
         // 再把多行与换行写回来 —— **`inputType` 必须留在最前面**, 它会把后面这几条又覆盖一遍
         setSingleLine(false)
-        maxLines = BallBox.REPLY_LINES
+        val linePx = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            TEXT_SP,
+            resources.displayMetrics,
+        ) * BallBox.LINE_SPACING
+        maxLines = BallBox.replyLinesFor(resources.displayMetrics.heightPixels, linePx)
         isFocusable = false
         isFocusableInTouchMode = false
         gravity = Gravity.TOP or Gravity.START
@@ -354,6 +373,8 @@ internal class BoxView(context: Context, private val listener: Listener) : Frame
         // [BallBox.REPLY_LINES] 行就只能看最后几行 —— 主人点名要的"滚动内容"因此先要它滚得动,
         // 滚动本身再由 [Listener.onScroll] 记成一次活动 (2026-10-06)
         movementMethod = ScrollingMovementMethod.getInstance()
+        isVerticalScrollBarEnabled = true
+        scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
         setOnScrollChangeListener { _, _, _, _, _ -> listener.onScroll() }
         // **双击 = 回应用** (2026-10-07 主人点名的口径): 这一块就是"agent 刚发回来的那条消息",
         // 双击它落到那条回复所在的那场对话。监听器挂在回复这一块上 (不是整块框): 输入框那一半
@@ -620,8 +641,41 @@ internal class BoxView(context: Context, private val listener: Listener) : Frame
         val line = text.trim()
         if (line.isEmpty()) return
         kept.add(line)
-        while (kept.size > MAX_REPLIES) kept.removeAt(0)
+        pruneReplies()
         render(line)
+    }
+
+    /**
+     * 同一轮回复的一段文字: 全部拼进同一个可滚动块, 不按条数挤掉这一轮的前文
+     *
+     * 新的一轮才开始新块; 旧文件没有 turn 时退回 [appendReply] 的老行为
+     */
+    fun appendReplyPart(turn: String, text: String) {
+        val line = text.trim()
+        if (line.isEmpty()) return
+        if (turn.isEmpty()) {
+            appendReply(line)
+            return
+        }
+        if (activeReplyTurn == turn && activeReplyIndex in kept.indices) {
+            kept[activeReplyIndex] = kept[activeReplyIndex] + "\n" + line
+        } else {
+            kept.clear()
+            kept.add(line)
+            activeReplyTurn = turn
+            activeReplyIndex = 0
+        }
+        render(kept[activeReplyIndex])
+    }
+
+    private fun pruneReplies() {
+        while (kept.size > MAX_REPLIES) {
+            val drop = if (activeReplyIndex == 0) 1 else 0
+            kept.removeAt(drop)
+            if (activeReplyIndex >= 0) {
+                activeReplyIndex = if (drop <= activeReplyIndex) activeReplyIndex - 1 else activeReplyIndex
+            }
+        }
     }
 
     /**
@@ -632,6 +686,8 @@ internal class BoxView(context: Context, private val listener: Listener) : Frame
      */
     fun clearReplies() {
         kept.clear()
+        activeReplyTurn = ""
+        activeReplyIndex = -1
         replies.setText("")
         replies.visibility = GONE
         divider.visibility = GONE
@@ -654,7 +710,7 @@ internal class BoxView(context: Context, private val listener: Listener) : Frame
         if (line.isEmpty()) return
         val marked = "$INFO_MARK $line"
         kept.add(marked)
-        while (kept.size > MAX_REPLIES) kept.removeAt(0)
+        pruneReplies()
         render(marked)
     }
 
@@ -668,7 +724,7 @@ internal class BoxView(context: Context, private val listener: Listener) : Frame
             kept[kept.size - 1] = marked
         } else {
             kept.add(marked)
-            while (kept.size > MAX_REPLIES) kept.removeAt(0)
+            pruneReplies()
         }
         render(marked)
     }
@@ -882,6 +938,8 @@ internal class BoxView(context: Context, private val listener: Listener) : Frame
     fun replyCount(): Int = kept.size
 
     private val kept = mutableListOf<String>()
+    private var activeReplyTurn = ""
+    private var activeReplyIndex = -1
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 

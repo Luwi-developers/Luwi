@@ -123,7 +123,8 @@ expect(preset.includes('# lw-preset:'), 'preset-luwi 缺少 `# lw-preset:` 版�
 // 2026-11-28: 「一个 turn 至少一条」被模型读成「每个 step 至少一条」—— step 1 说完, step 2 又补一句
 // (`lw/out` 每轮 2 行). 这条义务撤掉, 换成"说完就够"; 两条一起钉, 免得只删不加又回到"整轮不说话"
 expect(!preset.includes('至少一条'), 'persona 不该再要求「一个 turn 至少一条」: 模型会把每个 step 当一轮, 第二轮就多一句')
-expect(preset.includes('说完就够') && preset.includes('不算'), 'persona 第 13 条要写「说完就够 … 回执之后那一步不算新的一轮」')
+expect(preset.includes('必须逐字重复同一段文字') && preset.includes('单个换行连接'),
+  'persona 第 13 条要写「最终回复逐字重复 lw_say, 多条单个换行连接」')
 
 // ④ 工具表与 agent 逐行一致 (T7 2.8.2: 默认档只少了「计划模式」与「子代理」那两组 —— 那两组是
 //    给场层用的, 对话场里主人要的是「直接说、直接做」, 所以默认档不再摆计划与分身的入口;
@@ -190,4 +191,3 @@ if (failures.length > 0) {
 }
 console.log('check-presets: PASS')
 for (const one of notes) console.log(`  · ${one}`)
-

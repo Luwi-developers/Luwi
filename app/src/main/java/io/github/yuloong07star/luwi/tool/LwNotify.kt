@@ -139,7 +139,16 @@ internal object LwNotify {
      * @param body 通知正文 (她那句话)
      * @return 真的弹出去了没有: 没有通知许可 / 系统拒收都回 false, 调用方只记一行日志
      */
-    fun say(context: Context, session: String, seq: Int, at: Long, title: String, body: String): Boolean {
+    fun say(
+        context: Context,
+        session: String,
+        seq: Int,
+        at: Long,
+        title: String,
+        body: String,
+        turn: String = "",
+        alert: Boolean = true,
+    ): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
         if (!manager.areNotificationsEnabled()) {
             // 主人自己把 Luwi 的通知关掉是**有意的选择**, 所以这里不抛也不补别的东西, 只留一行读数
@@ -147,7 +156,7 @@ internal object LwNotify {
             return false
         }
         ensureSpeechChannel(context, manager)
-        val id = sayId(session, seq)
+        val id = if (turn.isNotEmpty()) sayTurnId(session, turn) else sayId(session, seq)
         val open = PendingIntent.getActivity(
             context,
             id,
@@ -171,6 +180,7 @@ internal object LwNotify {
             .setShowWhen(at > 0)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setGroup(SPEECH_GROUP)
+            .setOnlyAlertOnce(!alert)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .build()
         return try {
@@ -191,6 +201,10 @@ internal object LwNotify {
      */
     fun sayId(session: String, seq: Int): Int =
         0x4C570000 or ((session.hashCode() * 31 + seq) and 0x000FFFFF)
+
+    /** 同一场同一轮共用一条通知 id: 多条 lw_say 更新同一条正文, 不堆一屏 */
+    fun sayTurnId(session: String, turn: String): Int =
+        0x4C570000 or ((session.hashCode() * 31 + turn.hashCode()) and 0x000FFFFF)
 
     /**
      * 「她的话」那条渠道

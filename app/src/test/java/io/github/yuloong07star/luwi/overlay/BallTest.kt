@@ -1396,15 +1396,12 @@ class BallTest {
         assertEquals(7, BallBox.MAX_LINES)
     }
 
-    /**
-     * 回复那一块**2026-10-06 也追加两行: 3 → 5**
-     *
-     * 与输入框那两个数各管各的: 一个是"人写的" (`MAX_LINES = 7`), 一个是"agent 回复的"
-     * (`REPLY_LINES = 5`)
-     */
+    /** 回复区按屏高扩展, 不再固定停在 5 行; 小屏也至少留 6 行可读 */
     @Test
-    fun `回复区最多五行`() {
-        assertEquals(5, BallBox.REPLY_LINES)
+    fun `回复区随屏高扩展且至少六行`() {
+        assertTrue(BallBox.replyLinesFor(2400, 56f) > BallBox.REPLY_LINES)
+        assertEquals(6, BallBox.replyLinesFor(100, 56f))
+        assertEquals(8, BallBox.replyLinesFor(0, 0f))
     }
 
     /**
