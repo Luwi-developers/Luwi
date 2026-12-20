@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -72,6 +73,7 @@ import io.github.yuloong07star.luwi.R
 import io.github.yuloong07star.luwi.channel.AccessibilitySetting
 import io.github.yuloong07star.luwi.channel.ChannelSetting
 import io.github.yuloong07star.luwi.channel.Funnel
+import io.github.yuloong07star.luwi.channel.RecoveryRunner
 import io.github.yuloong07star.luwi.constants.UiSpacing
 import io.github.yuloong07star.luwi.scaffolds.InputDialog
 import io.github.yuloong07star.luwi.scaffolds.SuperTextField
@@ -477,6 +479,20 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
         PortalAccount.refresh()
         voiceSource = withContext(Dispatchers.IO) { VoiceSource.read(context) }
     }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                ChannelSetting.refresh()
+                AccessibilitySetting.refreshState()
+                WakeWordDownload.refresh(context)
+                SpeechModelDownload.refresh(context)
+                PortalAccount.refresh()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // 两个下载器的进度都是它们自己的 Compose 状态, 读一下就是订阅: 每收一块它们改一次 received,
     // 这一行跟着重画 —— 没有轮询, 也没有第二套网络层。present() 只在 phase 变的时候数一次文件,
@@ -548,7 +564,7 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
             bytes = wakeBytes,
         ),
         ReadyStep(
-            state = if (speechByAccount && !speechBusy) {
+            state = if (speechByAccount) {
                 ReadyState.DONE
             } else {
                 speechState(speechPhase, speechPresent)
@@ -597,6 +613,7 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
         }
     }
     val firstPending = flags.indexOfFirst { !it }.let { if (it < 0) flags.size else it }
+    val speechStep = rail.indexOf(ReadyRail.Slot(3))
     val done = firstPending
     val total = flags.size
     val missing = flags.count { !it }
@@ -646,10 +663,10 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
                 // download() 是同步阻塞的一趟网络, 不能落在画帧的线程上
                 withContext(Dispatchers.IO) {
                     runCatching { WakeWordDownload.download(context) }
-                    // 模型没下过时 keywords.txt 也还没写过: 补上缺省那张词表,
-                    // 否则"模型就绪"了而服务照样起不来 (设置页那一条同理)
-                    if (LwWakeWord.names(context).isEmpty()) {
-                        LwWakeWord.setWords(context, WakeWordWords.defaultText())
+                    // 只有模型真的齐了才补缺省词表: 下载失败时 download 会把 phase 置 FAILED,
+                    // 此时 tokens.txt 还不存在, 直接 setWords 会抛异常把主线程带崩
+                    if (WakeWordDownload.present(context) && LwWakeWord.names(context).isEmpty()) {
+                        runCatching { LwWakeWord.setWords(context, WakeWordWords.defaultText()) }
                     }
                 }
             }
@@ -733,9 +750,8 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
                 index = index,
                 done = permissionsDone,
                 last = true,
-                // 路没铺到这儿就点不开: 上面还有没办的, 不许跳过 (同一件事的第二个后果)
+                // 这一行只报状态, 不承担点击: 进入权限选择的入口在清单下方的独立选项里
                 reached = index <= firstPending,
-                onClick = onPermissions,
             )
         }
     }
@@ -752,18 +768,33 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
 
     // 没有"下一步"时整块不画 (四件都办完就是这样): 不该留一块空框
     if (next != null) {
-        ReadyActionRow(
-            next = next,
-            onAction = { action ->
-                when (action) {
-                    ReadyAction.Connect -> ChannelSetting.connect()
-                    ReadyAction.Accessibility -> AccessibilitySetting.set(true)
-                    // 下载 / 继续: 与行上那一下是同一条路
-                    ReadyAction.WakeDownload, ReadyAction.SpeechDownload -> startDownload(action)
-                    ReadyAction.None -> Unit
-                }
-            },
-        )
+        if (next.action == ReadyAction.SpeechDownload && speechBusy) {
+            SpeechDownloadControls(
+                paused = speechPhase == SpeechModelDownload.Phase.PAUSED,
+                onPause = { SpeechModelDownload.pause() },
+                onResume = { startDownload(ReadyAction.SpeechDownload) },
+                onCancel = { SpeechModelDownload.cancel(context) },
+            )
+        } else {
+            ReadyActionRow(
+                next = next,
+                onAction = { action ->
+                    when (action) {
+                        ReadyAction.Connect -> {
+                            if (!RecoveryRunner.openChannelApp(context)) ChannelSetting.connect()
+                        }
+                        ReadyAction.Accessibility -> {
+                            if (!RecoveryRunner.openAccessibilitySettings(context)) {
+                                Toast.makeText(context, R.string.ready_open_settings_failed, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        // 下载 / 继续: 与行上那一下是同一条路
+                        ReadyAction.WakeDownload, ReadyAction.SpeechDownload -> startDownload(action)
+                        ReadyAction.None -> Unit
+                    }
+                },
+            )
+        }
     }
 
     // 「下载语音输入模型」下面再加一颗 (2026-11-15 主人, 2.8.1 #4): 也可以直接用已登录 DeepSeek 账号的
@@ -771,12 +802,18 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
     //
     // 两档都画在同一个位置: 没选账号那条时它是「使用 DeepSeek 语音输入」; 选了以后它翻成「改用本地语音
     // 模型」, 于是这一步可来可回 —— 只给一次入口的话, 选错了就只能去设置页里找
-    if ((next?.action == ReadyAction.SpeechDownload && !speechBusy) || (speechByAccount && firstPending >= 4)) {
+    // 只在「语音模型」这一步显示切换入口, 不跟到权限选择或全部就绪里
+    if (firstPending == speechStep && speechPhase != SpeechModelDownload.Phase.DOWNLOADING) {
         val signedIn = PortalAccount.phase == AccountPhase.SIGNED_IN
         ReadyVoiceChoice(
             byAccount = speechByAccount,
             signedIn = signedIn,
             onUseAccount = {
+                if (SpeechModelDownload.phase == SpeechModelDownload.Phase.DOWNLOADING ||
+                    SpeechModelDownload.phase == SpeechModelDownload.Phase.PAUSED
+                ) {
+                    SpeechModelDownload.cancel(context)
+                }
                 scope.launch {
                     voiceSource = withContext(Dispatchers.IO) {
                         VoiceSource.choose(context, VoiceSource.DEEPSEEK)
@@ -798,8 +835,13 @@ private fun ReadyCardBody(permissionsDone: Boolean, onPermissions: () -> Unit, o
         )
     }
 
+    // 权限选择的入口独立放在清单下方: 已经走到权限这一步或全部就绪时都能再打开
+    if (firstPending >= 5) {
+        ReadyPermissionsOption(onClick = onPermissions)
+    }
+
     if (next?.action == ReadyAction.Connect) {
-        TextButton(text = "重新检测", onClick = { ChannelSetting.refresh() }, modifier = Modifier.fillMaxWidth())
+        TextButton(text = "重新检测", onClick = { ChannelSetting.reprobe() }, modifier = Modifier.fillMaxWidth())
     }
     // 修不好也得有个出口: 这一行点开就是八项读数 + 一个 "要不要发" 的岔路
     // (窗由 [ReadyCardDialog] 叠在上面, 不能在这张表里再开一个 Dialog)
@@ -1157,7 +1199,7 @@ private fun ReadyLinkRow(
     detail: String,
     index: Int,
     done: Boolean,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     last: Boolean = true,
     reached: Boolean = false,
@@ -1172,6 +1214,42 @@ private fun ReadyLinkRow(
         exit = onClick,
         modifier = modifier,
     )
+}
+
+/** 清单下方的独立入口选项: 打开权限选择弹窗, 不再让竖轨末行承担点击 */
+@Composable
+private fun ReadyPermissionsOption(onClick: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = UiSpacing.Medium)
+            .clip(shape)
+            .border(1.dp, colors.primary.copy(alpha = 0.28f), shape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = ActionHeight)
+                .padding(horizontal = UiSpacing.Large, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = stringResource(R.string.ready_permissions_open),
+                style = MiuixTheme.textStyles.body1,
+                color = colors.primary,
+            )
+            Text(
+                text = stringResource(R.string.ready_permissions_summary),
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.onSurfaceVariantSummary,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
 }
 
 
@@ -1391,6 +1469,51 @@ private fun ReadyActionRow(next: ReadyStep, onAction: (ReadyAction) -> Unit) {
                 )
             }
         }
+    }
+}
+
+/**
+ * 语音模型下载中的两个显式动作: 暂停 / 继续 + 取消
+ *
+ * 行内点击与暂停后的 × 仍然保留 (老手感), 但底部这一块把「下载中」与「已暂停」需要做的事说清楚,
+ * 尤其暂停后可以把已下的半截作废, 改选 DeepSeek 语音输入
+ */
+@Composable
+private fun SpeechDownloadControls(
+    paused: Boolean,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = UiSpacing.Large)
+                .clip(RoundedCornerShape(16.dp))
+                .background(colors.primary)
+                .clickable(role = Role.Button) {
+                    if (paused) onResume() else onPause()
+                }
+                .heightIn(min = ActionHeight),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(
+                    if (paused) R.string.ready_speech_resume else R.string.ready_speech_pause,
+                ),
+                style = MiuixTheme.textStyles.body1,
+                color = colors.onPrimary,
+            )
+        }
+        TextButton(
+            text = stringResource(R.string.ready_speech_cancel),
+            onClick = onCancel,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = UiSpacing.Small),
+        )
     }
 }
 

@@ -227,9 +227,24 @@ internal fun DotEntry(title:String, hint:String?=null, tag:String="", action:()-
 }
 
 @Composable
-internal fun DotStatus(title:String, detail:String) {
+internal fun DotStatus(title:String, detail:String, onClick:(()->Unit)?=null) {
     val c=top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-    Column(Modifier.padding(vertical=12.dp).fillMaxWidth().background(c.onBackground,RoundedCornerShape(20.dp)).padding(20.dp)) {
+    val shape=RoundedCornerShape(20.dp)
+    Column(
+        modifier = Modifier
+            .padding(vertical=12.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(c.onBackground)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role=androidx.compose.ui.semantics.Role.Button, onClick=onClick)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(20.dp),
+    ) {
         Label(title,c.background,20,true)
         if(detail.isNotBlank()) Label(detail,c.background,14)
     }

@@ -21,13 +21,13 @@
 | 域名 | 什么时候访问 | 传过去什么 | 怎么关掉 |
 |---|---|---|---|
 | `api.github.com` | 检查更新、拉技能索引、反馈里选「公开到仓库」时开 issue | 只是一个 GET；开 issue 时带你在对话框里写的内容 | 不检查更新、不点反馈 |
-| `github.com` | 下载唤醒词 / 语音模型 release（先试 `ghfast.top` 镜像，失败回退本体） | GET 文件，不带任何标识 | 不下载语音模型 |
+| `github.com` | 下载唤醒词 / 语音模型 release（先试 `gh-proxy.com` / `ghfast.top` 镜像，失败回退本体） | GET 文件，不带任何标识 | 不下载语音模型 |
 | `luwi.dpdns.org` | 官网登录、酒馆签到、朗读取临时令牌（`/api/edge-token`）、反馈投递（`/feedback`） | 登录令牌 / 朗读的那段文字 / 反馈正文 | 不登录、不用「朗读」、不点反馈 |
 | `hf-mirror.com`、`huggingface.co` | 下载语音识别与唤醒词模型 | GET 文件，不带任何标识 | 不下载模型（不使用语音） |
 | `api.open-meteo.com`、`geocoding-api.open-meteo.com` | 自动化的「天气」条件 | 城市名或经纬度 | 不做带天气条件的排期 |
 | `api.openai.com` | **只有**你自己在设置里填了 OpenAI 的 key，并用它来对话或朗读 | 你的请求正文 | 不填 OpenAI key（DeepSeek 走你自己的 key，直连服务商） |
 | `api.deepseek.com` | **只有**你选了「DeepSeek 官方语音」（朗读回答，`POST /v1/tools/tts`）或「DeepSeek 官方语音输入」（听你说话，`POST /v1/tools/asr`）这两档 | 朗读那段稿子，或**那一整段录音**（16 位 PCM wav，≤120 s 一片）；令牌由宿主带上，应用里没有它 | 换成系统 / 本地 / Edge 朗读，或把语音输入换回本地模型（设置 → 唤醒 → 语音输入） |
-| `fastly.jsdelivr.net`、`cdn.jsdelivr.net`、`gcore.jsdelivr.net`、`ghfast.top` | 插件索引、应用技能索引、语音模型 release 的镜像 | GET 文件 | 不装插件 / 不下载 |
+| `fastly.jsdelivr.net`、`cdn.jsdelivr.net`、`gcore.jsdelivr.net`、`gh-proxy.com`、`ghfast.top` | 插件索引、应用技能索引、语音模型 release 的镜像 | GET 文件 | 不装插件 / 不下载 |
 | `mirrors.aliyun.com` | 内置 Alpine 根文件系统（`lw_linux` 沙盒） | GET 文件 | 不用终端沙盒 |
 | `127.0.0.1` | 本机的 dsh 宿主与界面之间的通信 | 不出设备 | — |
 | 云端 OCR（默认关） | 只有你在设置里打开「云 OCR」，并且读的是**你自己用 `+` 从系统选择器挑过的那一份**图片 / PDF / Word / PPT / Excel 时，才走 `POST /v1/tools/ocr`（令牌由宿主带上，应用里没有它） | 那一份文件的原字节（图压成 JPEG，≤12 MB）；读屏（`lw_ocr`、连续帧、虚拟屏截图）**永远**不会走到这条路上；拖放进页面 / 页面自己读成 base64 落盘的那几份也不走到这条路上 | 关掉「云 OCR」（设置 → 特权通道 → OCR）；关了就是一次请求都不发 |

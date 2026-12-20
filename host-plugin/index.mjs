@@ -5695,9 +5695,10 @@ const WAKEWORD_RELEASE =
 
 /**
  * 镜像优先: 这台设备上 github.com 直连只回 302, 真正的字节在 objects.githubusercontent.com 那
- * 一跳上, 出不去; ghfast.top 前面挂一层实测 200, 而且逐字节对得上。两个都不是就把失败原样报出去
+ * 一跳上, 出不去. gh-proxy.com 实测 200 且逐字节对得上; ghfast.top 的 DNS 已失效, 只留作退路
  */
 const WAKEWORD_SOURCES = [
+  `https://gh-proxy.com/${WAKEWORD_RELEASE}`,
   `https://ghfast.top/${WAKEWORD_RELEASE}`,
   WAKEWORD_RELEASE,
 ]

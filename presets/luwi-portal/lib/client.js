@@ -191,6 +191,9 @@ window.__ModuleLoader__.load({
     var TERMINAL_BACK_HINT = '回到对话'
     /** 终端里点头像列几场 (主人: "只显示最近pc会话") */
     var TERMINAL_HISTORY_MAX = 20
+    /** 前台普通历史窗最多列这些场; 更多历史留给后台查询 */
+    var FOREGROUND_HISTORY_MAX = 20
+    var HISTORY_LIMIT_NOTE = '本窗口只显示前20场，更多历史请前往后台查询'
     /** 探一次对端最多等这么久 / 弹窗开着时多久再探一次 */
     var TERMINAL_PROBE_MS = 6000
     var TERMINAL_POLL_MS = 5000
@@ -1143,6 +1146,9 @@ window.__ModuleLoader__.load({
       '#lwp-history .lwp-history-new{appearance:none;border:0;border-radius:16px;padding:11px 14px;',
       'font:inherit;font-size:14px;font-weight:600;color:#fff;flex:none;',
       'background:var(--dsw-alias-button-info-fill,#3b82f6)}',
+      '#lwp-history .lwp-history-note{flex:none;font-size:11px;line-height:1.5;text-align:center;',
+      'color:#6b7280}',
+      '#lwp-history .lwp-history-note[hidden]{display:none}',
 
       /* 选工作区那一窗的样式已删 (2026-11-13): 门户里不再有需要人点的选工作区入口, 首启自动落进
        * `<工作区根>/Luwi` (见 landInDefaultWorkspace) */
@@ -1707,7 +1713,7 @@ window.__ModuleLoader__.load({
       '#lwp-root #lwp-history input[type="search"]{background:var(--paper);color:var(--ink);min-height:48px}',
       '#lwp-root #lwp-history .lwp-history-row{background:var(--paper);color:var(--ink);min-height:0;height:auto;flex:0 0 auto;overflow:visible}',
       '#lwp-root #lwp-history .lwp-history-row[data-current="on"]{background:var(--control);box-shadow:inset 3px 0 var(--ink)}',
-      '#lwp-root #lwp-history input::placeholder,#lwp-root #lwp-history .lwp-history-when,#lwp-root #lwp-history .lwp-history-empty{color:var(--tone);opacity:1}',
+      '#lwp-root #lwp-history input::placeholder,#lwp-root #lwp-history .lwp-history-when,#lwp-root #lwp-history .lwp-history-empty,#lwp-root #lwp-history .lwp-history-note{color:var(--tone);opacity:1}',
       '#lwp-root #lwp-history .lwp-history-new{background:#be1924;color:white;min-height:48px}',
       '#lwp-root #lwp-history .lwp-history-close{width:48px;height:48px}',
       '#lwp-root #lwp-menu button{min-height:48px;justify-content:center;overflow-wrap:anywhere}',
@@ -1850,13 +1856,6 @@ window.__ModuleLoader__.load({
        * 另走这一颗: 挂在 root 上, 抽屉与预览窗都盖不住, 2.4 s 自己收
        */
       var toastTimer = null
-      /**
-       * 探索面板现在写着哪一份读数 (`workKey`)
-       *
-       * 抽屉开着时每 3 s 那一拍 (`pollLedger`) 拿新的一份与它比: 盘上真的变了才重画, 于是「开始这一趟」
-       * 投出去之后那一行 `这一趟` 会自己变成「正在跑」, 不必再按一次刷新
-       */
-      var workShown = ''
       /** 正在开新对话: 连点只认第一次 */
       var navigating = false
       /** 用户刚从历史窗点进来的那一场: 发送不再自动新开 (他明确要接着这一场) */
@@ -4351,6 +4350,11 @@ window.__ModuleLoader__.load({
         return rows
       }
 
+      /** 前台普通历史窗那一份: 过滤排序后只留最近 FOREGROUND_HISTORY_MAX 场 */
+      function foregroundHistoryRows(snapshot, query, currentId, scope) {
+        return historyRows(snapshot, query, currentId, scope).slice(0, FOREGROUND_HISTORY_MAX)
+      }
+
       /** 列表里那一行 */
       function historyRow(node) {
         var row = h('button', 'lwp-history-row')
@@ -4376,7 +4380,8 @@ window.__ModuleLoader__.load({
         // 终端里只列电脑那几场 (最近的那些), 普通模式下把那些排除掉 (2026-11-21)
         var rows = terminalMode
           ? terminalRows(snapshot, historyQuery, sessionId, terminalRoot(), TERMINAL_HISTORY_MAX)
-          : historyRows(snapshot, historyQuery, sessionId, { mode: 'all', shadowRoot: terminalRoot() })
+          : foregroundHistoryRows(snapshot, historyQuery, sessionId, { mode: 'all', shadowRoot: terminalRoot() })
+        if (els.historyNote) els.historyNote.hidden = terminalMode
         els.historyList.textContent = ''
         if (rows.length === 0) {
           els.historyList.appendChild(h('div', 'lwp-history-empty', historyQuery.trim() === ''
@@ -7145,12 +7150,11 @@ window.__ModuleLoader__.load({
       function renderMenuDrawer() {
         els.drawer.appendChild(h('h3', null, '更多'))
         var menu = call('portalMenu')
-        // 固定顺序: 回到后台, 主动对话, 探索记录, 开发台, 自动任务, 快捷指令, 能力, 设置, 意见反馈
+        // 固定顺序: 回到后台, 检测所需依赖, 主动对话, 开发台, 自动任务, 快捷指令, 能力, 设置, 意见反馈
         if (Array.isArray(menu)) menu.forEach(function (item) {
-          if (item && item.id === 'portal') portalRow(item)
+          if (item && (item.id === 'portal' || item.id === 'ready')) portalRow(item)
         })
         drawerRow('主动对话', '', '›', false, true, function () { openDrawer('router') })
-        drawerRow('探索记录', '', '›', false, true, function () { openDrawer('work') })
         drawerRow('开发台', '', '›', false, true, function () { openDrawer('dev') })
         drawerRow('自动任务', '', '›', false, true, function () { dotDestination('dot-automation') })
         drawerRow('快捷指令', '', '›', false, true, function () { dotDestination('dot-quick') })
@@ -7786,7 +7790,6 @@ window.__ModuleLoader__.load({
           else if (drawer === 'router') renderRouterDrawer()
           else if (drawer === 'dev') renderDevDrawer()
           else if (drawer === 'devdl') renderDevDownloadDrawer()
-          else renderWorkDrawer()
         }
         if (els.moreButton) els.moreButton.setAttribute('data-on', drawer === '' ? 'off' : 'on')
       }
@@ -7803,6 +7806,27 @@ window.__ModuleLoader__.load({
           if (call('portalActivitySettings', focus) === null) showNote('请更新应用后重试', true)
         }
         return button
+      }
+
+      /**
+       * 主动对话面板里合并显示的探索记录
+       *
+       * 探索预设已经与主动对话并成一份 `agent` 预设, 门户不再单独留「探索记录」入口;
+       * 这里只消费宿主真实写出的任务 / 摘要 / 运行态, 空值不占行, 配置项不混进记录
+       */
+      function exploreRecordRows(explore) {
+        var data = explore || {}
+        var rows = []
+        var task = typeof data.nextTask === 'string' ? data.nextTask.trim() : ''
+        if (task !== '') {
+          var chars = Number(data.cardChars)
+          if (isFinite(chars) && chars > 0) task += ' (' + String(chars) + ' 字)'
+          rows.push({ label: '当前任务', value: task })
+        }
+        var last = Number(data.lastSummaryAt) || 0
+        if (last > 0) rows.push({ label: '上次摘要', value: stamp(last) })
+        if (data.running === true) rows.push({ label: '状态', value: '正在探索' })
+        return rows
       }
 
       function renderRouterDrawer() {
@@ -7833,12 +7857,20 @@ window.__ModuleLoader__.load({
           + '/' + String(Number(router.cap) || 0)))
         if (talkNote !== '') els.drawer.appendChild(kv('回执', talkNote))
 
+        var records = exploreRecordRows(data.explore)
+        if (records.length > 0) {
+          els.drawer.appendChild(h('h3', null, '探索记录'))
+          for (var r = 0; r < records.length; r++) {
+            els.drawer.appendChild(kv(records[r].label, records[r].value))
+          }
+        }
+
         // 2026-11-14 主人: "checks 改成检测项, 后面的数字只显示已有检测项即可" —— 那个 `/ 3`
         // 从来没当过闸 (宿主只按 12 截断库存), 摆在面板上只会被读成"还差三条", 所以整格去掉
         var checks = Array.isArray(router.checks) ? router.checks : []
         els.drawer.appendChild(h('h3', null, '检测项 (' + checks.length + ')'))
         if (checks.length === 0) {
-          els.drawer.appendChild(kv('内容', '探索还没交过检测项'))
+          els.drawer.appendChild(kv('内容', '还没有交过检测项'))
         }
         for (var i = 0; i < checks.length; i++) {
           var one = checks[i] || {}
@@ -7888,85 +7920,6 @@ window.__ModuleLoader__.load({
         actions.appendChild(toggle)
         // 第三颗挂在动作行最右 (主人 2026-11-13 点名的位置), 落判断层那一组
         actions.appendChild(settingsButton('router'))
-        els.drawer.appendChild(actions)
-      }
-
-      /**
-       * 探索面板那几行读数 (纯函数, 2.8.1 #12; 2026-11-21 二改)
-       *
-       * 之前这三行读的是 `explore.json` 里**从来没有**的键 (`nextTask` / `lastSummaryAt` / `schedule.time`),
-       * 于是面板永远写着「还没有排 / — / —」, 宿主写得再勤也不动。宿主现在报的是真的那几份: 任务卡
-       * (`lw/explore-card.md`) / 摘要目录里最新那份 / `explore-schedule.json` 的步数。行文只在这里拼一处,
-       * 判据脚本真跑这张真值表 (`tools/check-luwi-portal.mjs` 第十九节)
-       *
-       * **排期撤了之后没有「探索时刻」这一行**: `schedule` / `enabled` / `nextAt` 三个读数一并删掉,
-       * 换成一格步数 —— 那是判断层每场开场真的读的东西
-       */
-      function workReading(explore) {
-        var data = explore || {}
-        var task = typeof data.nextTask === 'string' ? data.nextTask.trim() : ''
-        var chars = Number(data.cardChars)
-        var next = task === '' ? '还没有排 (开场会自由探索)' : task
-        if (task !== '' && isFinite(chars) && chars > 0) next += ' (' + String(chars) + ' 字)'
-        // 摘要那一行用 `stamp` 而不是 `clock`: 上一次可能是前天的, 只写 HH:MM 会被读成今天
-        var last = Number(data.lastSummaryAt) > 0 ? stamp(data.lastSummaryAt) : '—'
-        var steps = Number(data.steps)
-        var budget = isFinite(steps) && steps > 0 ? '每场最多 ' + String(steps) + ' 步' : '—'
-        return {
-          next: next,
-          last: last,
-          budget: budget,
-          running: data.running === true ? '正在跑' : '没在跑',
-        }
-      }
-
-      /** 那几行拼成一把键: 抽屉开着时只有盘上真的变了才重画 (见 `pollLedger`) */
-      function workKey(explore) {
-        var reading = workReading(explore)
-        return [reading.next, reading.last, reading.budget, reading.running].join('\u0001')
-      }
-
-      function renderWorkDrawer() {
-        var explore = (status && status.explore) || {}
-        var reading = workReading(explore)
-        workShown = workKey(explore)
-        els.drawer.appendChild(h('h3', null, '探索'))
-        els.drawer.appendChild(kv('下一趟', reading.next))
-        els.drawer.appendChild(kv('上次摘要', reading.last))
-        els.drawer.appendChild(kv('每场步数', reading.budget))
-        els.drawer.appendChild(kv('这一趟', reading.running))
-        var actions = h('div', 'lwp-actions')
-        var start = h('button', null, '开始这一趟')
-        start.onclick = function () {
-          // 回执先落屏 (2.8.1 #12 主人: "点击开始这一趟和刷新没有反馈"): 投递与开那一场都在宿主
-          // 那一侧, 这一拍屏上什么都不变的话, 按下去与"没接上"分不开
-          var result = call('portalExplore')
-          if (result === null) {
-            toast('请更新应用后重试', true)
-            return
-          }
-          if (result.running === true) {
-            toast('已经有一场在跑, 这一下不另开', false)
-          } else if (result.queued === false) {
-            toast('这一下没投出去 (收件箱写不进去)', true)
-          } else {
-            toast('已投出去 (第 ' + String(result.seq || 0) + ' 行), 她这就开始')
-          }
-          setTimeout(refresh, 700)
-        }
-        actions.appendChild(start)
-        var again = h('button', null, '刷新')
-        again.onclick = function () {
-          var fresh = refresh()
-          if (fresh === null) {
-            toast('请更新应用后重试', true)
-            return
-          }
-          toast('已刷新 ' + clock(fresh.now))
-        }
-        actions.appendChild(again)
-        // 第三颗挂在「开始这一趟 / 刷新」右边, 落探索那一组
-        actions.appendChild(settingsButton('explore'))
         els.drawer.appendChild(actions)
       }
 
@@ -8984,9 +8937,6 @@ window.__ModuleLoader__.load({
         // 这一拍顺便兜一件事: FileObserver 漏了事件时把她说的话补读回来
         var wasThinking = phaseThinking()
         status = call('portalStatus')
-        // 探索面板开着时跟着盘上那几份文件走 (2.8.1 #12): 这一拍读到的那一份与屏上写着的不同就重画 ——
-        // 于是「开始这一趟」投出去之后 `这一趟` 会自己变成「正在跑」, 宿主改写了任务卡也会当场看见
-        if (drawer === 'work' && workKey(status && status.explore) !== workShown) renderDrawer()
         loadOut(false)
         if (phaseThinking() !== wasThinking) renderFlow()
         var ledger = call('portalSession')
@@ -10510,6 +10460,8 @@ window.__ModuleLoader__.load({
         els.historyNew.type = 'button'
         els.historyNew.onclick = function () { startFromHistory() }
         historyCard.appendChild(els.historyNew)
+        els.historyNote = h('div', 'lwp-history-note', HISTORY_LIMIT_NOTE)
+        historyCard.appendChild(els.historyNote)
         els.history.appendChild(historyCard)
         // 点遮罩关掉 (落在卡片里不算), 与预览窗同一条手感
         els.history.onclick = function (event) {

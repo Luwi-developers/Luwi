@@ -681,9 +681,10 @@ check('宿主那一支把收件箱里的步数透传给 startExplore', [
   /const stepLimit = exploreClamp\(options\?\.steps, EXPLORE_STEPS_RANGE, EXPLORE_STEPS_DEFAULT\)/u.test(section),
   /async function readExploreSchedule\(\)/u.test(section),
 ], [true, true, true, true])
-check('门户那颗「开始这一趟」也带步数 (两条路同一个预算)', [
-  portalBridge.includes('steps = ExploreSchedule.plan(context).steps'),
-], [true])
+check('门户手动开探索入口已删除 (只保留宿主收件箱那条路)', [
+  !portalBridge.includes('fun portalExplore('),
+  !portalBridge.includes('steps = ExploreSchedule.plan(context).steps'),
+], [true, true])
 // 2026-10-19 量到的: 收件箱那一行写着 5 / 10, 宿主开出来的是 30 / 60 —— 读那一行时对象是逐键构造的,
 // `voiceReadNew` 不加这两个键, 后面整条链再对也没用
 const voiceReadNew = host.slice(

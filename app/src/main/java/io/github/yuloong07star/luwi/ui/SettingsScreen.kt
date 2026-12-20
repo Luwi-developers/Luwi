@@ -604,8 +604,11 @@ fun SettingsScreen(section: String? = null) {
     }
     DotGroupPage(group) { page ->
     if (page < 0) {
-        DotIndex(goBack, menu, indexQuery, { indexQuery = it }) { next, focus ->
-            if(focus==null) group=next else openSetting(focus)
+        // 根 Scaffold 同时给右上角 OverlayIconDropdownMenu 提供挂载点, 否则首页的「更多」只有按压态
+        Scaffold(modifier = Modifier.fillMaxSize()) {
+            DotIndex(goBack, menu, indexQuery, { indexQuery = it }) { next, focus ->
+                if(focus==null) group=next else openSetting(focus)
+            }
         }
     } else {
         // 页面内的 lambda 捕获 composition 当次的组号；不要把 state 的 group 留到 LazyColumn/topBar 里读，
@@ -726,7 +729,14 @@ fun SettingsScreen(section: String? = null) {
                     collapsed = collapsed,
                     onToggle = toggleSection,
                 ) {
-                    SettingsPanel { ChannelItems() }
+                    SettingsPanel {
+                        ChannelItems(
+                            onCheckDependencies = {
+                                ChannelSetting.reprobe()
+                                readyOpen = true
+                            },
+                        )
+                    }
                 }
 
                 // 浮标 / 唤醒词 / 说话 三段的顺序 (2026-10-08 一起排的): 先"球在不在", 再"喊一声", 最后
@@ -1420,7 +1430,7 @@ private fun PortalNameDialog(current: String, onDismiss: () -> Unit, onSave: (St
  * 上时) → 允许自启动 (只跳转)
  */
 @Composable
-private fun ChannelItems() {
+private fun ChannelItems(onCheckDependencies: () -> Unit) {
     val context = LocalContext.current
     val state = ChannelSetting.state
     val routes = ChannelSetting.routes
@@ -1434,8 +1444,8 @@ private fun ChannelItems() {
         DotStatus(
             stringResource(if (state == null) R.string.dot_pending else if(connected) R.string.dot_online else R.string.dot_offline),
             if (connected) state?.backend.orEmpty() else if (state == null) "" else stringResource(R.string.ready_channel_off),
+            onClick = onCheckDependencies,
         )
-        if (!connected) RefreshRow()
         AccessibilityRows()
         ApprovalGateRow()
         DotEntry(dotTitle(context,"ocr")) { navigator.push(Screen.SettingDetail("ocr")) }
@@ -1447,7 +1457,6 @@ private fun ChannelItems() {
                 PlaceholderItems(stringResource(R.string.settings_channel_route,route.backend.label,stringResource(routeState(route))))
             }
             state?.error?.takeIf { it.isNotBlank() }?.let { PlaceholderItems(it) }
-            if (connected) RefreshRow()
         }
     }
 }
@@ -1504,49 +1513,6 @@ private fun KeepAliveRow() {
             whitelisted = BatteryWhitelist.ignored(context)
         },
     )
-}
-
-/**
- * 「刷新状态」那一颗按钮 (2.8.1 #30 改口径, 2026-11-19 主人定)
- *
- * 主人: "最好不用加这个用 root 的按钮, 而是在『允许…内容』上方加一个刷新状态按钮, 点击后确认 root 和
- * shizuku 的可用状态, 优先 shizuku" —— 于是原来那个「用 root 连接」开关整行撤掉: "要不要去问 root"
- * 这件事改由**点这一下**表态, 问完就收回, 不落盘 (见 [ChannelSetting.reprobe])
- *
- * 位置就是读数块与无障碍那一行之间: 读数在上、按钮居中、两条路各自的状态同时在上面那几行里看得见
- *
- * 上一次刷新里 root 被拒时, 按钮下面留一句去哪儿办 (那件事只能在 root 管理器里做) —— 这里不放开关,
- * 也就没必要把"被拒"藏进任何一行 Setting 的副标题里
- */
-@Composable
-private fun RefreshRow() {
-    val working = ChannelSetting.working
-    val refused = ChannelSetting.rootRefused
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Button(
-            onClick = { ChannelSetting.reprobe() },
-            enabled = !working,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = UiSpacing.Large, vertical = UiSpacing.Medium),
-        ) {
-            Text(
-                text = stringResource(
-                    if (working) R.string.settings_channel_refreshing else R.string.settings_channel_refresh,
-                ),
-            )
-        }
-        if (refused) {
-            Text(
-                text = stringResource(R.string.settings_channel_refresh_refused),
-                modifier = Modifier.padding(
-                    start = UiSpacing.Large,
-                    end = UiSpacing.Large,
-                    bottom = UiSpacing.Medium,
-                ),
-            )
-        }
-    }
 }
 
 /**

@@ -251,6 +251,9 @@ fun HostScreen(modifier: Modifier = Modifier) {
     var feedbackOpen by remember { mutableStateOf(false) }
     // 门户 / 球菜单那一行「开发」: 弹的是与设置页同一份 DevItems (2026-11-17)
     var devOpen by remember { mutableStateOf(false) }
+    // 前后台菜单那一行「检测所需依赖」: 与设置页同一个体检表 (2.8.2)
+    var readyOpen by remember { mutableStateOf(false) }
+    var readyDoctor by remember { mutableStateOf(false) }
     // 正在弹的那条虚拟屏错误, null 表示没有 (2.8.0 B2-c): 以前这里是一行常驻文字, 现在是一次性的
     var screenError by remember { mutableStateOf<String?>(null) }
 
@@ -308,6 +311,7 @@ fun HostScreen(modifier: Modifier = Modifier) {
             PortalAsk.Target.TAVERN -> navigator.push(Screen.TavernHome)
             PortalAsk.Target.FEEDBACK -> feedbackOpen = true
             PortalAsk.Target.DEV -> devOpen = true
+            PortalAsk.Target.READY -> readyOpen = true
             // 已经给过就直接回推一句 (页面不必再等一个弹窗); 没给才弹系统窗
             PortalAsk.Target.MIC -> {
                 val granted = ContextCompat.checkSelfPermission(
@@ -508,6 +512,7 @@ fun HostScreen(modifier: Modifier = Modifier) {
                     onTavern = { navigator.push(Screen.TavernHome) },
                     onFeedback = { feedbackOpen = true },
                     onDev = { devOpen = true },
+                    onCheckReady = { readyOpen = true },
                     windowHidden = windowHidden,
                     onToggleWindow = { setWindowHidden(!windowHidden) },
                     modifier = Modifier.padding(innerPadding),
@@ -537,6 +542,16 @@ fun HostScreen(modifier: Modifier = Modifier) {
             if (feedbackOpen) {
                 FeedbackDialog(onDismissRequest = { feedbackOpen = false })
             }
+            if (readyOpen) {
+                ReadyCardDialog(
+                    onDismiss = { readyOpen = false },
+                    onReport = {
+                        readyOpen = false
+                        readyDoctor = true
+                    },
+                )
+            }
+            if (readyDoctor) DoctorDialog(onDismissRequest = { readyDoctor = false })
             // 门户「更多」与球菜单那一行「开发」: 与设置页同一份 DevItems, 一个普通应用内弹窗
             if (devOpen) {
                 DevPanelDialog(onDismissRequest = { devOpen = false })
@@ -581,6 +596,7 @@ private fun MenuButton(
     onTavern: () -> Unit,
     onFeedback: () -> Unit,
     onDev: () -> Unit,
+    onCheckReady: () -> Unit,
     windowHidden: Boolean,
     onToggleWindow: () -> Unit,
     modifier: Modifier = Modifier,
@@ -601,6 +617,7 @@ private fun MenuButton(
             onTavern = onTavern,
             onFeedback = onFeedback,
             onDev = onDev,
+            onCheckReady = onCheckReady,
             windowHidden = windowHidden,
             onToggleWindow = onToggleWindow,
         ),
@@ -785,6 +802,7 @@ private fun FloatingBall(
     onTavern: () -> Unit,
     onFeedback: () -> Unit,
     onDev: () -> Unit,
+    onCheckReady: () -> Unit,
     windowHidden: Boolean,
     onToggleWindow: () -> Unit,
     modifier: Modifier = Modifier,
@@ -904,6 +922,7 @@ private fun FloatingBall(
                 onTavern = onTavern,
                 onFeedback = onFeedback,
                 onDev = onDev,
+                onCheckReady = onCheckReady,
                 windowHidden = windowHidden,
                 onToggleWindow = onToggleWindow,
                 // 球的底由外面这层给, 菜单按钮自己就不用再画一层
@@ -931,6 +950,7 @@ private fun mainMenu(
     onTavern: () -> Unit,
     onFeedback: () -> Unit,
     onDev: () -> Unit,
+    onCheckReady: () -> Unit,
     windowHidden: Boolean,
     onToggleWindow: () -> Unit,
 ): List<DropdownEntry> {
@@ -953,6 +973,10 @@ private fun mainMenu(
     )
     // 「Luwi反馈」: 与设置页 ⋮ 里那一条是同一个窗, 只是把入口也摆到球菜单 (2026-10-29 主人)
     val feedbackLabel = stringResource(R.string.settings_menu_feedback)
+    val readyItem = DropdownItem(
+        text = stringResource(R.string.ready_check),
+        onClick = onCheckReady,
+    )
     // 后台（门户没开）时「回到前台」排到虚拟屏上方；回到后台仍留在原位置
     val portalToggleItem = DropdownItem(
         text = if (PortalState.open) "回到后台" else "回到前台",
@@ -984,6 +1008,7 @@ private fun mainMenu(
         DropdownEntry(
             items = listOfNotNull(
                 if (!PortalState.open) portalToggleItem else null,
+                if (!PortalState.open) readyItem else null,
                 DropdownItem(
                     // 2026-11-24 (2.8.1 #52): 头顶那一行带块数, 名字那几行按屏数走 (与门户抽屉
                     // 同一份 `ScreenMenu`: 排法 / 文案 / 点下去办什么都在那儿)
@@ -1071,6 +1096,7 @@ private fun mainMenu(
                 },
                 // 门户已经开着时「回到后台」留在原位置
                 if (PortalState.open) portalToggleItem else null,
+                if (PortalState.open) readyItem else null,
                 // 反馈: 与设置页 ⋮ 第一条同一个对话框 (2026-10-29)
                 DropdownItem(
                     text = feedbackLabel,

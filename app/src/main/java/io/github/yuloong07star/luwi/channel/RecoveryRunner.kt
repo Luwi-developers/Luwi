@@ -76,11 +76,12 @@ internal object RecoveryRunner {
      *
      * 与设置页那个 [accessibilitySettingsIntent] 是同一条 intent, 这里是它唯一还需要跨包用的地方
      */
-    fun openAccessibilitySettings(context: Context) {
+    fun openAccessibilitySettings(context: Context): Boolean {
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+        return runCatching { context.startActivity(intent) }
             .onFailure { Log.w(TAG, "could not open the accessibility settings", it) }
+            .isSuccess
     }
 
     /**
