@@ -173,6 +173,10 @@ internal object PortalMenu {
                 title = if (PortalState.open) "回到后台" else "回到前台",
             ),
             Item(
+                id = "ready",
+                title = context.getString(R.string.ready_check),
+            ),
+            Item(
                 id = "feedback",
                 title = "意见反馈",
             ),
@@ -222,6 +226,7 @@ internal object PortalMenu {
             "dot-sync" -> PortalAsk.ask(PortalAsk.Target.PAIRING)
             "dot-channel" -> PortalAsk.ask(PortalAsk.Target.CHANNEL)
             "settings" -> PortalAsk.ask(PortalAsk.Target.SETTINGS)
+            "ready" -> PortalAsk.ask(PortalAsk.Target.READY)
             // 2026-11-24 (2.8.1 #52): 屏那几行按 displayId 点名 —— 释放只掉那一块, 选中只换预览
             else -> {
                 val released = ScreenMenu.displayIdOf(id, ScreenMenu.RELEASE)

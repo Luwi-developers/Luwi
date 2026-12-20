@@ -220,22 +220,22 @@ check(
 )
 
 check(
-  '设置页: 刷新按钮调 reprobe, 且那一行排在「允许 DSH 通过无障碍服务读取屏幕内容」那段之前',
+  '特权通道页: 刷新按钮已撤, 点上方状态卡触发 reprobe 并弹检测窗口',
   (() => {
-    // 比的是 ChannelItems 里那两行调用的先后 (RefreshRow 的定义在文件下方, 拿它比行号会反)
-    const refresh = screen.indexOf('\n        RefreshRow()')
+    const card = screen.indexOf('onClick = onCheckDependencies')
     const access = screen.indexOf('\n        AccessibilityRows()')
     return [
       screen.includes('ChannelSetting.reprobe()'),
-      refresh > 0,
+      screen.includes('readyOpen = true'),
+      card > 0,
       access > 0,
-      refresh > 0 && access > 0 && refresh < access,
+      card > 0 && access > 0 && card < access,
       !screen.includes('setRootOptedIn'),
-      screen.includes('R.string.settings_channel_refresh'),
-      screen.includes('R.string.settings_channel_refreshing'),
+      !screen.includes('RefreshRow('),
+      !screen.includes('R.string.settings_channel_refresh'),
     ]
   })(),
-  [true, true, true, true, true, true, true],
+  [true, true, true, true, true, true, true, true],
 )
 
 check(

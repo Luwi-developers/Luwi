@@ -173,6 +173,14 @@ check(
   [true, true, true],
 )
 check(
+  '唤醒模型下载失败时不会拿缺失的符号表补词表而崩溃',
+  [
+    card.includes('if (WakeWordDownload.present(context) && LwWakeWord.names(context).isEmpty())'),
+    card.includes('runCatching { LwWakeWord.setWords(context, WakeWordWords.defaultText()) }'),
+  ],
+  [true, true],
+)
+check(
   '没有自带 http 客户端 / 第二份文件表',
   [
     /okhttp3|OkHttpClient|HttpURLConnection|java\.net|Retrofit|URL\(/u.test(code),
@@ -439,7 +447,8 @@ check(
   '六段进度仅显示待办步骤 + 没铺到不许点 + 没完成有红横杠 (2026-11-15)',
   [
     card.includes('if (index != firstPending) return@forEachIndexed') && card.includes('repeat(total)') && card.includes('last = true,'),
-    /last = true,\s*\n\s*\/\/ 路没铺到这儿就点不开/u.test(card),
+    card.includes('private fun ReadyPermissionsOption(onClick: () -> Unit)')
+      && card.includes('ReadyPermissionsOption(onClick = onPermissions)'),
     card.includes('last: Boolean = true,'),
     card.includes('if (exit == null || !open)'),
     card.includes('val open = reached'),
@@ -621,11 +630,11 @@ check(
     })(),
     // ② 语音那件两档
     card.includes('val speechByAccount = voiceSource == VoiceSource.DEEPSEEK'),
-    /state = if \(speechByAccount && !speechBusy\) \{[\s\S]{0,120}?ReadyState\.DONE/u.test(card),
+    /state = if \(speechByAccount\) \{[\s\S]{0,120}?ReadyState\.DONE/u.test(card),
     card.includes('stringResource(R.string.ready_speech_account)'),
     // ③ 那颗副按钮
     card.includes('private fun ReadyVoiceChoice('),
-    card.includes('next?.action == ReadyAction.SpeechDownload && !speechBusy) || (speechByAccount && firstPending >= 4)'),
+    card.includes('if (firstPending == speechStep && speechPhase != SpeechModelDownload.Phase.DOWNLOADING) {'),
     card.includes('R.string.ready_voice_account'),
     card.includes('R.string.ready_voice_local'),
     card.includes('VoiceSource.choose(context, VoiceSource.DEEPSEEK)'),
@@ -647,6 +656,24 @@ check(
       && hostPlugin.includes('voiceSourceChoice() === SPEECH_ENGINE_DEEPSEEK'),
   ],
   Array(18).fill(true),
+)
+check(
+  '语音模型下载可暂停 / 取消, 暂停时露出 DeepSeek 语音输入选项',
+  [
+    card.includes('if (next.action == ReadyAction.SpeechDownload && speechBusy)'),
+    card.includes('private fun SpeechDownloadControls('),
+    card.includes('onPause = { SpeechModelDownload.pause() }'),
+    card.includes('onResume = { startDownload(ReadyAction.SpeechDownload) }'),
+    card.includes('onCancel = { SpeechModelDownload.cancel(context) }'),
+    card.includes('R.string.ready_speech_pause'),
+    card.includes('R.string.ready_speech_resume'),
+    card.includes('R.string.ready_speech_cancel'),
+    card.includes('speechPhase != SpeechModelDownload.Phase.DOWNLOADING'),
+    card.includes('SpeechModelDownload.cancel(context)\n                }\n                scope.launch'),
+    ['ready_speech_pause', 'ready_speech_resume', 'ready_speech_cancel']
+      .every((key) => enKeys.includes(key) && zhKeys.includes(key)),
+  ],
+  Array(11).fill(true),
 )
 
 console.log(failures === 0 ? `\n${checks} / ${checks} 条通过` : `\n${failures} / ${checks} 条判据不过`)

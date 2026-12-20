@@ -30,7 +30,6 @@ import io.github.yuloong07star.luwi.tool.RouterChecks
 import io.github.yuloong07star.luwi.tool.RouterTick
 import io.github.yuloong07star.luwi.tool.SimSetting
 import io.github.yuloong07star.luwi.tool.SpeakSettings
-import io.github.yuloong07star.luwi.voice.VoiceInbox
 import io.github.yuloong07star.luwi.workspace.Workspace
 import org.json.JSONArray
 import org.json.JSONObject
@@ -637,45 +636,6 @@ internal class PortalBridge(private val context: Context) {
     fun portalDevPick(id: String): String = PortalDev.pick(context, id.trim())
 
     /**
-     * 开始这一趟探索: 投一行 `source:"explore"`, 正文就是那张任务卡 (`lw/explore-card.md`)
-     *
-     * 2.8.1 #12: 这一行原来读 `explore.json` 的 `nextTask` —— 宿主从来不写那个键, 于是点「开始这一趟」
-     * 投的永远是兜底那句 `接着上一趟看看`, 与面板上写着的那张卡不是同一件事。卡只有一张, 判断层那条路
-     * 读的也是它 (宿主 `readExploreTask` 是同一个正文), 这里改读同一份
-     *
-     * 已经在跑的那一场不再投 (宿主 `startExplore` 里那道 "已经有活着的就拒" 的同一个判据): 投进去只会被
-     * 它拒掉, 而页面上那句 toast 要说的正是"已经有一场在跑", 所以这里先把 `running` 报回去
-     */
-    @JavascriptInterface
-    fun portalExplore(): String {
-        val card = ExploreTask.read(context)
-        val task = card.ifEmpty { DEFAULT_EXPLORE_TEXT }
-        if (ExploreTask.running(context) != null) {
-            return JSONObject().apply {
-                put("queued", false)
-                put("running", true)
-                put("seq", 0L)
-                put("task", "")
-            }.toString()
-        }
-        val seq = runCatching {
-            VoiceInbox.append(
-                context,
-                task,
-                source = VoiceInbox.SOURCE_EXPLORE,
-                // 与判断层那条同一个预算 (2026-11-21): 手动这一下不传步数就落宿主的 60 缺省, 两条路会不一致
-                steps = ExploreSchedule.plan(context).steps,
-            )
-        }.getOrNull()
-        return JSONObject().apply {
-            put("queued", seq != null)
-            put("running", false)
-            put("seq", seq ?: 0L)
-            put("task", task)
-        }.toString()
-    }
-
-    /**
      * 门户那颗「按住 说话」(2026-11-20 主人: "长按输入框使用语音输入")
      *
      * 四个动作挤在一条方法上 (桥上"一个方法一段 JSON"的规矩):
@@ -1193,7 +1153,6 @@ internal class PortalBridge(private val context: Context) {
         /** 唤醒那一行的正文: 宿主只看 source, 正文只是给人看的读数 */
 
         /** 任务卡是空的时候「开始这一趟」投的兜底正文 (空正文会被收件箱拒掉) */
-        const val DEFAULT_EXPLORE_TEXT = "接着上一趟看看"
 
         /** 那一张脸的日志 tag (与 HostScreen 的 WEB_TAG 同一族) */
         const val LOOK_TAG = "DshWebView"

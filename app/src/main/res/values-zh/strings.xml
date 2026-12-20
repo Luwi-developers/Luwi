@@ -174,15 +174,13 @@
     <string name="settings_channel_state_stopped">未运行</string>
     <string name="settings_channel_connect">连接</string>
     <string name="settings_channel_connecting">连接中...</string>
-    <string name="settings_channel_refresh">重新检测</string>
-    <string name="settings_channel_refreshing">正在检测…</string>
-    <string name="settings_channel_refresh_refused">Root 授权被拒绝。请在权限管理器中允许 Luwi 后重新检测。</string>
     <string name="ready_title">开始使用</string>
     <string name="ready_remaining">还差 %1$d 步</string>
     <string name="ready_complete">全部就绪</string>
-    <string name="ready_check">检查所需依赖</string>
+    <string name="ready_check">检测所需依赖</string>
     <string name="ready_check_summary">查看权限和运行环境</string>
     <string name="ready_permissions">选择权限</string>
+    <string name="ready_permissions_open">打开权限选择</string>
     <string name="ready_permissions_summary">按需授权，稍后可在设置中更改</string>
     <string name="ready_permissions_close">完成</string>
     <string name="ready_not_yet">还没到这一步</string>
@@ -228,11 +226,15 @@
     <string name="ready_model_failed">下载失败：%1$s</string>
     <string name="ready_mb">%1$s MB</string>
     <string name="ready_percent">%1$d%%</string>
-    <string name="ready_action_connect">继续</string>
+    <string name="ready_action_connect">打开 Shizuku</string>
     <string name="ready_action_accessibility">打开无障碍</string>
+    <string name="ready_open_settings_failed">没有可打开的系统设置页</string>
     <string name="ready_action_download">下载 %1$s</string>
     <string name="ready_action_retry">重新下载 %1$s</string>
     <string name="ready_action_running">正在下载 %1$d%%</string>
+    <string name="ready_speech_pause">暂停下载</string>
+    <string name="ready_speech_resume">继续下载</string>
+    <string name="ready_speech_cancel">取消下载</string>
     <string name="ready_speech_account">使用 DeepSeek 语音输入，无需下载模型</string>
     <string name="ready_voice_account">使用 DeepSeek 语音输入</string>
     <string name="ready_voice_account_summary">通过已登录的账号转写语音</string>
@@ -1386,4 +1388,3 @@
     <string name="dot_need_location">▲ 请检查定位服务和权限</string>
     <string name="dot_monitor_count">关联 %1$d 个任务</string>
 </resources>
-

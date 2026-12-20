@@ -124,9 +124,11 @@ const wakeRelease = kotlinConst(wake, 'RELEASE')
 const hostWakeRelease = /const WAKEWORD_RELEASE =\s*\n\s*'([^']+)'/.exec(host)?.[1]
 check('唤醒词模型的自有 Release 与镜像两侧一致', [
   wakeRelease === hostWakeRelease,
+  wake.includes('https://gh-proxy.com/$RELEASE'),
+  host.includes('https://gh-proxy.com/${WAKEWORD_RELEASE}'),
   wake.includes('https://ghfast.top/$RELEASE'),
   host.includes('https://ghfast.top/${WAKEWORD_RELEASE}'),
-], [true, true, true])
+], [true, true, true, true, true])
 
 /* ── 首启引导那一条链 ─────────────────────────────────────────────────── */
 

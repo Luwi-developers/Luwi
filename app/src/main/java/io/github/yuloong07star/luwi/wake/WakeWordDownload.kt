@@ -51,7 +51,17 @@ internal object WakeWordDownload {
     private const val RELEASE =
         "https://github.com/yuloong07-star/Luwi/releases/download/models-kws-2024-01-01"
 
-    private val SOURCES = listOf("https://ghfast.top/$RELEASE", RELEASE)
+    /**
+     * gh-proxy.com 在前面, ghfast.top 留着当退路
+     *
+     * 2026-12-20 真机实测: ghfast.top 的 DNS 已解析不出来, github.com 直连超时;
+     * gh-proxy.com 能拿到同一份 Release 文件, 字节数与 sha256 都对得上
+     */
+    private val SOURCES = listOf(
+        "https://gh-proxy.com/$RELEASE",
+        "https://ghfast.top/$RELEASE",
+        RELEASE,
+    )
 
     /** 这一趟总共要收多少字节, 进度按它算 (已经在对的文件不计进去) */
     private var pending: Long = 0

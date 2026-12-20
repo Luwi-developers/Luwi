@@ -558,9 +558,10 @@ if (!client.includes("'lwp-tab', '判断层'") && !client.includes("'lwp-tab', '
 }
 // 菜单那两行与点进去的面板标题同口径: 点进去前后看到的是同一个词
 expect('client.js', client, "drawerRow('主动对话', ''")
-expect('client.js', client, "drawerRow('探索记录', ''")
+expectSame('client.js: 独立探索记录行已删除', /drawerRow\('探索记录'/u.test(client), false)
 expect('client.js', client, "h('h3', null, '主动对话')")
-expect('client.js', client, "h('h3', null, '探索')")
+expect('client.js', client, "h('h3', null, '探索记录')")
+expectSame('client.js: 独立探索抽屉已删除', client.includes('function renderWorkDrawer'), false)
 expect('client.js', client, 'id = \'lwp-more-btn\'')
 // 头栏那颗「历史」胶囊 2026-11-19 撤了: 入口并进左边那颗头像 (见 §二十三)
 if (!client.includes('lwp-history-btn') && !client.includes("'lwp-tab', '历史'")) {
@@ -581,6 +582,9 @@ expect('client.js', client, 'function openHistory')
 expect('client.js', client, 'function pickHistory')
 expect('client.js', client, 'historyUnsub')
 expect('client.js', client, "if (!switchTo(id, 'history'))")
+expect('client.js 前台上限常量', client, 'var FOREGROUND_HISTORY_MAX = 20')
+expect('client.js 前台历史截断', client, 'function foregroundHistoryRows')
+expect('client.js 历史底部提示逐字', client, '本窗口只显示前20场，更多历史请前往后台查询')
 
 // 身份: 头像与昵称从头栏一路到空态, 且**只用 textContent** (昵称是用户输入, 不许拼 HTML)
 expect('client.js', client, 'function applyIdentity')
@@ -676,6 +680,37 @@ if (historySource === '') {
     notes.push('ok   historyRows: 没有 displayTitle 时回退成「新对话」')
   } else {
     failures.push('historyRows: 没有标题时没回退')
+  }
+  const cappedSource = takeFunction('foregroundHistoryRows')
+  if (cappedSource === '') {
+    failures.push('client.js: 抽不出 foregroundHistoryRows (前台上限)')
+  } else {
+    const foregroundHistoryRows = new Function(
+      'historyRows', 'FOREGROUND_HISTORY_MAX', `${cappedSource}\nreturn foregroundHistoryRows`,
+    )(historyRows, 20)
+    const many = { byId: {} }
+    for (let i = 0; i < 25; i += 1) {
+      many.byId[`s_${String(i).padStart(2, '0')}`] = {
+        id: `s_${String(i).padStart(2, '0')}`,
+        displayTitle: `第 ${i} 场`,
+        updatedAt: 1000 + i,
+        blank: false,
+      }
+    }
+    const capped = foregroundHistoryRows(many, '', 's_00')
+    const cappedIds = capped.map((row) => row.id)
+    const expectIds = ['s_00', ...Array.from({ length: 19 }, (_, i) => `s_${String(24 - i).padStart(2, '0')}`)]
+    const cases = [
+      ['25 场只留前 20 场', capped.length === 20],
+      ['当前场置顶且其后是最新 19 场', JSON.stringify(cappedIds) === JSON.stringify(expectIds)],
+      ['搜索命中后仍截前 20', foregroundHistoryRows(many, '第', 's_00').length === 20],
+    ]
+    const broken = cases.filter((one) => one[1] !== true).map((one) => one[0])
+    if (broken.length === 0) {
+      notes.push('ok   foregroundHistoryRows: 当前置顶后只显示前 20 场, 搜索同样受限')
+    } else {
+      failures.push(`foregroundHistoryRows 判错了: ${broken.join(' / ')}`)
+    }
   }
 }
 
@@ -2029,7 +2064,6 @@ if (client.includes(retiredWord)) {
 
 const settingsSource = takeFunction('settingsButton')
 const routerDrawerSource = takeFunction('renderRouterDrawer')
-const workDrawerSource = takeFunction('renderWorkDrawer')
 
 if (settingsSource === '') failures.push('client.js: 抽不出 settingsButton')
 else {
@@ -2115,11 +2149,8 @@ if (routerDrawerSource === '') failures.push('client.js: 抽不出 renderRouterD
 else {
   expectOrder('主动对话面板: 设置 在开关的右侧', routerDrawerSource, 'actions.appendChild(toggle)', "settingsButton('router')")
   expectOrder('主动对话面板: 设置 挂在动作行里', routerDrawerSource, "settingsButton('router')", 'els.drawer.appendChild(actions)')
-}
-if (workDrawerSource === '') failures.push('client.js: 抽不出 renderWorkDrawer')
-else {
-  expectOrder('探索面板: 设置 在刷新 的右侧', workDrawerSource, 'actions.appendChild(again)', "settingsButton('explore')")
-  expectOrder('探索面板: 设置 挂在动作行里', workDrawerSource, "settingsButton('explore')", 'els.drawer.appendChild(actions)')
+  expectOrder('主动对话面板: 探索记录并入在主读数之后', routerDrawerSource, "kv('今天开口'", 'exploreRecordRows(data.explore)')
+  expectSame('主动对话面板: 不再有探索设置按钮', routerDrawerSource.includes("settingsButton('explore')"), false)
 }
 
 // 关窗之后面板得收一次最新读数 —— 弹窗是独立 Window, WebView 那一层不会自己重绘
@@ -2248,7 +2279,14 @@ if (panelSignatureSource === '') {
   failures.push('client.js: screenPanelSignature 漏了 title 或 enabled —— 那一行改名 / 置灰时抽屉不会重画')
 }
 expect('client.js', client, "drawerRow('主动对话'")
-expect('client.js', client, "drawerRow('探索记录'")
+expectSame('client.js: 更多菜单无独立探索记录行', /drawerRow\('探索记录'/u.test(client), false)
+expect('client.js: 检测所需依赖紧跟回到后台', client, "item.id === 'portal' || item.id === 'ready'")
+expect('client.js: 主动对话仍排在检测所需依赖之后', client, "drawerRow('主动对话'")
+expect('PortalMenu.kt ready 项', portalMenu, 'id = "ready"')
+expect('PortalMenu.kt ready 走 PortalAsk', portalMenu, 'PortalAsk.Target.READY')
+expect('PortalAsk.kt 带 READY', portalAsk, 'READY')
+expect('HostScreen.kt 消费 READY', hostScreen, 'PortalAsk.Target.READY -> readyOpen = true')
+expect('HostScreen.kt 弹检测窗口', hostScreen, 'ReadyCardDialog(')
 // 2026-11-17 主人: 探索下面多一行「开发」, 点进去是原生开发面板
 expect('client.js', client, "drawerRow('开发台'")
 expect('client.js', client, "openDrawer('dev')")
@@ -2335,7 +2373,7 @@ expect('设置页那几处写入点共用同一问', settingsScreen, 'RestartHos
 expect('回到后台走页面那条入口', portalMenu, 'window.__LUWI_PORTAL__')
 expect('PortalBridge.kt', portalBridge, 'fun portalMenu(): String')
 expect('PortalBridge.kt', portalBridge, 'fun portalMenuPick(id: String): String')
-expect('PortalAsk.kt', portalAsk, 'enum class Target { SETTINGS, AVATAR, WAKE_SETTINGS, VIDEO_SETTINGS, AUTOMATION, QUICK, PLUGINS, SKILLS, LINUX, PAIRING, CHANNEL, TAVERN, FEEDBACK, DEV, DEV_NEW, DEV_IMPORT, MIC, PAIR, PC_INSTALL }')
+expect('PortalAsk.kt', portalAsk, 'enum class Target { SETTINGS, AVATAR, WAKE_SETTINGS, VIDEO_SETTINGS, AUTOMATION, QUICK, PLUGINS, SKILLS, LINUX, PAIRING, CHANNEL, TAVERN, FEEDBACK, DEV, DEV_NEW, DEV_IMPORT, MIC, PAIR, PC_INSTALL, READY }')
 expect('PortalAsk.kt', portalAsk, 'val pending = mutableStateOf<Target?>(null)')
 expect('前台浮球让位', hostScreen, 'if (!PortalState.open) {')
 expect('小窗那一格挪到进程里', hostScreen, 'ScreenWindow.hidden')
@@ -2495,9 +2533,10 @@ if (portalBridge.includes('put("schedule"') || portalBridge.includes('proactive-
 }
 expect('PortalBridge.kt 探索读数带 running', portalBridge, 'put("running", ExploreTask.running(context) != null)')
 expect('PortalBridge.kt 摘要取目录里最新那份', portalBridge, 'lwFile("explore").listFiles()')
-expect('PortalBridge.kt 开始这一趟投那张卡', portalBridge, 'val task = card.ifEmpty { DEFAULT_EXPLORE_TEXT }')
-expect('PortalBridge.kt 开始这一趟带步数', portalBridge, 'steps = ExploreSchedule.plan(context).steps')
-expect('PortalBridge.kt 已经在跑就不投', portalBridge, 'if (ExploreTask.running(context) != null) {')
+expectSame('PortalBridge.kt 手动开始探索桥已删除', portalBridge.includes('fun portalExplore('), false)
+expectSame('client.js 手动开始探索调用已删除', client.includes("call('portalExplore')"), false)
+expectSame('client.js 独立探索面板已删除', client.includes('function renderWorkDrawer'), false)
+expectSame('client.js 独立探索行已删除', /drawerRow\('探索记录'/u.test(client), false)
 if (portalBridge.includes('explore.optString("nextTask")')) {
   failures.push('PortalBridge.kt: 还在读 explore.json 的 nextTask (宿主从不写那个键, 面板因此永远空)')
 } else {
@@ -2506,13 +2545,6 @@ if (portalBridge.includes('explore.optString("nextTask")')) {
 
 expect('client.js 提示那颗挂在 root 上', client, "els.toast.id = 'lwp-toast'")
 expect('client.js 提示的样式', client, '#lwp-toast{position:absolute')
-expect('client.js 探索读数带这一趟', workDrawerSource, "kv('这一趟',")
-expect('client.js 开始这一趟的回执', workDrawerSource, "toast('已投出去 (第 '")
-expect('client.js 已经在跑的回执', workDrawerSource, "toast('已经有一场在跑, 这一下不另开'")
-expect('client.js 没投出去的回执', workDrawerSource, "toast('这一下没投出去 (收件箱写不进去)', true)")
-expect('client.js 刷新的回执', workDrawerSource, "toast('已刷新 '")
-expect('client.js 刷新带时刻', workDrawerSource, 'clock(fresh.now)')
-expect('client.js 面板开着跟每一拍', ledgerBody, "drawer === 'work' && workKey(status && status.explore) !== workShown")
 
 const toastSource = takeFunction('toast')
 if (toastSource === '' || !toastSource.includes('els.toast.textContent =')
@@ -2522,37 +2554,34 @@ if (toastSource === '' || !toastSource.includes('els.toast.textContent =')
   notes.push('ok   toast: 写到 #lwp-toast 上, 2.4 s 自己收')
 }
 
-// 探索那三行的真值: 有卡 / 空卡 / 关着 / 正在跑 四种读数都由同一个 `workReading` 拼
-const readingSource = takeFunction('workReading')
-const workKeySource = takeFunction('workKey')
-if (readingSource === '' || workKeySource === '') {
-  failures.push('client.js: 抽不出 workReading / workKey (探索面板那几行)')
+// 主动对话里并入的探索记录: 空值不占行、不显示配置项, 只有真实任务 / 摘要 / 运行态才出读数
+const recordsSource = takeFunction('exploreRecordRows')
+if (recordsSource === '') {
+  failures.push('client.js: 抽不出 exploreRecordRows (主动对话里的探索记录)')
 } else {
-  const workReading = new Function('stamp', `${readingSource}\nreturn workReading`)(
+  const exploreRecordRows = new Function('stamp', `${recordsSource}\nreturn exploreRecordRows`)(
     (ms) => `T${String(ms)}`,
   )
-  const workKey = new Function('workReading', `${workKeySource}\nreturn workKey`)(workReading)
   const card = {
     nextTask: '看看相册', cardChars: 812, lastSummaryAt: 1_731_700_000_000, steps: 60, running: true,
   }
-  const empty = workReading({})
-  const off = workReading({ ...card, cardChars: 0, running: false, steps: 0 })
+  const full = exploreRecordRows(card)
+  const idle = exploreRecordRows({ ...card, running: false, steps: 0 })
   const cases = [
-    ['有卡那一份', workReading(card).next === '看看相册 (812 字)'
-      && workReading(card).last === 'T1731700000000'
-      && workReading(card).budget === '每场最多 60 步'
-      && workReading(card).running === '正在跑'],
-    ['空的一份', empty.next === '还没有排 (开场会自由探索)' && empty.last === '—'
-      && empty.budget === '—' && empty.running === '没在跑'],
-    ['没有步数那一份', off.budget === '—' && off.next === '看看相册'],
-    ['盘上没变就同一把键', workKey(card) === workKey({ ...card })],
-    ['跑没跑变了就换键', workKey(card) !== workKey({ ...card, running: false })],
+    ['有任务 / 摘要 / 运行态三行',
+      full.length === 3
+      && full[0].label === '当前任务' && full[0].value === '看看相册 (812 字)'
+      && full[1].label === '上次摘要' && full[1].value === 'T1731700000000'
+      && full[2].label === '状态' && full[2].value === '正在探索'],
+    ['空数据一行不占', exploreRecordRows({}).length === 0],
+    ['没在跑不留状态行', idle.length === 2 && idle.every((row) => row.label !== '状态')],
+    ['不把步数配置当成记录', full.every((row) => row.label !== '每场步数')],
   ]
   const broken = cases.filter((one) => one[1] !== true).map((one) => one[0])
   if (broken.length === 0) {
-    notes.push('ok   workReading: 卡 / 摘要 / 步数 / 这一趟 四行都照盘上那份写 (空与没步数各有各的说法)')
+    notes.push('ok   exploreRecordRows: 主动对话里只显示真实任务 / 摘要 / 运行态, 空值与配置项不占行')
   } else {
-    failures.push(`workReading 判错了: ${broken.join(' / ')}`)
+    failures.push(`exploreRecordRows 判错了: ${broken.join(' / ')}`)
   }
 }
 
@@ -2892,13 +2921,13 @@ expect('client.js', client, "els.syncButton.setAttribute('data-on'")
 expect('client.js', client, 'function pickSync')
 expect('client.js', client, 'openTerminal()')
 expect('client.js', client, String(!client.includes("call('portalMenuPick', 'sync')")), 'true')
-// 抽屉不再画那一行 (球菜单那一份仍是原生下拉: `PortalMenu.kt` 一个字节没改)
-expect('client.js: 回到后台单独排在菜单第一行', client, "if (item && item.id === 'portal') portalRow(item)")
+// 抽屉不再画那一行 (球菜单那一份仍是原生下拉); 回到后台与检测所需依赖从原生清单连着画
+expect('client.js: 回到后台与检测所需依赖连排', client, "if (item && (item.id === 'portal' || item.id === 'ready')) portalRow(item)")
 expect('client.js', client, "if (item && item.id === 'settings') portalRow(item)")
 expect('PortalMenu.kt 仍带 sync 那一行', portalMenu, 'id = "sync"')
 const moreOrder = [
-  "if (item && item.id === 'portal') portalRow(item)",
-  "drawerRow('主动对话'", "drawerRow('探索记录'", "drawerRow('开发台'",
+  "if (item && (item.id === 'portal' || item.id === 'ready')) portalRow(item)",
+  "drawerRow('主动对话'", "drawerRow('开发台'",
   "drawerRow('自动任务'", "drawerRow('快捷指令'", "drawerRow('能力'",
   "if (item && item.id === 'settings') portalRow(item)",
   "if (item && item.id === 'feedback') portalRow(item)",

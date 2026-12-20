@@ -175,15 +175,13 @@
     <string name="settings_channel_state_stopped">not running</string>
     <string name="settings_channel_connect">Connect</string>
     <string name="settings_channel_connecting">Connecting...</string>
-    <string name="settings_channel_refresh">Refresh status</string>
-    <string name="settings_channel_refreshing">Checking...</string>
-    <string name="settings_channel_refresh_refused">root refused: allow Luwi in the root manager, then refresh again</string>
     <string name="ready_title">Getting started</string>
     <string name="ready_remaining">%1$d steps to go</string>
     <string name="ready_complete">All set</string>
-    <string name="ready_check">Check what\'s needed</string>
+    <string name="ready_check">Check dependencies</string>
     <string name="ready_check_summary">See what is still missing</string>
     <string name="ready_permissions">Choose permissions</string>
+    <string name="ready_permissions_open">Open permission picker</string>
     <string name="ready_permissions_summary">You can also change these in Settings</string>
     <string name="ready_permissions_close">Done</string>
     <string name="ready_not_yet">Not reached yet</string>
@@ -229,11 +227,15 @@
     <string name="ready_model_failed">Download failed: %1$s</string>
     <string name="ready_mb">%1$s MB</string>
     <string name="ready_percent">%1$d%%</string>
-    <string name="ready_action_connect">Connect Shizuku</string>
+    <string name="ready_action_connect">Open Shizuku</string>
     <string name="ready_action_accessibility">Turn accessibility on</string>
+    <string name="ready_open_settings_failed">This device has no settings page to open</string>
     <string name="ready_action_download">Download %1$s</string>
     <string name="ready_action_retry">Try %1$s again</string>
     <string name="ready_action_running">Downloading %1$d%%</string>
+    <string name="ready_speech_pause">Pause download</string>
+    <string name="ready_speech_resume">Resume download</string>
+    <string name="ready_speech_cancel">Cancel download</string>
     <string name="ready_speech_account">Voice input runs on the DeepSeek account, so nothing is downloaded</string>
     <string name="ready_voice_account">Use DeepSeek voice input</string>
     <string name="ready_voice_account_summary">Transcribed by the signed-in DeepSeek account, using no local storage</string>
@@ -1387,5 +1389,3 @@
     <string name="dot_need_location">▲ Check location access</string>
     <string name="dot_monitor_count">Used by %1$d tasks</string>
 </resources>
-
-
