@@ -2430,7 +2430,7 @@ expect('client.js', client, 'function adoptEchoRun')
 expect('client.js', client, 'function adoptProactiveRuns')
 expect('host-plugin', hostPlugin, 'recent: proactiveRecent.slice(-PROACTIVE_RECENT_MAX)')
 expect('host-plugin', hostPlugin, 'rememberRecent(sessionId)')
-expect('host-plugin', hostPlugin, 'proactiveRecent.push(one)')
+expect('host-plugin', hostPlugin, 'proactiveRecent.push({ session, startedAt: created, lastActivityAt: startedAt, via })')
 expect('host-plugin', hostPlugin, 'Array.isArray(record?.recent) ? record.recent : []')
 expect('PortalBridge.kt', portalBridge, 'optJSONArray("recent")')
 expect('client.js', client, 'adoptProactiveRuns(run) === 0')
@@ -2594,8 +2594,9 @@ const retiredWakeSymbols = [
 ]
 const stillPresent = retiredWakeSymbols.filter((one) => hostPlugin.includes(one))
 expectSame('host-plugin: 手动唤醒专用常量与函数全部删除', stillPresent, [])
-expectSame('host-plugin: 自动主动对话仍把 topicSource 写进 lw/out',
-  hostPlugin.includes("...(openTopic === '' ? {} : { topicSource: openTopic })"), true)
+// 2.8.3 P0-2: 主动对话不再预写固定开场行 / topicSource, 只保留旧数据的解析兼容
+expectSame('host-plugin: 主动对话不再预写固定开场行',
+  hostPlugin.includes('writeOpenLine') || hostPlugin.includes("...(openTopic === '' ? {} : { topicSource: openTopic })"), false)
 expect('client.js', client, 'item.meta = { topicSource: topicSource }')
 expect('client.js', client, "row.setAttribute('data-topic', item.meta.topicSource)")
 expectSame('client.js: outItemOf 读 topicSource', client.includes("typeof line.topicSource === 'string'"), true)

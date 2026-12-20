@@ -38,7 +38,7 @@ import { defineTool as registerTool } from '@deepseek-ai/dsh-tools'
 // 纯函数都放那一个文件里: 宿主这一侧只负责"喂读数 / 拼进提示词", 判据可以直接 import 它真跑
 import * as emotion from './emotion/state.mjs'
 import { appendJsonl, readJsonl, writeJsonl } from './emotion/ledger.mjs'
-import { MODE_WORK, appendRecent, bumpTurns, handoffMissing, handoffText, normalizeRun, planNextRun } from './run-state.mjs'
+import { MODE_TALK, MODE_WORK, appendRecent, bumpTurns, handoffMissing, handoffText, normalizeRun, planNextRun } from './run-state.mjs'
 
 /** Set by the app when it starts the host; both absent everywhere else */
 const ENDPOINT_VARIABLE = 'LW_CHANNEL_ENDPOINT'
@@ -6298,6 +6298,9 @@ async function sayToConversation(sessionId, fields) {
 /** 一轮的回复状态 (只留当前轮, turn/start 重置) */
 const replySyncTurns = new Map()
 
+/** 判断层已开出一场主动轮, 但模型还没通过 lw_say 真正开口 —— 开口记账只在这里确认之后落 (2.8.3 P0) */
+let pendingRouterSaid = null
+
 /** 只统一换行与整段首尾空白, 内部每一行原样保留 */
 function normalizeReplyText(text) {
   return String(text ?? '').replace(/\r\n?/g, '\n').trim()
@@ -6360,14 +6363,30 @@ function startReplySync(ctx) {
     const key = replyTurnKey(event.data?.turn)
     const state = replySyncTurns.get(sessionId)
     if (!state || (key !== '' && state.turn !== key)) return
-    if (event.data?.reason?.kind !== 'completed') return
+    if (event.data?.reason?.kind !== 'completed') {
+      void routerDiscardPending(sessionId, 'turn ended without completing')
+      return
+    }
     // 有 lw_say 的轮: 回复已由工具写入 lw/out, 后台正文只由 turn-stopping 校对, 这里绝不重复补行
-    if (state.hadSay) return
+    if (state.hadSay) {
+      void routerConfirmSaid(sessionId)
+      return
+    }
     const text = normalizeReplyText(state.assistantText)
-    if (text === '' || state.syncing || state.synced) return
+    if (state.syncing || state.synced) return
     state.syncing = true
     void (async () => {
       try {
+        // 2.8.3 P0: talk 场 (主动对话场) 只有 lw_say 写进 lw/out 的行才算她说了话
+        // 没调 lw_say 的收尾正文是内部判断, 一律按本轮选择沉默: 不补行, 不显示, 不朗读, 不通知
+        if (await isTalkSession(sessionId)) {
+          state.synced = true
+          await routerDiscardPending(sessionId, 'talk turn completed without lw_say')
+          console.log(`luwi-channel: [lw-reply-sync] session=${shortSession(sessionId)} turn=${key || '-'}`
+            + ' action=silent source=talk (no lw_say; internal text was not mirrored into lw/out)')
+          return
+        }
+        if (text === '') return
         if (key !== '' && await lwOutHasBackendTurn(sessionId, key)) {
           state.synced = true
           return
@@ -6444,6 +6463,54 @@ function replyRecordSay(sessionId, turn, text, seq) {
 /** 当前轮是不是已经走过 lw_say (朗读与补行都要看它) */
 function replyTurnHadSay(sessionId) {
   return replySyncTurns.get(sessionId)?.hadSay === true
+}
+
+/**
+ * 确认一次 lw_say 已经把行写进 lw/out 之后才落"已开口"账 (2.8.3 P0)
+ *
+ * 主动 talk 场: 确认判断层那一拍真的说出口 (routerMarkSaid); 同时 run.json 的 turns / recent
+ * 也只在真的说出口时才记, 沉默轮次不消耗开口次数. 普通对话只确认挂着的 pending (通常没有).
+ */
+async function replyConfirmSaid(sessionId, sayText = '') {
+  const id = String(sessionId ?? '').trim()
+  if (id === '') return
+  try {
+    if (await isTalkSession(id)) {
+      const run = await runStateLoad()
+      if (run && String(run.session ?? '') === id) {
+        const text = normalizeReplyText(sayText)
+        await runStateSave(appendRecent(bumpTurns({ ...run, mode: MODE_TALK }), text))
+      }
+    }
+  } catch (error) {
+    console.warn(`luwi-channel: the talk turn booking failed: ${error?.message ?? error}`)
+  }
+  await routerConfirmSaid(id)
+}
+
+async function routerConfirmSaid(sessionId) {
+  const id = String(sessionId ?? '')
+  const pending = pendingRouterSaid
+  if (!pending || id === '' || String(pending.session ?? '') !== id) return false
+  pendingRouterSaid = null
+  try {
+    await routerMarkSaid(pending.decision, pending.quota)
+    console.log(`luwi-channel: the router speech was confirmed by lw_say`
+      + ` (${String(pending.decision?.kind ?? '')}: ${String(pending.decision?.brief ?? '')})`)
+  } catch (error) {
+    console.warn(`luwi-channel: the router speech booking failed: ${error?.message ?? error}`)
+  }
+  return true
+}
+
+async function routerDiscardPending(sessionId, why = '') {
+  const id = String(sessionId ?? '')
+  const pending = pendingRouterSaid
+  if (!pending || id === '' || String(pending.session ?? '') !== id) return false
+  pendingRouterSaid = null
+  console.log(`luwi-channel: the router opening was dropped without speech (${String(pending.decision?.kind ?? '')}`
+    + `${why === '' ? '' : `, ${why}`})`)
+  return true
 }
 
 async function lwOutHasBackendTurn(sessionId, turn) {
@@ -9288,6 +9355,80 @@ function routerContractV2(input, decision) {
   return out
 }
 
+/**
+ * 2.8.3 P0-3: rest 候选按"使用事件"去重
+ *
+ * 不再把"当天累计 >= appMinutes"当每拍都命中的静态条件。应用侧 `usage.json` 的
+ * `foreground = {pkg, since}` 给出当前这一段的开始时刻: 同一次连续使用只提醒一次
+ * (事件键 = 日期 + tier + 应用 + 使用时段 since), 直到用户回应或离开后出现新的使用时段.
+ * 用户回应后从回应时刻重新计时, 而不是每 30 分钟机械重复.
+ *
+ * 旧版应用 / 老数据没有 foreground 这一格时才退回"今天累计"口径, 同样按事件键去重.
+ */
+function routerRestCandidate(input, rules, now, interrupt) {
+  const line = Math.round(Number(rules?.appMinutes))
+  if (!Number.isFinite(line) || line <= 0) return null
+  const usage = input?.usage && typeof input.usage === 'object' ? input.usage : {}
+  const today = Array.isArray(usage.today) ? usage.today : []
+  const hasForegroundField = Object.prototype.hasOwnProperty.call(usage, 'foreground')
+  const fg = usage.foreground && typeof usage.foreground === 'object' ? usage.foreground : null
+  const fgPkg = String(fg?.pkg ?? '')
+  const guard = input?.restGuard && typeof input.restGuard === 'object' ? input.restGuard : null
+  const lastUserAt = Number(input?.lastUserAt ?? 0) || 0
+  const day = routerDayKey(now)
+  const respondedSince = Boolean(guard && lastUserAt > Number(guard.at ?? 0))
+  if (hasForegroundField) {
+    if (fgPkg === '') return null
+    const row = today.find((one) => one && String(one?.pkg ?? '') === fgPkg)
+    if (routerExcludedApp(row ?? { pkg: fgPkg })) return null
+    const app = {
+      pkg: fgPkg,
+      label: String(row?.label ?? '').trim() || fgPkg,
+      game: row?.game === true || ROUTER_GAME_PACKAGES.has(fgPkg),
+      social: row?.social === true || ROUTER_SOCIAL_PACKAGES.has(fgPkg),
+    }
+    const tier = routerRestTier(app)
+    const since = Number(fg?.since ?? 0) || 0
+    const key = `${day}|${tier}|${fgPkg}|${Math.max(0, Math.floor(since))}`
+    const sameEvent = Boolean(guard && String(guard.key ?? '') === key)
+    if (sameEvent && !respondedSince) return null
+    let from = since > 0 ? since : now
+    if (lastUserAt > from) from = lastUserAt
+    if (now - from < line * 60000) return null
+    const minutes = Math.max(1, Math.floor((now - from) / 60000))
+    return {
+      kind: 'rest',
+      score: 5,
+      cost: interrupt.cost,
+      to: 'ball',
+      tier,
+      brief: `${app.label} 已连续 ${minutes} 分钟, 现在 ${routerClockText(now)}`,
+      ...(input?.contract === 'v2' && input?.rules?.legacy !== true
+        ? { restEvent: { key, pkg: fgPkg, tier, at: now } } : {}),
+    }
+  }
+  // 旧数据没有 foreground 这一格: 退回今天累计口径, 但仍然按事件键去重
+  const heaviest = heaviestUsageApp(today, line)
+  if (!heaviest) return null
+  const tier = routerRestTier(heaviest)
+  const key = `${day}|${tier}|${heaviest.pkg}|today`
+  const sameEvent = Boolean(guard && String(guard.key ?? '') === key)
+  if (sameEvent) {
+    if (!respondedSince) return null
+    if (now - lastUserAt < line * 60000) return null
+  }
+  return {
+    kind: 'rest',
+    score: 5,
+    cost: interrupt.cost,
+    to: 'ball',
+    tier,
+    brief: `${heaviest.label} 今天 ${heaviest.minutes} 分钟, 现在 ${routerClockText(now)}`,
+    ...(input?.contract === 'v2' && input?.rules?.legacy !== true
+      ? { restEvent: { key, pkg: heaviest.pkg, tier, at: now } } : {}),
+  }
+}
+
 function judgeCore(input) {
   const now = Number(input?.now ?? Date.now())
   const rules = { ...ROUTER_DEFAULTS, ...(input?.rules ?? {}) }
@@ -9302,20 +9443,10 @@ function judgeCore(input) {
   const candidates = []
   const minuteMs = 60 * 1000
   const today = Array.isArray(input?.usage?.today) ? input.usage.today : []
-  // **rest 那一档按"今天任意一个应用"算** (2.8.1 #10): 以前只数游戏 (`gameMinutes`), 现在凡是用得
-  // 久的应用都要看见 —— 桌面 / 输入法 / 她自己不算 (见 [routerExcludedApp]), 台词按应用分档
-  // (见 [routerRestTier])
-  const heaviest = heaviestUsageApp(today, rules.appMinutes)
-  if (heaviest) {
-    candidates.push({
-      kind: 'rest',
-      score: 5,
-      cost: interrupt.cost,
-      to: 'ball',
-      tier: routerRestTier(heaviest),
-      brief: `${heaviest.label} 今天 ${heaviest.minutes} 分钟, 现在 ${routerClockText(now)}`,
-    })
-  }
+  // **rest 那一档按使用事件去重** (2.8.3 P0-3): 同一次连续使用只提醒一次; 用户回应或离开后
+  // 出现新的使用时段才重新允许触发. 旧版应用没有 foreground 数据时才退回今天累计口径
+  const rest = routerRestCandidate(input, rules, now, interrupt)
+  if (rest) candidates.push(rest)
   const todayKey = routerDayKey(now)
   for (const one of Array.isArray(input?.wishes) ? input.wishes : []) {
     const due = String(one?.due ?? '')
@@ -9413,6 +9544,7 @@ function judgeCore(input) {
     ...(best.key ? { key: best.key } : {}),
     brief: best.brief,
     why: best.brief,
+    ...(best.restEvent ? { restEvent: best.restEvent } : {}),
     // 只有"从检测项切进去"的那一档才带这一格: 说游戏 / 说未了的事时, 检测项不该挤进同一场
     ...(best.kind === 'check' && hits.length > 0 ? { hits } : {}),
   }
@@ -11391,6 +11523,7 @@ async function runStateSave(run) {
   const path = runStatePath()
   if (path === null || !run) return
   currentRunMode = typeof run.mode === 'string' && run.mode !== '' ? run.mode : null
+  currentRunSession = run.session === null || run.session === undefined ? null : String(run.session)
   await writeRouterJson(path, run)
 }
 
@@ -11436,8 +11569,10 @@ async function runStateRestore() {
   try {
     const run = await runStateLoad()
     currentRunMode = typeof run?.mode === 'string' && run.mode !== '' ? run.mode : null
+    currentRunSession = run?.session === null || run?.session === undefined ? null : String(run.session)
   } catch {
     currentRunMode = null
+    currentRunSession = null
   }
 }
 
@@ -11935,6 +12070,8 @@ async function readRouterInputs() {
     // 2.8.1 #11: 随口一句那条概率的"欠账" —— 每错过一拍 +1, 开口就清零
     chatMisses,
     lastUserAt,
+    // 2.8.3 P0-3: rest 按"使用事件"去重的那本账 (日期 + tier + 应用 + 使用时段)
+    restGuard: state?.restGuard && typeof state.restGuard === 'object' ? state.restGuard : null,
     usage,
     wishes: Array.isArray(wishes) ? wishes : [],
     signals,
@@ -12091,6 +12228,18 @@ async function routerMarkSaid(decision, quota = { checkMessages: 1 }) {
     // 压住的那笔账真说出来了就清掉 (2.8.1 #29): 留着它会让 `lw_router op=status` 一直报"攒着"
     heldBack: null,
     budget,
+    // 2.8.3 P0-3: rest 提醒按使用事件记账, 同一次连续使用只提醒一次
+    ...(decision?.restEvent && typeof decision.restEvent === 'object'
+      ? {
+        restGuard: {
+          day,
+          key: String(decision.restEvent.key ?? ''),
+          at: now,
+          pkg: String(decision.restEvent.pkg ?? ''),
+          tier: String(decision.restEvent.tier ?? ''),
+        },
+      }
+      : {}),
     ...(Object.keys(checksSaid).length > 0 ? { checksSaid } : {}),
   })
   if (decision?.kind !== 'wish' || !decision?.id) return
@@ -12308,22 +12457,31 @@ async function routerTick(ctx) {
     return { said: false, why: 'daily cap' }
   }
   const opening = routerStartLine(decision, inputs.checks, inputs.checksSaid, quota)
-  const line = routerLine(decision)
   // **到点就是一场对话** (2026-11-28, R10): 不再开探索 —— 探索是后台工作场 (读屏 / 写摘要), 不是
   // "她来找你说话". 到点那一支只开主动场 (一天一场, 由 [startProactive] 复用), 探索仍由她自己叫
   const started = await startProactive(ctx, {
     text: opening,
     via: 'router',
-    openLine: line,
-    openTopic: decision.kind,
   })
-  await routerMarkSaid(decision, quota)
+  if (started?.started === false) {
+    return { said: false, why: started?.why ?? 'proactive did not start', via: 'proactive' }
+  }
+  // 2.8.3 P0: 这一拍只是开出一轮, 模型还没决定说不说 —— "已开口"账等 lw_say 真的写盘
+  // (或 turn/end 确认本轮说过) 之后由 [routerConfirmSaid] 落; 沉默轮次不记开口次数
+  pendingRouterSaid = {
+    session: String(started?.session ?? ''),
+    decision,
+    quota,
+    at: Date.now(),
+  }
   console.log(
-    `luwi-channel: the router spoke (${decision.kind}: ${decision.brief}) ->`
-      + ` proactive ${String(started?.session ?? '').slice(0, 8)}${started?.reused === true ? ' (reused)' : ''}`,
+    `luwi-channel: the router opened a proactive turn (${decision.kind}: ${decision.brief}) ->`
+      + ` proactive ${String(started?.session ?? '').slice(0, 8)}${started?.reused === true ? ' (reused)' : ''}`
+      + ' (speech booking waits for lw_say)',
   )
   return {
-    said: true,
+    said: false,
+    opened: true,
     kind: decision.kind,
     brief: decision.brief,
     via: 'proactive',
@@ -13070,10 +13228,27 @@ const proactiveRun = {
   session: null, workspace: '', startedAt: 0, preset: null, presetWhy: null, acting: 'remind',
   // 这一场属于哪一天 (2026-11-28, R10): 当天复用同一场, 跨天才新开
   day: null,
+  // 同一天复用同一场时 startedAt 保持这一场真正创建的时刻, 最近一次活动单独记 (2.8.3 P1)
+  lastActivityAt: 0,
 }
 
 /** 这次进程里开过几场 (读数) */
 let proactiveStarts = 0
+
+/** 这一进程见过 / 从 proactive.json 接回来的 talk 场 session (沉默语义按场判, 跨重启保留) */
+const proactiveTalkSessions = new Set()
+const PROACTIVE_TALK_SESSIONS_MAX = 64
+
+function rememberTalkSession(sessionId) {
+  const id = String(sessionId ?? '').trim()
+  if (id === '') return
+  proactiveTalkSessions.add(id)
+  while (proactiveTalkSessions.size > PROACTIVE_TALK_SESSIONS_MAX) {
+    const oldest = proactiveTalkSessions.values().next().value
+    if (oldest === undefined) break
+    proactiveTalkSessions.delete(oldest)
+  }
+}
 
 /**
  * 最近开过的那几场 (`{session, startedAt, via}`), 给门户补漏用 (2.8.1 #8)
@@ -13315,6 +13490,61 @@ function proactiveAudit(acting, name, args) {
 /** 今天这一场是聊天还是干活 (T2, 值与 run-state 的 MODE_TALK / MODE_WORK 同一个字面量):
  *  只在 [runStateSave] 与 [runStateRestore] 里更新, null = 还不知道 (闸退回老口径) */
 let currentRunMode = null
+
+/** run.json 记着的那一场 session id (与 currentRunMode 一起只在 runStateSave / runStateRestore 更新) */
+let currentRunSession = null
+
+/**
+ * 这一场是不是主动 talk 场 (2.8.3 P0: 沉默语义要跨宿主重启仍认得出来)
+ *
+ * talk / work 共用 `agent` 预设, 不能只按预设名判。记号有三处来源, 任一处命中即算:
+ * 1. 内存里的 proactiveRun.session / 本进程见过并持久化的 talk 会话表
+ * 2. run.json 的 session + mode=talk
+ * 3. proactive.json 的 run / recent / talkSessions (旧账或刚重启时的兜底)
+ */
+function talkSessionKnown(id) {
+  if (id === '') return false
+  if (String(proactiveRun.session ?? '') === id) return true
+  if (proactiveTalkSessions.has(id)) return true
+  return currentRunMode === MODE_TALK && String(currentRunSession ?? '') === id
+}
+
+async function isTalkSession(sessionId) {
+  const id = String(sessionId ?? '').trim()
+  if (id === '') return false
+  if (talkSessionKnown(id)) return true
+  try {
+    const run = await runStateLoad()
+    if (run && String(run.session ?? '') === id && run.mode === MODE_TALK) {
+      currentRunMode = run.mode
+      currentRunSession = id
+      return true
+    }
+  } catch {
+    // 读不到 run.json 不判 talk, 继续看 proactive.json
+  }
+  try {
+    const record = await readRouterJson(proactiveStatePath())
+    const run = record?.run
+    if (run && String(run.session ?? '') === id) {
+      rememberTalkSession(id)
+      return true
+    }
+    const list = Array.isArray(record?.talkSessions) ? record.talkSessions : []
+    if (list.some((one) => String(one ?? '') === id)) {
+      rememberTalkSession(id)
+      return true
+    }
+    const recent = Array.isArray(record?.recent) ? record.recent : []
+    if (recent.some((one) => String(one?.session ?? '') === id)) {
+      rememberTalkSession(id)
+      return true
+    }
+  } catch {
+    // 读不到就按非 talk 处理 (普通对话的后台正文兜底保持原样)
+  }
+  return false
+}
 
 /**
  * 这一次调用是不是在主动场里 (纯函数)
@@ -14101,6 +14331,10 @@ async function proactiveStateWriteNow() {
     // 这一场属于哪一天 (2026-11-28): 重启之后仍认得"今天那场", 不新开
     day: proactiveRun.day,
     run: proactiveRun.session === null ? null : { ...proactiveRun },
+    // 同日复用的最近活动时刻 (2.8.3 P1); startedAt 仍是这一场真正创建的时刻
+    lastActivityAt: proactiveRun.lastActivityAt,
+    // 沉默语义按场判 (2.8.3 P0): talk 场 session 列表跨宿主重启保留
+    talkSessions: [...proactiveTalkSessions],
     // 最近那几场 (2.8.1 #8): 门户按它把连点漏掉的那一场也收进来 (见 [adoptProactiveRuns])
     recent: proactiveRecent.slice(-PROACTIVE_RECENT_MAX),
   }
@@ -14140,12 +14374,17 @@ async function proactiveStateRestore() {
     proactiveRecent.push({
       session: one.session,
       startedAt: Number(one.startedAt) || 0,
+      ...(Number(one.lastActivityAt) > 0 ? { lastActivityAt: Number(one.lastActivityAt) } : {}),
       via: typeof one.via === 'string' ? one.via : '',
     })
   }
+  const talkList = Array.isArray(record?.talkSessions) ? record.talkSessions : []
+  for (const one of talkList) rememberTalkSession(one)
   proactiveRun.session = run.session
+  rememberTalkSession(run.session)
   proactiveRun.workspace = typeof run.workspace === 'string' ? run.workspace : ''
   proactiveRun.startedAt = Number(run.startedAt) || 0
+  proactiveRun.lastActivityAt = Number(run.lastActivityAt) || Number(record?.lastActivityAt) || proactiveRun.startedAt
   proactiveRun.preset = typeof run.preset === 'string' ? run.preset : null
   proactiveRun.presetWhy = typeof run.presetWhy === 'string' ? run.presetWhy : null
   proactiveRun.day = typeof record?.day === 'string' ? record.day : (typeof run.day === 'string' ? run.day : null)
@@ -14182,6 +14421,38 @@ async function chooseProactivePreset(ctx) {
 }
 
 /**
+ * 复用当天这一场时, 把她今天在这一场已经真正说过的话 (lw/out 里的可见行) 交给模型作上下文
+ *
+ * 2.8.3 P1: 宿主不再重复追加同一句固定台词, 由模型看完已经说过的内容自己判断还有没有必要开口.
+ * 读不到文件就当空串 (只是少一段上下文, 不挡这一轮).
+ */
+async function proactiveSaidContext(sessionId) {
+  const path = lwOutPath(sessionId)
+  if (path === null) return ''
+  try {
+    const raw = await readFile(path, 'utf8')
+    const said = []
+    for (const line of raw.split('\n')) {
+      if (line.trim() === '') continue
+      let row = null
+      try { row = JSON.parse(line) } catch { continue }
+      if (row?.kind !== 'text') continue
+      if (row?.origin === 'backend' || row?.origin === 'internal') continue
+      const text = normalizeReplyText(row?.text)
+      if (text !== '') said.push(text)
+    }
+    const kept = said.slice(-PROACTIVE_SAID_CONTEXT_ROWS)
+    if (kept.length === 0) return ''
+    return `\n\n今天这一场你已经说过的 (只作上下文, 别原样重复):\n${kept.map((one) => `- ${one}`).join('\n')}`
+  } catch {
+    return ''
+  }
+}
+
+/** 复用上下文留最近几条 */
+const PROACTIVE_SAID_CONTEXT_ROWS = 8
+
+/**
  * 开一场主动对话 (收件箱那条 `source:"proactive"` 走它)
  *
  * **固定新开** (B4-a ⑤): 不扫会话表, 不挑浮标那一场, 每一行都 `controller.create`.
@@ -14190,7 +14461,7 @@ async function chooseProactivePreset(ctx) {
  * 三张表的工具由 [proactiveGate] 按 `sim.json` 的 `proactive.acting` 判 —— `remind` / `act` 两档
  * 从头到尾碰不到虚拟屏, `full` 档才放开 (主人 2026-11-10 的决定)
  *
- * **`openLine`**: 给了就先把它当第一句落进这一场的 `lw/out`, 再开轮; 自动主动对话到点那一档会传
+ * 2.8.3 P0-2: 不再预写固定开场行 —— 只把判断依据作为给模型的提示上下文, 模调用 lw_say 后才写 lw/out.
  */
 async function startProactive(ctx, options = {}) {
   const via = typeof options?.via === 'string' && options.via !== '' ? options.via : 'inbox'
@@ -14215,7 +14486,7 @@ async function startProactive(ctx, options = {}) {
   // 这一场开在哪一档: 与开场注入、那道闸读的是同一个函数 (3 s 缓存, 不重启也生效)
   const acting = proactiveActing()
   // 本次消息快照 (2.8.1 #36): 门户当前那一场最近 20 条。读不到就整段不带 —— 快照是加分项,
-  // 不许因为它把这一场拖死 (与下面 `openLine` 写不进去同一个处理)
+  // 不许因为它把这一场拖死 (与下面开场提示词投不进去同一个处理)
   let snapshot = ''
   try {
     // 2026-12-13: 回顾的取数换成"上次会话", 并把今天这一场主动场自己排除掉 —— 当天复用的那一支
@@ -14248,29 +14519,17 @@ async function startProactive(ctx, options = {}) {
   // 一天一场的账 (2.8.2 T2): 这一句之前可能还没有这一本, 读不到就当是今天第一次
   const runBook = await runStateLoad()
   const runPlan = planNextRun(runBook, { day: today, session: proactiveRun.session, act: 'say' })
-  const openLine = String(options?.openLine ?? '').trim()
-  const openTopic = String(options?.openTopic ?? '').trim()
-  const writeOpenLine = async (session) => {
-    if (openLine === '') return null
-    try {
-      return await lwOutAppend(session, {
-        kind: 'text',
-        text: openLine,
-        ...(openTopic === '' ? {} : { topicSource: openTopic }),
-        // 透明引用 (方案 §8.3): 这一句引的是哪一条记忆 —— 门户能顺着它查"她凭什么这么说"
-        ...(typeof mood?.memoryRef === 'string' && mood.memoryRef !== '' ? { memoryRef: mood.memoryRef } : {}),
-      })
-    } catch (error) {
-      console.warn(`luwi-channel: the wake line was not written: ${error?.message ?? error}`)
-      return null
-    }
-  }
-  const rememberRecent = (session) => {
-    const one = { session, startedAt, via }
+  const rememberRecent = (session, created = startedAt) => {
     const last = proactiveRecent[proactiveRecent.length - 1]
     // 同一天复用同一场时别把同一个 id 记成一串 (门户按 session 补漏, 重复的会白取几遍)
-    if (last && last.session === session) proactiveRecent[proactiveRecent.length - 1] = one
-    else proactiveRecent.push(one)
+    // 2.8.3 P1: 复用不刷新 startedAt (门户靠它判断新的一场), 只更新 lastActivityAt
+    if (last && last.session === session) {
+      if (!(Number(last.startedAt) > 0)) last.startedAt = created
+      last.lastActivityAt = startedAt
+      last.via = via
+    } else {
+      proactiveRecent.push({ session, startedAt: created, lastActivityAt: startedAt, via })
+    }
     while (proactiveRecent.length > PROACTIVE_RECENT_MAX) proactiveRecent.shift()
   }
   // **一天一场** (2026-11-28, R10): 当天那场还活着就接着说, 不新开 —— 历史里一天一条线,
@@ -14278,18 +14537,20 @@ async function startProactive(ctx, options = {}) {
   if (proactiveRun.session !== null && proactiveRun.day === today) {
     const sessionId = proactiveRun.session
     try {
-      const openRow = await writeOpenLine(sessionId)
+      rememberTalkSession(sessionId)
+      const saidBefore = await proactiveSaidContext(sessionId)
       await deliverToBall(
         ctx,
         controller,
         sessionId,
-        { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, moodText), via: 'proactive' },
+        { text: proactiveStartLine(options?.text, summaryPath, acting, snapshot, moodText) + saidBefore, via: 'proactive' },
         { images: [] },
       )
-      proactiveRun.startedAt = startedAt
-      rememberRecent(sessionId)
+      // 2.8.3 P1: 保持这一场真正创建的时刻, 最近一次活动单独记
+      proactiveRun.lastActivityAt = startedAt
+      rememberRecent(sessionId, proactiveRun.startedAt)
       await proactiveStateWrite()
-      await runStateSave(appendRecent(bumpTurns(runPlan.run), openLine))
+      await runStateSave({ ...runPlan.run, day: today, session: sessionId, mode: MODE_TALK })
       console.log(
         `luwi-channel: proactive conversation ${sessionId} continued (via ${via}, tier ${acting}, day ${today})`,
       )
@@ -14297,7 +14558,7 @@ async function startProactive(ctx, options = {}) {
         started: true, reused: true, session: sessionId, workspace: proactiveRun.workspace,
         preset: proactiveRun.preset, presetWhy: proactiveRun.presetWhy, summary: summaryPath,
         via, acting, screen: acting === PROACTIVE_ACTING_FULL,
-        open: openRow === null ? null : openRow.seq,
+        open: null,
       }
     } catch (error) {
       // 那一场不在了 / 投不进去: 退回"新开一场", 不把这一拍丢掉
@@ -14328,13 +14589,15 @@ async function startProactive(ctx, options = {}) {
   proactiveRun.session = sessionId
   proactiveRun.workspace = workspace?.path ?? ''
   proactiveRun.startedAt = startedAt
+  proactiveRun.lastActivityAt = startedAt
   proactiveRun.preset = presetId ?? null
   proactiveRun.presetWhy = presetWhy
   proactiveRun.acting = acting
   proactiveRun.day = today
   proactiveStarts += 1
+  rememberTalkSession(sessionId)
   // 这一场第一次开: 账本换成今天这一场 (mode 由 `last.act` 映射, 开场定死)
-  await runStateSave(appendRecent({ ...runPlan.run, day: today, session: sessionId }, openLine))
+  await runStateSave({ ...runPlan.run, day: today, session: sessionId, mode: MODE_TALK })
   // 跨天新开这一场: 把上一场留下的四样接过来 (T2); 缺哪样就写出来, 不假装齐全
   let handoff = ''
   if (runPlan.why === 'cross-day') {
@@ -14351,12 +14614,7 @@ async function startProactive(ctx, options = {}) {
   // 这一场也记进"最近几场" (2.8.1 #8): `run` 会被下一场覆盖, 连点那几下里中间那一场就靠这一串
   rememberRecent(sessionId)
   await proactiveStateWrite()
-  // 自动主动对话: **先把那一句落进这一场的 jsonl, 再开轮**
-  // 门户画的是 `lw/out` 那份文件, 于是这一行落完就有一颗气泡, 不必等模型那一轮跑完; 写不进去只
-  // 记一行 —— 那一场照旧开, 不许因为这一句把整场拖死
-  // `topicSource` (2.8.1 #31) 跟着行一起落盘: 门户把它透传成气泡的 `meta.topicSource`, 排障时看
-  // 得出这句是从哪条信号里挑的, 也不必回头读 `router.json`
-  const openRow = await writeOpenLine(sessionId)
+  // 2.8.3 P0-2: 不预写固定开场行 —— 只有模型通过 lw_say 写出来的行才落 lw/out
   try {
     await deliverToBall(
       ctx,
@@ -14405,8 +14663,7 @@ async function startProactive(ctx, options = {}) {
     acting,
     // 这一档有没有屏: 只有 `full` 才有 (`remind` / `act` 都碰不到)
     screen: acting === PROACTIVE_ACTING_FULL,
-    // 先落进去的那一句 (`openLine` 那一路才有): 宿主日志读它
-    open: openRow === null ? null : openRow.seq,
+    open: null,
   }
 }
 
@@ -17293,6 +17550,7 @@ const TOOL_KIT = {
   readStickerTags,
   readWishes,
   renderSlang,
+  replyConfirmSaid,
   replyRecordSay,
   replySayContext,
   reportSay,

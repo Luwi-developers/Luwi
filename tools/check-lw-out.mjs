@@ -395,9 +395,12 @@ check('她的那几行时间单调不减 (宿主写 at 时取 max(base, 上一�
   /const at = Math\.max\(base, mark\.at \+ 1\)/.test(host) && !/var floorAt = 0/.test(client))
 check('turn end: 没走 lw_say 的后台正文按轮补一条, 走了 lw_say 时不重复',
   /startReplySync\(ctx\)/.test(host)
-    && /if \(state\.hadSay\) return/.test(host)
+    && /if \(state\.hadSay\)/.test(host)
     && /origin: 'backend'/.test(host)
     && /lwOutHasBackendTurn\(/.test(host)
+    // 2.8.3 P0: talk 场没有 lw_say 一律按沉默处理, 后台正文不补
+    && /await isTalkSession\(sessionId\)/.test(host)
+    && /action=silent source=talk/.test(host)
     && /noteSilentTurn\(ctx, session\.id/.test(host) === false)
 // 状态点 (2026-11-10 主人: "旧的两处标识 新对话（绿）对话中（蓝）也加在那个点里"):
 // 它贴在头像右下角, 一顆点三态; 旧的两颗/那行都撤了

@@ -52,6 +52,7 @@ export function tools(kit) {
     readLwSend,
     readLwStickerLimits,
     readStickerTags,
+    replyConfirmSaid,
     replyRecordSay,
     replySayContext,
     reportSticker,
@@ -1090,6 +1091,14 @@ export function tools(kit) {
       }
       if (written.length === 0) {
         throw new Error(`nothing reached the conversation: ${problems.join('; ') || 'nothing to say'}`)
+      }
+      // 2.8.3 P0: lw_say 的行真的写进 lw/out 之后才确认"这一轮开口了"
+      if (typeof replyConfirmSaid === 'function') {
+        try {
+          await replyConfirmSaid(session, texts.join('\n'))
+        } catch (error) {
+          console.warn(`luwi-channel: the lw_say booking failed: ${error?.message ?? error}`)
+        }
       }
       // 图与文件会占地方, 清理规则与发图一起交 (§4.5): 超过 10 场或 512 MB 就从最旧的整场删
       if (images.length > 0 || files.length > 0) void lwOutSweep()

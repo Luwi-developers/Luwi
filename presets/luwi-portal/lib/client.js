@@ -1937,6 +1937,33 @@ window.__ModuleLoader__.load({
       /** 上一次投过的主动场 (`startedAt`): 同一个数只投一次, 挂载时先把文件里那一场记下来 */
       var proactiveSeen = 0
       /**
+       * 已知的主动 talk 场 session (2.8.3 P0 门户展示防御)
+       *
+       * 宿主已经不给 talk 场的沉默轮补行, 但旧数据里可能还留着 `origin:'backend'` 的补行 ——
+       * 门户认得出这一场是 talk 场时就不把它画成她说的话. 来源: portalStatus().proactive 的
+       * run / recent (跨宿主重启后仍由 proactive.json 恢复).
+       */
+      var talkSessions = {}
+      function rememberTalkSessions(proactive) {
+        if (!proactive || typeof proactive !== 'object') return
+        if (typeof proactive.session === 'string' && proactive.session !== '') {
+          talkSessions[proactive.session] = true
+        }
+        var recent = Array.isArray(proactive.recent) ? proactive.recent : []
+        for (var t = 0; t < recent.length; t += 1) {
+          var id = recent[t] && typeof recent[t].session === 'string' ? recent[t].session : ''
+          if (id !== '') talkSessions[id] = true
+        }
+      }
+      function isTalkSession(id) {
+        return typeof id === 'string' && id !== '' && talkSessions[id] === true
+      }
+      /** 宿主标记为内部的补行 / 开场行: talk 场与主动场 echo 一律不展示 (2.8.3 P0) */
+      function isInternalOutLine(line) {
+        var origin = line && typeof line.origin === 'string' ? line.origin : ''
+        return origin === 'backend' || origin === 'internal'
+      }
+      /**
        * 主动场那几句 (2026-11-12 #38, 2026-11-13 收紧口径)
        *
        * 主人原话: "那句要出现在**当前对话**（门户首屏）里, **不允许只落在那一场独立会话的历史对话里**".
@@ -2587,8 +2614,10 @@ window.__ModuleLoader__.load({
       function proactiveNew(run, seen) {
         if (!run || typeof run.session !== 'string' || run.session === '') return false
         var startedAt = Number(run.startedAt) || 0
-        if (startedAt <= 0) return false
-        return startedAt > (Number(seen) || 0)
+        // 2.8.3 P1: 同日复用不再刷新 startedAt, 最近一次活动看 lastActivityAt (缺省回退 startedAt)
+        var activityAt = Math.max(startedAt, Number(run.lastActivityAt) || 0)
+        if (activityAt <= 0) return false
+        return activityAt > (Number(seen) || 0)
       }
 
       /**
@@ -2714,6 +2743,8 @@ window.__ModuleLoader__.load({
        * 已有的那几句后面
        */
       function echoItemOf(sessionId, line) {
+        // 2.8.3 P0: 主动场是 talk 场, origin:'backend' 的后台补行 / internal 开场行绝不画成气泡
+        if (line && (line.origin === 'backend' || line.origin === 'internal')) return null
         var item = outItemOf(line)
         item.id = 'echo\u0001' + String(sessionId) + '\u0001' + String(line.seq)
         item.seq = ECHO_SEQ_BASE + (Number(line.seq) || 0)
@@ -2748,7 +2779,9 @@ window.__ModuleLoader__.load({
           // 同一条取过就不再上屏 (2026-11-28, R3): 换场回来时 `portalOut` 会给全量, 不去重就两份
           if (seen[seq] === true) continue
           seen[seq] = true
-          echoes.push(echoItemOf(echoSession, one))
+          var echoItem = echoItemOf(echoSession, one)
+          if (!echoItem) continue
+          echoes.push(echoItem)
           added += 1
         }
         // 水位记在场景上: A→B→A 换回来时从这里续取, 不从 0 重取
@@ -2785,6 +2818,7 @@ window.__ModuleLoader__.load({
        * @returns {number} 这一拍补进来几场
        */
       function adoptProactiveRuns(proactive) {
+        rememberTalkSessions(proactive)
         var runs = proactive && Array.isArray(proactive.recent) ? proactive.recent.slice() : []
         var newest = proactive && typeof proactive.session === 'string' ? proactive.session : ''
         if (newest !== '') {
@@ -2792,15 +2826,23 @@ window.__ModuleLoader__.load({
           for (var k = 0; k < runs.length; k += 1) {
             if (runs[k] && runs[k].session === newest) known = true
           }
-          if (!known) runs.push({ session: newest, startedAt: Number(proactive.startedAt) || 0 })
+          if (!known) {
+            runs.push({
+              session: newest,
+              startedAt: Number(proactive.startedAt) || 0,
+              lastActivityAt: Number(proactive.lastActivityAt) || 0,
+            })
+          }
         }
         runs.sort(function (a, b) {
-          return (Number(a && a.startedAt) || 0) - (Number(b && b.startedAt) || 0)
+          var aAt = Math.max(Number(a && a.startedAt) || 0, Number(a && a.lastActivityAt) || 0)
+          var bAt = Math.max(Number(b && b.startedAt) || 0, Number(b && b.lastActivityAt) || 0)
+          return aAt - bAt
         })
         var adopted = 0
         for (var i = 0; i < runs.length; i += 1) {
           if (!proactiveNew(runs[i], proactiveSeen)) continue
-          proactiveSeen = Number(runs[i].startedAt) || proactiveSeen
+          proactiveSeen = Math.max(Number(runs[i].startedAt) || 0, Number(runs[i].lastActivityAt) || 0) || proactiveSeen
           if (adoptEchoRun(runs[i])) adopted += 1
         }
         return adopted
@@ -3150,7 +3192,7 @@ window.__ModuleLoader__.load({
           outState = 'loading'
           var full = call2('portalOut', sessionId, 0)
           if (full && Array.isArray(full.lines)) {
-            outLines = full.lines
+            outLines = []
             outState = 'ready'
           } else {
             outLines = []
@@ -3158,9 +3200,15 @@ window.__ModuleLoader__.load({
           }
           releasedIds = {}
           seenSeq = {}
-          for (var i = 0; i < outLines.length; i++) {
-            releasedIds[outLines[i].seq] = true
-            seenSeq[outLines[i].seq] = true
+          var rawLines = full && Array.isArray(full.lines) ? full.lines : []
+          var talkNow = isTalkSession(sessionId)
+          for (var i = 0; i < rawLines.length; i++) {
+            if (!rawLines[i]) continue
+            // 2.8.3 P0: talk 场旧数据里的 origin:'backend' 补行不进门户时间线 (show only lw_say)
+            if (talkNow && isInternalOutLine(rawLines[i])) continue
+            releasedIds[rawLines[i].seq] = true
+            seenSeq[rawLines[i].seq] = true
+            outLines.push(rawLines[i])
           }
           outNext = full && typeof full.next === 'number' ? full.next : 0
           outReleaseAt = Date.now()
@@ -3177,13 +3225,17 @@ window.__ModuleLoader__.load({
         var lines = tail && Array.isArray(tail.lines) ? tail.lines : []
         if (lines.length === 0) return
         var fresh = []
+        var talkTail = isTalkSession(sessionId)
         for (var k = 0; k < lines.length; k++) {
           var one = lines[k]
           if (seenSeq[one.seq] === true) continue
           seenSeq[one.seq] = true
+          if (talkTail && isInternalOutLine(one)) continue
           outLines.push(one)
           fresh.push(one)
         }
+        // 取水位推进到这一批的尾 (即使整批都是被过滤掉的后台补行, 也不重复取)
+        if (tail && typeof tail.next === 'number' && tail.next > outNext) outNext = tail.next
         if (fresh.length === 0) return
         // **取水位立刻推到这一批的尾**: 原来只在"上屏那一刻"推进, 于是两次 `onOut` 之间还没放完时, 第二次
         // 会把同一批再取一遍 —— 2026-11-08 真机上就是这么炸的 (一串重复的表情泡)。显示仍然只认
@@ -3511,6 +3563,7 @@ window.__ModuleLoader__.load({
         // 2026-11-28 (R3): 取与画各管一道 —— 这里按 `id` 再挡一次, 同一句不许上屏两遍
         var echoIds = {}
         for (var w = 0; w < echoes.length; w += 1) {
+          if (!echoes[w]) continue
           if (echoes[w].session === sessionId) continue
           var echoId = String(echoes[w].id || '')
           if (echoId !== '') {
@@ -3523,7 +3576,8 @@ window.__ModuleLoader__.load({
         // 手机自己在影子根下也开过场 (终端里"新建一场与电脑连的对话"), 那一场走 `lw_say`, 再补一份
         // 就是两条一模一样的气泡; 反过来电脑那一场永远没有 `lw/out` (电脑上没装 `lw_say`), 于是
         // 11-28 那条"正文不进门户"的口径在这里等于让人永远看不见电脑答了什么
-        if (peerRows.length > 0) {
+        // 2.8.3 P0: talk 场只认 lw_say 写进 lw/out 的行, 后台正文不兜底显示
+        if (peerRows.length > 0 && !isTalkSession(sessionId)) {
           var spokeInOut = false
           for (var so = 0; so < outLines.length; so += 1) {
             if (Number(outLines[so].at) >= lastUserTime) spokeInOut = true
@@ -3536,7 +3590,8 @@ window.__ModuleLoader__.load({
         // 正文不是"她说的" —— 门户不再拿它冒充一句话 (旧行为见推送口径正本的 §二 2.2 表第 6 行):
         // 这一行只回答"是不是没回", 不是气泡、不写盘、不进 `carried`. 判据只在 `outState === 'ready'`
         // (确认这一场读到了) 时才认, `loading` / `failed` 都不画 —— 免得把"还没读到"说成"她没说"
-        if (outState === 'ready' && !phaseThinking() && repliedOwner >= 0) {
+        // 2.8.3 P0: talk 场选择沉默是正常的, 不画"这一轮只在后台说了话"那一行
+        if (outState === 'ready' && !phaseThinking() && repliedOwner >= 0 && !isTalkSession(sessionId)) {
           var spoke = false
           // 已经取到、还没放出来的行也算"她说了" (她可能正好在 `gapMs` 那一拍里排队)
           for (var s = 0; s < outLines.length; s += 1) {
@@ -8937,6 +8992,7 @@ window.__ModuleLoader__.load({
         // 这一拍顺便兜一件事: FileObserver 漏了事件时把她说的话补读回来
         var wasThinking = phaseThinking()
         status = call('portalStatus')
+        rememberTalkSessions(status && status.proactive)
         loadOut(false)
         if (phaseThinking() !== wasThinking) renderFlow()
         var ledger = call('portalSession')
@@ -10835,12 +10891,15 @@ window.__ModuleLoader__.load({
         try {
           restore()
           status = call('portalStatus')
+          rememberTalkSessions(status && status.proactive)
           // 挂载这一刻文件里记着的主动场: **十分钟内的算"最新的消息"**, 第一拍就接进当前对话 —— 这样
           // "打开应用看到最新那句"与"页面被系统重建过"两条都不靠运气; 更早的就是上一次开机的事, 不接
           // (`startedAt` 变大才算新, 见 [proactiveNew]; 减一 = 只补最新那一场, 不把 `recent` 里更早的
           // 全翻上来 —— 2.8.1 #8 加了 `recent` 之后这一格必须这么写)
           var openedRun = status && status.proactive ? status.proactive : null
-          var openedAt = openedRun ? Number(openedRun.startedAt) || 0 : 0
+          var openedAt = openedRun
+            ? Math.max(Number(openedRun.startedAt) || 0, Number(openedRun.lastActivityAt) || 0)
+            : 0
           proactiveSeen = openedAt > 0 && Date.now() - openedAt <= RECENT_PROACTIVE_MS ? openedAt - 1 : openedAt
           renderDrawer()
           refresh()

@@ -952,7 +952,8 @@ check('值不值得打扰: 净收益真值表 cost 0/1/2/3 × rest 5 / check 3 /
  * 在下面单独一只 (游戏里随口一句被压住)
  */
 const costCandidates = { usage: { today: [gameRow] }, checks: [checkTime] }
-const costlyGame = { ...costCandidates, usage: { ...costCandidates.usage, foreground: front(GAME) } }
+// 2.8.3: rest 按连续使用事件触发 (foreground.since 起算), 这条成本用例需要真实连续使用超过 appMinutes
+const costlyGame = { ...costCandidates, usage: { ...costCandidates.usage, foreground: front(GAME, { since: NOW - 3 * HOUR }) } }
 
 check('① 游戏里 (cost 1, 把 gameCost 调成 1) -> 开口 rest', (() => {
   const one = judgeRouter(base({ rules: { gameCost: 1 }, ...costlyGame }))

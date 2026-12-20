@@ -847,8 +847,10 @@ check('一天一场: 当天那场还活着就接着说, 跨天才新开', [
   /proactiveRun\.day === today/u.test(host),
   /proactiveRun\.day = today/u.test(host),
   /day: proactiveRun\.day/u.test(host),
-  /last\.session === session\) proactiveRecent\[proactiveRecent\.length - 1\] = one/u.test(host),
-], [true, true, true, true])
+  // 2.8.3 P1: 复用保持这一场真正创建的时刻, 最近活动单独更新
+  /last\.lastActivityAt = startedAt/u.test(host),
+  /proactiveRun\.lastActivityAt = startedAt/u.test(host),
+], [true, true, true, true, true])
 check('面板只显示真读数: 没有 proactiveNext, 改读 nextAt / todaySpoken', [
   !/proactiveNext/u.test(panel),
   /routerNextAt/u.test(panel),
