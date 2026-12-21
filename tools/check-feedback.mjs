@@ -169,11 +169,26 @@ check('普通反馈兜底复制完整草稿并打开对应去处 / 显示地址'
   feedbackDialog.includes('refused = openPage(context, target)'),
   feedbackDialog.includes('Feedback.ISSUE_PAGE'),
   feedbackDialog.includes('Feedback.mailUrl(mailSubject)'),
-  feedbackDialog.includes('Feedback.fallbackUrl(chosen, mailSubject)'),
+  feedbackDialog.includes('Feedback.fallbackUrl(submittedChosen, mailSubject)'),
   feedbackDialog.includes('R.string.settings_feedback_fallback_url'),
   feedbackDialog.includes('PublicUrls.GROUP_QQ'),
   feedbackDialog.includes('PublicUrls.GROUP_FEISHU'),
 ], [true, true, true, true, true, true, true, true, true])
+check('普通反馈提交时快照草稿 / 方式 / 去处, 慢请求不被切 Tab 或改文本错配', [
+  feedbackDialog.includes('val submittedKind = kind'),
+  feedbackDialog.includes('val submittedBody = body'),
+  feedbackDialog.includes('val submittedContact = contact'),
+  feedbackDialog.includes('val submittedAttachment = attachment'),
+  feedbackDialog.includes('val submittedDraft = Feedback.compose('),
+  feedbackDialog.includes('val submittedChosen = if (submittedKind == 0) Feedback.Kind.ISSUE else Feedback.Kind.EMAIL'),
+  feedbackDialog.includes('FeedbackMail.send(channel, mailSubject, submittedDraft)'),
+  feedbackDialog.includes('FeedbackIssue.create(channel.githubToken, title, submittedDraft)'),
+  feedbackDialog.includes('kind = submittedChosen,\n                        body = submittedBody,\n                        contact = submittedContact,'),
+  feedbackDialog.includes('submittedDraft,\n                            Feedback.fallbackUrl(submittedChosen, mailSubject),'),
+  feedbackDialog.includes('onTabSelected = { if (!busy) kind = it }'),
+  feedbackDialog.includes('enabled = !busy'),
+  feedbackDialog.includes('draftText()'),
+], [true, true, true, true, true, true, true, true, true, true, true, true, false])
 check('人类入口不把程序 POST 接口当网页打开', [
   doctorDialog.includes('PublicUrls.FEEDBACK_ENDPOINT'),
   feedbackDialog.includes('PublicUrls.FEEDBACK_ENDPOINT'),
@@ -209,13 +224,16 @@ check('失败原因脱敏覆盖凭据 / 令牌 / 路径 / 长度', [
   incident.includes('const val MAX_REASON = 240'),
   incident.includes('return "未提供"'),
 ], [true, true, true, true, true, true, true, true])
-check('自检对话框接收 incident 并展示完整报告', [
+check('自检对话框接收 incident 并展示可手动选字的完整报告', [
   doctorDialog.includes('incident: FailureIncident? = null'),
-  doctorDialog.includes('Doctor.collect(context, incident)'),
+  doctorDialog.includes('remember(incident) { mutableStateOf(Doctor.collect(context, incident)) }'),
   doctorDialog.includes('PublicUrls.QQ_GROUP'),
   doctorDialog.includes('PublicUrls.FEEDBACK_PAGE'),
   doctorDialog.includes('PublicUrls.GROUP_QQ'),
-], [true, true, true, true, true])
+  doctorDialog.includes('SelectionContainer {'),
+  doctorDialog.includes('fun copyReport(): Boolean = runCatching {'),
+  doctorDialog.includes('R.string.doctor_copy_failed'),
+], [true, true, true, true, true, true, true, true])
 check('自检上报失败: 复制完整报告 + 打开正确反馈页 + 地址可见 + 不假装成功', [
   doctorDialog.includes('clipboard?.setPrimaryClip(ClipData.newPlainText("Luwi doctor", text))'),
   doctorDialog.includes('fallbackUrl = PublicUrls.FEEDBACK_PAGE'),
@@ -224,7 +242,8 @@ check('自检上报失败: 复制完整报告 + 打开正确反馈页 + 地址�
   doctorDialog.includes('R.string.doctor_fallback_not_copied'),
   doctorDialog.includes('outcome = error'),
   doctorDialog.includes('outcome = ""'),
-], [true, true, true, true, true, true, true])
+  doctorDialog.includes('copyFailed = !copied'),
+], [true, true, true, true, true, true, true, true])
 check('开屏失败面板记录页面故障原因并传阶段标记', [
   host.includes('onProblem = { pageReason = it }'),
   host.includes('onProblem: (String) -> Unit = {}'),
@@ -242,13 +261,20 @@ check('原生启动失败页带阶段 / WebView / 宿主状态, 不依赖 WebVie
   host.includes('failureStage: FailureStage? = null'),
   host.includes('pageReason: String = ""'),
 ], [true, true, true, true, true, true])
-check('启动失败页复制的是完整脱敏诊断而非裸原因', [
+check('启动失败页复制的是完整脱敏诊断而非裸原因, 剪贴板异常不假报成功', [
   host.includes('Doctor.collect(context, incident).toText('),
   host.includes('FeedbackSubmit.appLine(context)'),
   host.includes('FeedbackSubmit.deviceLine(context)'),
   host.includes('ClipData.newPlainText("Luwi diagnostics", full)'),
+  host.includes('if (copied) R.string.doctor_copied else R.string.boot_copy_failed'),
   host.includes('newPlainText("Luwi", failure.reason)') === false,
-], [true, true, true, true, true])
+], [true, true, true, true, true, true])
+check('阶段切换不重置正在看的报告框与展开日志, 只刷新 incident', [
+  host.includes('var expanded by remember(failure) { mutableStateOf(false) }'),
+  host.includes('var reportFailure by remember(failure) { mutableStateOf(false) }'),
+  host.includes('remember(failure, failureStage)'),
+  host.includes('val incident = remember(failure, stageKind, pageReason)'),
+], [true, true, false, true])
 check('启动失败页的按钮指向正确目标并共享 incident', [
   host.includes('R.string.boot_retry'),
   host.includes('R.string.boot_copy_diag'),
@@ -338,6 +364,8 @@ const newKeys = [
   'doctor_open_qq_group',
   'doctor_fallback_copied',
   'doctor_fallback_not_copied',
+  'doctor_copy_failed',
+  'boot_copy_failed',
 ]
 for (const key of newKeys) {
   const pattern = new RegExp(`<string name="${key}">`, 'g')

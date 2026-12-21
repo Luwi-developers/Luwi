@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
@@ -81,7 +82,8 @@ internal fun DoctorDialog(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    var report by remember { mutableStateOf(Doctor.collect(context, incident)) }
+    // 失败阶段切换时只刷新报告内容, 不重置正在看的对话框或发送状态
+    var report by remember(incident) { mutableStateOf(Doctor.collect(context, incident)) }
     var askingToSend by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     // null = 还没报过, "" = 报成功, 其它 = 一句人话
@@ -90,6 +92,8 @@ internal fun DoctorDialog(
     var fallbackCopied by remember { mutableStateOf(false) }
     var fallbackUrl by remember { mutableStateOf<String?>(null) }
     var openProblem by remember { mutableStateOf<String?>(null) }
+    // 手动复制是否失败; 报告区始终可长按选字, 失败时给可执行提示而不是假报已复制
+    var copyFailed by remember { mutableStateOf(false) }
 
     val text = remember(report) {
         report.toText(
@@ -98,16 +102,33 @@ internal fun DoctorDialog(
         )
     }
 
+    fun copyReport(): Boolean = runCatching {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Luwi doctor", text))
+        clipboard != null
+    }.getOrDefault(false)
+
     fun copyOut() {
-        context.getSystemService(ClipboardManager::class.java)
-            ?.setPrimaryClip(ClipData.newPlainText("Luwi doctor", text))
-        Toast.makeText(context, R.string.doctor_copied, Toast.LENGTH_SHORT).show()
+        val copied = copyReport()
+        copyFailed = !copied
+        Toast.makeText(
+            context,
+            if (copied) R.string.doctor_copied else R.string.doctor_copy_failed,
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     fun copyGroup() {
-        context.getSystemService(ClipboardManager::class.java)
-            ?.setPrimaryClip(ClipData.newPlainText("Luwi group", PublicUrls.QQ_GROUP))
-        Toast.makeText(context, R.string.doctor_group_copied, Toast.LENGTH_SHORT).show()
+        val copied = runCatching {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText("Luwi group", PublicUrls.QQ_GROUP))
+            clipboard != null
+        }.getOrDefault(false)
+        Toast.makeText(
+            context,
+            if (copied) R.string.doctor_group_copied else R.string.doctor_copy_failed,
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     OverlayDialog(
@@ -126,18 +147,23 @@ internal fun DoctorDialog(
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = 12.dp),
             ) {
-                text.lineSequence().forEach { line ->
-                    // 只有 FAIL 用红: 别的都用次级色, 免得满屏红把人吓一跳
-                    val color = if (line.startsWith("[FAIL]")) {
-                        colorScheme.error
-                    } else {
-                        colorScheme.onSurfaceVariantSummary
+                // 剪贴板不可用时人还能长按选字复制完整报告 (手动兜底必须真的可执行)
+                SelectionContainer {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        text.lineSequence().forEach { line ->
+                            // 只有 FAIL 用红: 别的都用次级色, 免得满屏红把人吓一跳
+                            val color = if (line.startsWith("[FAIL]")) {
+                                colorScheme.error
+                            } else {
+                                colorScheme.onSurfaceVariantSummary
+                            }
+                            Text(
+                                text = line,
+                                style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
+                                color = color,
+                            )
+                        }
                     }
-                    Text(
-                        text = line,
-                        style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
-                        color = color,
-                    )
                 }
             }
 
@@ -183,6 +209,7 @@ internal fun DoctorDialog(
                     fallbackCopied = false
                     fallbackUrl = null
                     openProblem = null
+                    copyFailed = false
                     report = Doctor.collect(context, incident)
                 }
                 if (report.needsAttention) {
@@ -244,6 +271,14 @@ internal fun DoctorDialog(
                     }
                 }
             }
+            if (copyFailed) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.doctor_copy_failed),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colorScheme.error,
+                )
+            }
             openProblem?.let { problem ->
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -298,15 +333,13 @@ internal fun DoctorDialog(
                                     fallbackCopied = false
                                     fallbackUrl = null
                                     openProblem = null
+                                    copyFailed = false
                                 } else {
                                     // 断网 / 接口报错: 先把完整报告放进剪贴板, 再打开官网的人类反馈页
-                                    val copied = runCatching {
-                                        val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                        clipboard?.setPrimaryClip(ClipData.newPlainText("Luwi doctor", text))
-                                        clipboard != null
-                                    }.getOrDefault(false)
+                                    val copied = copyReport()
                                     outcome = error
                                     fallbackCopied = copied
+                                    copyFailed = !copied
                                     fallbackUrl = PublicUrls.FEEDBACK_PAGE
                                     openProblem = openPage(context, PublicUrls.FEEDBACK_PAGE)
                                 }

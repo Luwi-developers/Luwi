@@ -2741,10 +2741,11 @@ private fun HostBootPanel(
     val context = LocalContext.current
     val failure = status as? HostStatus.Failed
     val stageKind = failureStage ?: if (failure != null) FailureStage.HOST_START else null
-    var expanded by remember(failure, failureStage) { mutableStateOf(false) }
+    // 只在宿主失败状态本身变化时重置; 页面阶段 STUCK <-> DOWN_GAVE_UP <-> UP 切换不能关掉正在看的报告框
+    var expanded by remember(failure) { mutableStateOf(false) }
     // 起不来的时候设置页可能都进不去, 自检这条路得摆在这一屏上
     // (2026-11-08 主人: 自检修不了, 由他自己决定要不要匿名上报)
-    var reportFailure by remember(failure, failureStage) { mutableStateOf(false) }
+    var reportFailure by remember(failure) { mutableStateOf(false) }
     // 失败现场: 页面停摆时宿主其实还 Running, 也要把阶段 / 脱敏原因 / WebView / 宿主状态一起带上
     val incident = remember(failure, stageKind, pageReason) {
         stageKind?.let { kind ->
@@ -2870,9 +2871,16 @@ private fun HostBootPanel(
                             app = FeedbackSubmit.appLine(context),
                             device = FeedbackSubmit.deviceLine(context),
                         )
-                        context.getSystemService(android.content.ClipboardManager::class.java)
-                            ?.setPrimaryClip(ClipData.newPlainText("Luwi diagnostics", full))
-                        Toast.makeText(context, R.string.doctor_copied, Toast.LENGTH_SHORT).show()
+                        val copied = runCatching {
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Luwi diagnostics", full))
+                            clipboard != null
+                        }.getOrDefault(false)
+                        Toast.makeText(
+                            context,
+                            if (copied) R.string.doctor_copied else R.string.boot_copy_failed,
+                            Toast.LENGTH_LONG,
+                        ).show()
                     },
                 )
                 TextButton(

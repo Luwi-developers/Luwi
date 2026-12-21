@@ -33,6 +33,7 @@
     <string name="boot_log_collapse">Tap to collapse</string>
     <string name="boot_retry">Retry</string>
     <string name="boot_copy_diag">Copy diagnostics</string>
+    <string name="boot_copy_failed">Clipboard is unavailable. Open Self-check &amp; report, then long-press the report to copy it manually.</string>
     <string name="boot_feedback">Feedback page</string>
     <string name="boot_group">Join QQ group</string>
 
@@ -1289,6 +1290,7 @@
     <string name="doctor_entry_from_guide">Stuck here? Self-check &amp; report</string>
     <string name="doctor_copy">Copy report</string>
     <string name="doctor_copied">Copied</string>
+    <string name="doctor_copy_failed">Clipboard is unavailable. Long-press the report above, select all and copy it manually, then retry.</string>
     <string name="doctor_recheck">Check again</string>
     <string name="doctor_send">Report anonymously</string>
     <string name="doctor_sending">Sending…</string>
@@ -1303,7 +1305,7 @@
     <string name="doctor_feedback_page">Feedback page</string>
     <string name="doctor_open_qq_group">Open QQ group</string>
     <string name="doctor_fallback_copied">Could not send; the full report was copied. Open the feedback page and paste it: %1$s</string>
-    <string name="doctor_fallback_not_copied">Could not send and the clipboard is unavailable. Copy the full report above and open: %1$s</string>
+    <string name="doctor_fallback_not_copied">Could not send and the clipboard is unavailable. Long-press the full report above to copy it, then open: %1$s</string>
     <string name="boot_failed_report">Report this error</string>
 
     <!-- 2.8.1 #16: 开发板块, 两件伴侣软件由用户自己下载 -->
