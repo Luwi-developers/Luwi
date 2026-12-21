@@ -9358,26 +9358,66 @@ function routerContractV2(input, decision) {
 /**
  * 2.8.3 P0-3: rest 候选按"使用事件"去重
  *
- * 不再把"当天累计 >= appMinutes"当每拍都命中的静态条件。应用侧 `usage.json` 的
+ * 不再把"当天累计 >= appMinutes"当每拍都命中的静态条件. 应用侧 `usage.json` 的
  * `foreground = {pkg, since}` 给出当前这一段的开始时刻: 同一次连续使用只提醒一次
- * (事件键 = 日期 + tier + 应用 + 使用时段 since), 直到用户回应或离开后出现新的使用时段.
- * 用户回应后从回应时刻重新计时, 而不是每 30 分钟机械重复.
+ * (事件键 = 日期 + tier + 应用 + 使用时段 since), 同键命中后不再开口; 用户回应
+ * (`lastUserAt` 晚于上一次提醒) 就从回应时刻重新计时, 离开后回来 `since` 变新就是
+ * 新使用时段. 用户回应 / 新时段都要重新用满 appMinutes 才允许再次触发.
  *
- * 旧版应用 / 老数据没有 foreground 这一格时才退回"今天累计"口径, 同样按事件键去重.
+ * 真实 usage.json 没有 foreground (熄屏 / 桌面 / 读不到) 时就是"此刻没有在用应用", 不出 rest;
+ * 只有纯 today 的老数据 / 旧版应用读数才退回今天累计口径, 同样按事件键去重.
  */
+
+/** 一段连续使用的事件键: 日期 + tier + 应用 + 使用时段开始时刻 (纯函数) */
+function routerRestEventKey(day, tier, pkg, since) {
+  const start = Number.isFinite(Number(since)) ? Math.max(0, Math.floor(Number(since))) : 0
+  return `${day}|${tier}|${pkg}|${start}`
+}
+
+/**
+ * 真开口确认后写进 router.json.restGuard 的那笔账 (纯函数)
+ *
+ * 只在 decision 带 restEvent (v2 契约) 时生成; routerMarkSaid 照这一份落盘, 判据也拿它
+ * 模拟多拍. `at` 是确认开口的时刻: 用户回应必须晚于它才算"提醒之后回应"
+ */
+function routerRestGuardOf(decision, at) {
+  const event = decision?.restEvent
+  if (!event || typeof event !== 'object') return null
+  const key = String(event.key ?? '')
+  if (key === '') return null
+  return {
+    day: String(event.day ?? key.split('|')[0] ?? ''),
+    key,
+    at: Number(at) || Number(event.at) || 0,
+    pkg: String(event.pkg ?? ''),
+    tier: String(event.tier ?? ''),
+    since: Math.max(0, Math.floor(Number(event.since) || 0)),
+  }
+}
+
+/** usage.json 是不是应用写的快照 (带前景/时间戳/版本任一格); 纯 today 的手写老数据不算 (纯函数) */
+function routerUsageSnapshotLike(usage) {
+  if (!usage || typeof usage !== 'object') return false
+  return ['foreground', 'at', 'day', 'v', 'access']
+    .some((key) => Object.prototype.hasOwnProperty.call(usage, key))
+}
+
 function routerRestCandidate(input, rules, now, interrupt) {
   const line = Math.round(Number(rules?.appMinutes))
   if (!Number.isFinite(line) || line <= 0) return null
   const usage = input?.usage && typeof input.usage === 'object' ? input.usage : {}
   const today = Array.isArray(usage.today) ? usage.today : []
-  const hasForegroundField = Object.prototype.hasOwnProperty.call(usage, 'foreground')
-  const fg = usage.foreground && typeof usage.foreground === 'object' ? usage.foreground : null
-  const fgPkg = String(fg?.pkg ?? '')
   const guard = input?.restGuard && typeof input.restGuard === 'object' ? input.restGuard : null
   const lastUserAt = Number(input?.lastUserAt ?? 0) || 0
   const day = routerDayKey(now)
   const respondedSince = Boolean(guard && lastUserAt > Number(guard.at ?? 0))
-  if (hasForegroundField) {
+  const eventOf = (key, pkg, tier, since) => ({
+    day, key, pkg, tier, since: Math.max(0, Math.floor(Number(since) || 0)), at: now,
+  })
+  if (routerUsageSnapshotLike(usage)) {
+    const fg = usage.foreground && typeof usage.foreground === 'object' ? usage.foreground : null
+    const fgPkg = String(fg?.pkg ?? '')
+    // 真实 usage.json 的 foreground 缺席 / null = 此刻没有在用应用, 不再让今天累计生成 rest 候选
     if (fgPkg === '') return null
     const row = today.find((one) => one && String(one?.pkg ?? '') === fgPkg)
     if (routerExcludedApp(row ?? { pkg: fgPkg })) return null
@@ -9389,9 +9429,11 @@ function routerRestCandidate(input, rules, now, interrupt) {
     }
     const tier = routerRestTier(app)
     const since = Number(fg?.since ?? 0) || 0
-    const key = `${day}|${tier}|${fgPkg}|${Math.max(0, Math.floor(since))}`
+    const key = routerRestEventKey(day, tier, fgPkg, since)
+    // 同键命中后同段不再开口; 只有用户回应过 (回应晚于上一次提醒) 或离开后新 since 才放行
     const sameEvent = Boolean(guard && String(guard.key ?? '') === key)
     if (sameEvent && !respondedSince) return null
+    // 新增连续使用时长: 从这一段 since 起算; 用户回应过就从回应时刻重新计时
     let from = since > 0 ? since : now
     if (lastUserAt > from) from = lastUserAt
     if (now - from < line * 60000) return null
@@ -9404,16 +9446,22 @@ function routerRestCandidate(input, rules, now, interrupt) {
       tier,
       brief: `${app.label} 已连续 ${minutes} 分钟, 现在 ${routerClockText(now)}`,
       ...(input?.contract === 'v2' && input?.rules?.legacy !== true
-        ? { restEvent: { key, pkg: fgPkg, tier, at: now } } : {}),
+        ? { restEvent: eventOf(key, fgPkg, tier, since) } : {}),
     }
   }
-  // 旧数据没有 foreground 这一格: 退回今天累计口径, 但仍然按事件键去重
+  // 旧版应用 / 纯 today 老数据 (整个 usage 没有快照标记): 退回今天累计口径, 仍然按事件键去重
   const heaviest = heaviestUsageApp(today, line)
   if (!heaviest) return null
   const tier = routerRestTier(heaviest)
   const key = `${day}|${tier}|${heaviest.pkg}|today`
-  const sameEvent = Boolean(guard && String(guard.key ?? '') === key)
-  if (sameEvent) {
+  // 同键命中, 或同一应用今天已经按 foreground 时段键记过账 (快照新旧交替) 都算同一件事
+  const sameGuard = Boolean(guard && (
+    String(guard.key ?? '') === key
+    || (String(guard.day ?? '') === day
+      && String(guard.tier ?? '') === tier
+      && String(guard.pkg ?? '') === heaviest.pkg)
+  ))
+  if (sameGuard) {
     if (!respondedSince) return null
     if (now - lastUserAt < line * 60000) return null
   }
@@ -9425,7 +9473,7 @@ function routerRestCandidate(input, rules, now, interrupt) {
     tier,
     brief: `${heaviest.label} 今天 ${heaviest.minutes} 分钟, 现在 ${routerClockText(now)}`,
     ...(input?.contract === 'v2' && input?.rules?.legacy !== true
-      ? { restEvent: { key, pkg: heaviest.pkg, tier, at: now } } : {}),
+      ? { restEvent: eventOf(key, heaviest.pkg, tier, 0) } : {}),
   }
 }
 
@@ -11660,12 +11708,17 @@ async function routerGapMs() {
   return low + Math.floor(Math.random() * Math.max(1, high - low))
 }
 
+/** `dailyCap` 收成 1..12 的整数 (纯函数): 缺省 / 坏值回 6, 越界夹回边界 */
+function routerDailyCapOf(value) {
+  const raw = Number(value)
+  if (!Number.isFinite(raw)) return ROUTER_DAILY_CAP_DEFAULT
+  return Math.min(ROUTER_DAILY_CAP_MAX, Math.max(ROUTER_DAILY_CAP_MIN, Math.floor(raw)))
+}
+
 /** 每日开口上限 (设置页写 `sim.json.router.dailyCap`, 缺省 6, 夹 1..12) */
 async function routerDailyCap() {
   const sim = await readSimJson()
-  const raw = Number(sim?.router?.dailyCap)
-  if (!Number.isFinite(raw)) return ROUTER_DAILY_CAP_DEFAULT
-  return Math.min(ROUTER_DAILY_CAP_MAX, Math.max(ROUTER_DAILY_CAP_MIN, Math.floor(raw)))
+  return routerDailyCapOf(sim?.router?.dailyCap)
 }
 
 /** `router.json.budget` 里今天已经说了几句 (跨天自动归零) */
@@ -12214,6 +12267,8 @@ async function routerMarkSaid(decision, quota = { checkMessages: 1 }) {
     : (decision?.kind === 'check' && decision?.id
       ? { ...saidBefore, [String(decision.id)]: saidKey }
       : saidBefore)
+  // 2.8.3 P0-3: rest 提醒按使用事件记账 (同一份纯函数生成, 判据拿它模拟多拍)
+  const restGuard = routerRestGuardOf(decision, now)
   await writeRouterJson(routerStatePath(), {
     ...state,
     v: 1,
@@ -12228,18 +12283,8 @@ async function routerMarkSaid(decision, quota = { checkMessages: 1 }) {
     // 压住的那笔账真说出来了就清掉 (2.8.1 #29): 留着它会让 `lw_router op=status` 一直报"攒着"
     heldBack: null,
     budget,
-    // 2.8.3 P0-3: rest 提醒按使用事件记账, 同一次连续使用只提醒一次
-    ...(decision?.restEvent && typeof decision.restEvent === 'object'
-      ? {
-        restGuard: {
-          day,
-          key: String(decision.restEvent.key ?? ''),
-          at: now,
-          pkg: String(decision.restEvent.pkg ?? ''),
-          tier: String(decision.restEvent.tier ?? ''),
-        },
-      }
-      : {}),
+    // 同一次连续使用只提醒一次; 非 rest 开口不动上一笔 restGuard (展开 ...state 保留)
+    ...(restGuard ? { restGuard: { ...restGuard } } : {}),
     ...(Object.keys(checksSaid).length > 0 ? { checksSaid } : {}),
   })
   if (decision?.kind !== 'wish' || !decision?.id) return
