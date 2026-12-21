@@ -25,7 +25,7 @@ import java.net.URL
  */
 internal object FeedbackSubmit {
 
-    /** 后端地址 (例如 `https://luwi.dpdns.org/feedback`); 空 = 只走本地兜底 */
+    /** 后端地址的偏好键 (值由 [PublicUrls.FEEDBACK_ENDPOINT] 与迁移规则决定) */
     const val KEY_ENDPOINT = "feedback-endpoint"
 
     /**
@@ -35,7 +35,7 @@ internal object FeedbackSubmit {
      * Secrets 里, 包里只有这个地址; 设备上若另有一份本地凭据 (`feedback-channel.json`), 那一条优先
      * (主人本机那一档), 这里是其余所有设备的通路
      */
-    const val DEFAULT_ENDPOINT = "https://luwi.dpdns.org/feedback"
+    const val DEFAULT_ENDPOINT = PublicUrls.FEEDBACK_ENDPOINT
 
     /** 与设置页那些偏好同一个文件 */
     private const val STORE = "luwi"
@@ -49,13 +49,24 @@ internal object FeedbackSubmit {
      */
     private const val TIMEOUT_MS = 10_000
 
-    /** 现在配的后端地址: 存过就用存的 (自建 / 换一台), 没存过就是官网那一台 */
-    fun endpoint(context: Context): String = context
-        .getSharedPreferences(STORE, Context.MODE_PRIVATE)
-        .getString(KEY_ENDPOINT, null)
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-        ?: DEFAULT_ENDPOINT
+    /**
+     * 现在配的后端地址: 升级时清掉旧默认值, 自定义 (自建 / 换一台) 保留; 否则回官网那一台
+     */
+    fun endpoint(context: Context): String {
+        val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_ENDPOINT, null)
+        val kept = AddressMigration.keep(
+            StoredAddress.FEEDBACK_ENDPOINT,
+            raw,
+            PublicUrls.FEEDBACK_ENDPOINT,
+        )
+        if (kept != raw?.trim()) {
+            prefs.edit().apply {
+                if (kept == null) remove(KEY_ENDPOINT) else putString(KEY_ENDPOINT, kept)
+            }.apply()
+        }
+        return kept ?: PublicUrls.FEEDBACK_ENDPOINT
+    }
 
     /** 应用那一行: `2.7.9 (16)` —— 与「关于」里念的是同一对读数 */
     fun appLine(context: Context): String =

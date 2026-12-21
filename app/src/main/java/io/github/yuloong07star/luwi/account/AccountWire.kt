@@ -1,5 +1,6 @@
 package io.github.yuloong07star.luwi.account
 
+import io.github.yuloong07star.luwi.feedback.PublicUrls
 import java.security.SecureRandom
 import java.time.Instant
 import java.time.ZoneId
@@ -20,8 +21,8 @@ import kotlinx.serialization.json.longOrNull
  * 服务端契约见 `Luwi-html/functions/api/account/{poll,entitlement}.js` 与 `functions-lib/session.js`
  */
 
-/** 官网的基址 (与反馈中转那一台是同一个) */
-const val SITE_BASE = "https://luwi.dpdns.org"
+/** 官网的基址 (与反馈中转那一台是同一个, 取自唯一公开地址表) */
+const val SITE_BASE = PublicUrls.SITE_ORIGIN
 
 /** 登录发起页: 带 `ls` 时它把「用 GitHub 登录」指向带 state 的那条路 */
 const val LOGIN_PATH = "/login"

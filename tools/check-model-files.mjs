@@ -32,6 +32,7 @@ function check(name, got, want) {
 const host = await read('host-plugin/index.mjs')
 const speech = await read('app/src/main/java/io/github/yuloong07star/luwi/voice/SpeechModelDownload.kt')
 const wake = await read('app/src/main/java/io/github/yuloong07star/luwi/wake/WakeWordDownload.kt')
+const publicUrls = await read('app/src/main/java/io/github/yuloong07star/luwi/feedback/PublicUrls.kt')
 const setup = await read('app/src/main/java/io/github/yuloong07star/luwi/voice/ModelSetup.kt')
 // 那个「还差两个模型」的说明窗 2026-11-07 撤了 (主人: 这个弹窗可以去掉了); 文件没了, 这里按空串读,
 // 于是下面那几条弹窗相关的断言一律走反向 —— 谁把它挂回来, 那一条就红
@@ -120,7 +121,8 @@ check('语音模型的镜像与宿主同一串', [
   appSpeechBackup.startsWith('https://huggingface.co/'),
 ], [true, true, true, true, true, true])
 
-const wakeRelease = kotlinConst(wake, 'RELEASE')
+const wakeSource = /const val\s+RELEASE\s*=\s*PublicUrls\.([A-Za-z0-9_]+)/.exec(wake)?.[1]
+const wakeRelease = wakeSource ? kotlinConst(publicUrls, wakeSource) : kotlinConst(wake, 'RELEASE')
 const hostWakeRelease = /const WAKEWORD_RELEASE =\s*\n\s*'([^']+)'/.exec(host)?.[1]
 check('唤醒词模型的自有 Release 与镜像两侧一致', [
   wakeRelease === hostWakeRelease,

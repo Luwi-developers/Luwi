@@ -10,7 +10,7 @@ import java.net.URL
  * 公开那一档的投递: 用仓库写权限直接开一条 issue (api.github.com)
  *
  * 与私密那一档同一个前提 —— 凭据只躺在主人自己那台机器上 ([FeedbackChannel] 的 `githubToken`),
- * 不在包里。`github.com:443` 被 SNI 挡住的网络里 `api.github.com` 仍然通 (应用更新那条链就是它)
+ * 不在包里。仓库与 API 地址只从 [PublicUrls] 取, `github.com:443` 被挡时 `api.github.com` 仍可能通
  *
  * issue 的标题取正文第一行: 反馈写的多半就是"哪儿坏了"那一句, 比"反馈"两个字的信息量大得多
  */
@@ -29,7 +29,7 @@ internal object FeedbackIssue {
     fun create(token: String, title: String, body: String): String? {
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL("https://api.github.com/repos/${Feedback.REPO}/issues")
+            connection = (URL(PublicUrls.ISSUES_API)
                 .openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = TIMEOUT_MS

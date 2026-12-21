@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yuloong07star.luwi.host.DshHost
+import io.github.yuloong07star.luwi.feedback.PublicUrls
 import io.github.yuloong07star.luwi.host.HostStatus
 import io.github.yuloong07star.luwi.sync.SyncSetting
 import org.json.JSONObject
@@ -40,7 +41,7 @@ internal object PortalTerminal {
      * **写的是现在真正的落点** (2026-11-22 真机: 老地址 `yuloong07-star/...` 会被 GitHub 跳到
      * `Luwi-developers/...`, 直接写落点, 少一跳)
      */
-    const val PC_INSTALL_URL = "https://github.com/Luwi-developers/luwi-dsh-sync"
+    const val PC_INSTALL_URL = PublicUrls.PC_INSTALL
 
     /** 终端开着没有 (页面每次进出都 [report] 一次) —— HostScreen 读它决定黑底与虚拟屏小窗 */
     var open by mutableStateOf(false)

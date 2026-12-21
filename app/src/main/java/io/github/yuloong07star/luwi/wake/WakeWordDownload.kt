@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.yuloong07star.luwi.feedback.PublicUrls
 import io.github.yuloong07star.luwi.tool.LwWakeWord
 import java.io.File
 import java.net.HttpURLConnection
@@ -48,8 +49,7 @@ internal object WakeWordDownload {
     )
 
     /** 我们自己的 Release, 镜像优先: 这台设备上 github.com 直连只回 302, 真正的字节在下一跳上 */
-    private const val RELEASE =
-        "https://github.com/yuloong07-star/Luwi/releases/download/models-kws-2024-01-01"
+    private const val RELEASE = PublicUrls.WAKE_WORD_RELEASE
 
     /**
      * gh-proxy.com 在前面, ghfast.top 留着当退路

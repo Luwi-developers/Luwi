@@ -48,8 +48,10 @@ import androidx.compose.ui.unit.dp
 import io.github.yuloong07star.luwi.R
 import io.github.yuloong07star.luwi.doctor.Doctor
 import io.github.yuloong07star.luwi.doctor.DoctorStatus
+import io.github.yuloong07star.luwi.doctor.FailureIncident
 import io.github.yuloong07star.luwi.feedback.Feedback
 import io.github.yuloong07star.luwi.feedback.FeedbackSubmit
+import io.github.yuloong07star.luwi.feedback.PublicUrls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,24 +67,29 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 private val ReportMaxHeight = 340.dp
 
 /**
- * 反馈群号 —— 修不好时第一优先的动作是「进群说一句」, 不是「填表上报」
+ * 自检与上报对话框
  *
- * 主人 2026-11-08: 群号要放在最显眼处, 并且明说加群修得更快、也是对我们的支持。
- * 留空时这一行不显示 (换成群号只改这一处)。
+ * 反馈群号与进群 / 反馈页入口全部取自 [PublicUrls]; 启动失败 / 页面停摆时由调用方传入
+ * [FailureIncident], 报告里会多出失败阶段、脱敏原因、WebView 与宿主状态.
  */
-internal const val QQ_GROUP_NUMBER: String = "1130917719"
-
 @Composable
-internal fun DoctorDialog(onDismissRequest: () -> Unit) {
+internal fun DoctorDialog(
+    onDismissRequest: () -> Unit,
+    incident: FailureIncident? = null,
+) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    var report by remember { mutableStateOf(Doctor.collect(context)) }
+    var report by remember { mutableStateOf(Doctor.collect(context, incident)) }
     var askingToSend by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     // null = 还没报过, "" = 报成功, 其它 = 一句人话
     var outcome by remember { mutableStateOf<String?>(null) }
+    // 上报失败后的兜底现场: 完整报告是否已进剪贴板 / 给人打开的正确反馈页地址 / 打开失败原因
+    var fallbackCopied by remember { mutableStateOf(false) }
+    var fallbackUrl by remember { mutableStateOf<String?>(null) }
+    var openProblem by remember { mutableStateOf<String?>(null) }
 
     val text = remember(report) {
         report.toText(
@@ -99,7 +106,7 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
 
     fun copyGroup() {
         context.getSystemService(ClipboardManager::class.java)
-            ?.setPrimaryClip(ClipData.newPlainText("Luwi group", QQ_GROUP_NUMBER))
+            ?.setPrimaryClip(ClipData.newPlainText("Luwi group", PublicUrls.QQ_GROUP))
         Toast.makeText(context, R.string.doctor_group_copied, Toast.LENGTH_SHORT).show()
     }
 
@@ -141,12 +148,12 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
                 color = colorScheme.onSurfaceVariantSummary,
             )
 
-            if (QQ_GROUP_NUMBER.isNotBlank()) {
+            if (PublicUrls.QQ_GROUP.isNotBlank()) {
                 // 群号放在按钮上面 (主人: 优先附群号, 加群修得更快, 也是对我们的支持)
                 // 整行可点就复制, 不再单独占一个大按钮
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.doctor_group_line, QQ_GROUP_NUMBER),
+                    text = stringResource(R.string.doctor_group_line, PublicUrls.QQ_GROUP),
                     style = MiuixTheme.textStyles.footnote1,
                     color = colorScheme.primary,
                     modifier = Modifier
@@ -173,7 +180,10 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
                 MiniAction(stringResource(R.string.doctor_recheck)) {
                     haptic.contextClick()
                     outcome = null
-                    report = Doctor.collect(context)
+                    fallbackCopied = false
+                    fallbackUrl = null
+                    openProblem = null
+                    report = Doctor.collect(context, incident)
                 }
                 if (report.needsAttention) {
                     MiniAction(
@@ -189,6 +199,22 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
                 }
             }
 
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MiniAction(stringResource(R.string.doctor_feedback_page)) {
+                    haptic.contextClick()
+                    openProblem = openPage(context, PublicUrls.FEEDBACK_PAGE)
+                }
+                MiniAction(stringResource(R.string.doctor_open_qq_group)) {
+                    haptic.contextClick()
+                    openProblem = openPage(context, PublicUrls.GROUP_QQ)
+                }
+            }
+
             outcome?.let { message ->
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -199,6 +225,31 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
                     },
                     style = MiuixTheme.textStyles.footnote1,
                     color = if (message.isEmpty()) colorScheme.onSurfaceVariantSummary else colorScheme.error,
+                )
+                if (message.isNotEmpty()) {
+                    fallbackUrl?.let { url ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(
+                                if (fallbackCopied) {
+                                    R.string.doctor_fallback_copied
+                                } else {
+                                    R.string.doctor_fallback_not_copied
+                                },
+                                url,
+                            ),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+            openProblem?.let { problem ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = problem,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colorScheme.error,
                 )
             }
         }
@@ -242,7 +293,23 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
                                         ),
                                     )
                                 }
-                                outcome = error.orEmpty()
+                                if (error == null) {
+                                    outcome = ""
+                                    fallbackCopied = false
+                                    fallbackUrl = null
+                                    openProblem = null
+                                } else {
+                                    // 断网 / 接口报错: 先把完整报告放进剪贴板, 再打开官网的人类反馈页
+                                    val copied = runCatching {
+                                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                        clipboard?.setPrimaryClip(ClipData.newPlainText("Luwi doctor", text))
+                                        clipboard != null
+                                    }.getOrDefault(false)
+                                    outcome = error
+                                    fallbackCopied = copied
+                                    fallbackUrl = PublicUrls.FEEDBACK_PAGE
+                                    openProblem = openPage(context, PublicUrls.FEEDBACK_PAGE)
+                                }
                                 sending = false
                             }
                         },

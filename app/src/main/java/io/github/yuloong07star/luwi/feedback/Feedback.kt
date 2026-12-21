@@ -21,14 +21,14 @@ internal object Feedback {
     /** 正文上限 (施工单 §2.8: 500 字, 实时计数) */
     const val LIMIT = 500
 
-    /** 反馈去的那个仓库: 与更新源 (`AboutSettings.DEFAULT_SOURCE`) 同一个 */
-    const val REPO = "yuloong07-star/Luwi"
+    /** 反馈去的那个仓库: 唯一地址表在 [PublicUrls] */
+    const val REPO = PublicUrls.REPO_SLUG
 
-    /** 兜底时打开的 New Issue 页 */
-    const val ISSUE_PAGE = "https://github.com/$REPO/issues/new"
+    /** 兜底时打开的 New Issue 页 (给人类浏览器打开) */
+    const val ISSUE_PAGE = PublicUrls.ISSUE_NEW_PAGE
 
-    /** 私密那一档的收件人: README「交流与反馈」里那个邮箱, 与仓库一样是公开信息 */
-    const val EMAIL = "3021605064@qq.com"
+    /** 私密那一档的收件人 (README「交流与反馈」里那个公开邮箱) */
+    const val EMAIL = PublicUrls.EMAIL
 
     /** 两种方式: 公开 issue (缺省) 与私密邮件 */
     enum class Kind { ISSUE, EMAIL }
@@ -98,5 +98,11 @@ internal object Feedback {
 
     /** 私密那一档的 `mailto:`: 只带主题, 正文靠剪贴板 —— 长正文塞进 URL 会被各家客户端截断 */
     fun mailUrl(subject: String): String =
-        "mailto:$EMAIL?subject=" + URLEncoder.encode(subject, "UTF-8").replace("+", "%20")
+        "mailto:${PublicUrls.EMAIL}?subject=" + URLEncoder.encode(subject, "UTF-8").replace("+", "%20")
+
+    /** 本地兜底时给人打开的去处: 公开走当前仓库 New Issue 页, 私密走作者邮箱 mailto */
+    fun fallbackUrl(kind: Kind, subject: String): String = when (kind) {
+        Kind.ISSUE -> PublicUrls.ISSUE_NEW_PAGE
+        Kind.EMAIL -> mailUrl(subject)
+    }
 }

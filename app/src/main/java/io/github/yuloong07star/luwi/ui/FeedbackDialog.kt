@@ -5,9 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +45,7 @@ import io.github.yuloong07star.luwi.feedback.FeedbackChannel
 import io.github.yuloong07star.luwi.feedback.FeedbackIssue
 import io.github.yuloong07star.luwi.feedback.FeedbackMail
 import io.github.yuloong07star.luwi.feedback.FeedbackSubmit
+import io.github.yuloong07star.luwi.feedback.PublicUrls
 import io.github.yuloong07star.luwi.scaffolds.SuperTextField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -58,10 +61,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 /**
  * 「反馈」: 500 字 + 方式 + 一张附件 + 联系方式 (2.7.9 第 10 条)
  *
- * **这一版通常一个字都不发出去**: 后端地址 ([FeedbackSubmit.KEY_ENDPOINT]) 缺省是空的, 于是提交那一步
- * 走的是本地兜底 —— 正文连同几项设备读数**复制进剪贴板**, 再打开仓库的 New Issue 页 (私密那一档打开
- * 邮件客户端), 界面上明说「已复制」, 不假装发送成功。后端接上之后**只改那个偏好**就换成真 POST,
- * 这一页一个字都不用动
+ * 缺省后端是官网反馈接口, 发不出去时走本地兜底: 正文连同设备读数
+ * 复制进剪贴板, 公开那一档打开当前仓库的 New Issue 页, 私密那一档打开作者邮箱的 mailto:
+ * 界面上明说「已复制」并显示可用地址, 不假装发送成功. 后端地址仍可按偏好换成自建接口
  *
  * 三条口径 (施工单 §2.8):
  *
@@ -96,6 +98,8 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
     var note by remember { mutableStateOf<String?>(null) }
     var backend by remember { mutableStateOf<String?>(null) }
     var refused by remember { mutableStateOf<String?>(null) }
+    // 兜底时打开 / 展示的那个可用地址 (公开: 当前仓库 New Issue 页; 私密: 作者邮箱 mailto)
+    var fallbackUrl by remember { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -151,12 +155,12 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
         ),
     )
 
-    /** 兜底那一下: 复制 + 打开那一个去处 (私密走邮件客户端, 公开走 New Issue 页) */
-    fun copyAndOpen(text: String) {
+    /** 兜底那一下: 复制完整草稿 + 打开传入的正确去处, 并把地址留在窗里 */
+    fun copyAndOpen(text: String, target: String) {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         clipboard?.setPrimaryClip(ClipData.newPlainText(metaKind, text))
         copied = clipboard != null
-        val target = if (kind == 0) Feedback.ISSUE_PAGE else Feedback.mailUrl(mailSubject)
+        fallbackUrl = target
         // 打不开 (没有浏览器 / 没有邮件客户端) 就把那一句念在窗里: 文字已经在剪贴板里, 一个字都不丢
         refused = openPage(context, target)
     }
@@ -189,7 +193,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                         // 没发成也要把正文留住: 换成复制, 并把服务器那句原文念出来
                         note = sendFailed
                         backend = failure
-                        copyAndOpen(text)
+                        copyAndOpen(text, Feedback.mailUrl(mailSubject))
                     }
                 }
             }
@@ -208,7 +212,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                     } else {
                         note = sendFailed
                         backend = failure
-                        copyAndOpen(text)
+                        copyAndOpen(text, Feedback.ISSUE_PAGE)
                     }
                 }
             }
@@ -231,7 +235,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                         // 后端没接上: 说清为什么, 然后照旧走兜底 (正文不丢)
                         note = noBackend
                         backend = failure
-                        copyAndOpen(draftText())
+                        copyAndOpen(draftText(), Feedback.fallbackUrl(chosen, mailSubject))
                     }
                 }
             }
@@ -239,13 +243,13 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
             Feedback.Route.COPY_NO_BACKEND -> {
                 note = noBackend
                 copied = false
-                copyAndOpen(draftText())
+                copyAndOpen(draftText(), Feedback.fallbackUrl(chosen, mailSubject))
             }
 
             Feedback.Route.COPY_WITH_ATTACHMENT -> {
                 note = attachNotSent
                 copied = false
-                copyAndOpen(draftText())
+                copyAndOpen(draftText(), Feedback.fallbackUrl(chosen, mailSubject))
             }
         }
     }
@@ -350,6 +354,13 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                         modifier = Modifier.padding(top = 12.dp),
                     )
                 }
+                fallbackUrl?.let { url ->
+                    Text(
+                        text = stringResource(R.string.settings_feedback_fallback_url, url),
+                        color = colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(top = if (copied) 4.dp else 12.dp),
+                    )
+                }
                 note?.let { line ->
                     Text(
                         text = line,
@@ -445,11 +456,13 @@ private fun FeedbackSuccess(onClose: () -> Unit) {
             GroupCode(
                 icon = R.drawable.feedback_qr_qq,
                 label = stringResource(R.string.settings_feedback_group_qq),
+                target = PublicUrls.GROUP_QQ,
                 modifier = Modifier.weight(1f),
             )
             GroupCode(
                 icon = R.drawable.feedback_qr_feishu,
                 label = stringResource(R.string.settings_feedback_group_feishu),
+                target = PublicUrls.GROUP_FEISHU,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -464,9 +477,10 @@ private fun FeedbackSuccess(onClose: () -> Unit) {
     }
 }
 
-/** 一张二维码 + 底下那行名字 */
+/** 一张二维码 + 底下那行名字; 点图打开官方二维码解出的同一个进群目标 */
 @Composable
-private fun GroupCode(icon: Int, label: String, modifier: Modifier = Modifier) {
+private fun GroupCode(icon: Int, label: String, target: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -477,7 +491,12 @@ private fun GroupCode(icon: Int, label: String, modifier: Modifier = Modifier) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(12.dp)),
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                    openPage(context, target)?.let { problem ->
+                        Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
+                    }
+                },
         )
         Text(
             text = label,

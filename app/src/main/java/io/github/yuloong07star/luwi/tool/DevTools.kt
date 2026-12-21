@@ -1,5 +1,7 @@
 package io.github.yuloong07star.luwi.tool
 
+import io.github.yuloong07star.luwi.feedback.PublicUrls
+
 /**
  * 「开发」那一段用到的两个外部地址 (2.8.1; 2026-11-17 收成一份数据包)
  *
@@ -27,7 +29,7 @@ internal object DevTools {
     )
 
     /** 自动那一档: 镜像在前, 直连与官网兜底 */
-    val HOSTS: List<String> = MIRRORS + listOf(DIRECT_BASE, "https://luwi.dpdns.org/dl")
+    val HOSTS: List<String> = MIRRORS + listOf(DIRECT_BASE, PublicUrls.DEVTOOLS_MIRROR)
 
     /** 面板里选「直链」时只用这一条 */
     fun directHosts(): List<String> = listOf(DIRECT_BASE)

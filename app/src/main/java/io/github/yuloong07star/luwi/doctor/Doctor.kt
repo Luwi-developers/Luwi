@@ -76,18 +76,24 @@ internal object Doctor {
     private const val HOST_ENTRY = "node_modules/@deepseek-ai/dsh/lib/bin.js"
     private const val HOST_STAMP = "host-version.txt"
 
-    fun collect(context: Context): DoctorReport = DoctorReport(
-        listOf(
-            app(context),
-            device(),
-            host(context),
-            node(context),
-            channel(),
-            accessibility(),
-            screen(),
-            storage(context),
-        ),
-    )
+    /**
+     * @param incident 启动失败 / 页面停摆的现场; 普通自检传 null.
+     *   有现场时在设备行后追加失败阶段、脱敏原因、WebView 与宿主状态四行.
+     */
+    fun collect(context: Context, incident: FailureIncident? = null): DoctorReport {
+        val checks = buildList {
+            add(app(context))
+            add(device())
+            if (incident != null) addAll(incident.checks())
+            add(host(context))
+            add(node(context))
+            add(channel())
+            add(accessibility())
+            add(screen())
+            add(storage(context))
+        }
+        return DoctorReport(checks)
+    }
 
     // ---- 各项 ----
 

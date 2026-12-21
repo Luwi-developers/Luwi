@@ -127,6 +127,7 @@ import io.github.yuloong07star.luwi.voice.SpeechModelDownload
 import io.github.yuloong07star.luwi.voice.VoiceSource
 import io.github.yuloong07star.luwi.constants.UiSpacing
 import io.github.yuloong07star.luwi.host.AppSkills
+import io.github.yuloong07star.luwi.feedback.PublicUrls
 import io.github.yuloong07star.luwi.host.DshHost
 import io.github.yuloong07star.luwi.host.HostStatus
 import io.github.yuloong07star.luwi.plugin.CompanionApk
@@ -260,7 +261,7 @@ private val CollapsedSections = listSaver<Set<String>, String>(
  * 已登录的则直接落在账号页, 从那里进酒馆页签到或购买。**只有一个入口**: ⋮ 里那一行;
  * 「关于」里不放第二个。账号与付费都在 `luwi.dpdns.org` 上, 应用不随包、也不带任何账号数据面
  */
-private const val SIGN_IN_URL = "https://luwi.dpdns.org/login"
+private val SIGN_IN_URL: String get() = PublicUrls.LOGIN
 
 /**
  * 电脑上装的那份终端插件 (2026-10-24 主人: 同步板块后加上 dsh 的同步插件地址; 2026-11-22 收成一份)
