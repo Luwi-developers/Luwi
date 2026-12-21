@@ -17,6 +17,104 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
 
+/** 一条使用生命周期读数的种类: 只认 RESUMED / PAUSED, STOPPED 不重复扣 (PAUSED 已经扣过) */
+internal enum class UsageEventKind { RESUMED, PAUSED, STOPPED }
+
+/** 一条使用生命周期读数 (纯数据): 回放只需包名 / Activity 类名 / 时刻 / 种类 */
+internal data class UsageSignal(
+    val pkg: String,
+    val activity: String,
+    val at: Long,
+    val kind: UsageEventKind,
+)
+
+/** 截至 now 的回放结果: 每个包今天用了多久 + 当前前台包与它这一段连续使用的开始时刻 */
+internal data class UsageReplay(
+    val totals: Map<String, Long>,
+    val foreground: String?,
+    val foregroundSince: Long,
+)
+
+/** 同包内切换 Activity 时系统可能先 PAUSED 再 RESUMED: 这点空隙仍算同一段连续使用 (2.8.3 #3) */
+internal const val USAGE_SWITCH_GRACE_MS = 5_000L
+
+/**
+ * 把当天的使用事件回放成"包级"会话 (纯函数, 无 Android 依赖, 单测直接构造真值表)
+ *
+ * 旧口径按包名维护 running[pkg]: 同包多 Activity 时, 旧 Activity 的 PAUSED/STOPPED 会把
+ * 新 Activity 的 RESUMED 一并抹掉, foreground 变空且 since 被重置. 这里按 (包, Activity 类)
+ * 维护"已 RESUMED 未 PAUSED"的计数, 包级会话只在最后一个活跃 Activity 离开时结束; 同包短空隙
+ * (<= grace) 内又有 RESUMED 时延续原来的 openStart, 不重置 since.
+ *
+ * 公开 SDK 的 UsageEvents.Event 没有实例 id (getInstanceId 不在 android.jar 里), 所以同类的
+ * 多个实例靠计数区分; STOPPED 紧跟 PAUSED, 不再扣一次, 避免把同包兄弟 Activity 一起抹掉.
+ */
+internal fun replayUsageSignals(signals: List<UsageSignal>, now: Long): UsageReplay {
+    val totals = mutableMapOf<String, Long>()
+    val openStart = mutableMapOf<String, Long>()
+    val pendingEnd = mutableMapOf<String, Long>()
+    val active = mutableMapOf<String, MutableMap<String, Int>>()
+    val lastResumed = mutableMapOf<String, Long>()
+
+    fun close(pkg: String, endAt: Long) {
+        val start = openStart.remove(pkg) ?: return
+        totals[pkg] = (totals[pkg] ?: 0L) + (endAt - start).coerceAtLeast(0L)
+        pendingEnd.remove(pkg)
+    }
+
+    for (one in signals.sortedBy { it.at }) {
+        if (one.pkg.isEmpty()) continue
+        when (one.kind) {
+            UsageEventKind.RESUMED -> {
+                // 另一个包 RESUMED: 挂起等待的空隙确定是离开, 先把旧包收尾
+                for (other in pendingEnd.keys.toList()) {
+                    if (other != one.pkg) close(other, pendingEnd.getValue(other))
+                }
+                val counts = active.getOrPut(one.pkg) { mutableMapOf() }
+                if (counts.isEmpty()) {
+                    val pendingAt = pendingEnd.remove(one.pkg)
+                    val previous = openStart[one.pkg]
+                    val keep = previous != null && pendingAt != null
+                        && one.at - pendingAt <= USAGE_SWITCH_GRACE_MS
+                    if (!keep) {
+                        if (previous != null) close(one.pkg, pendingAt ?: one.at)
+                        openStart[one.pkg] = one.at
+                    }
+                }
+                counts[one.activity] = (counts[one.activity] ?: 0) + 1
+                lastResumed[one.pkg] = one.at
+            }
+
+            UsageEventKind.PAUSED -> {
+                val counts = active[one.pkg] ?: continue
+                val current = counts[one.activity] ?: 0
+                if (current <= 0) continue
+                if (current == 1) counts.remove(one.activity) else counts[one.activity] = current - 1
+                if (counts.isEmpty()) {
+                    active.remove(one.pkg)
+                    if (openStart[one.pkg] != null) pendingEnd[one.pkg] = one.at
+                }
+            }
+
+            // PAUSED 已经扣过；STOPPED 再来一次会把同包另一个活性实例的计数扣错
+            UsageEventKind.STOPPED -> continue
+        }
+    }
+    val foregrounds = mutableListOf<String>()
+    for ((pkg, start) in openStart.toList()) {
+        val alive = active[pkg]?.isNotEmpty() == true
+        val endAt = if (alive) now else (pendingEnd[pkg] ?: start)
+        totals[pkg] = (totals[pkg] ?: 0L) + (endAt - start).coerceAtLeast(0L)
+        if (alive) foregrounds.add(pkg)
+    }
+    val foreground = foregrounds.maxByOrNull { lastResumed[it] ?: 0L }
+    return UsageReplay(
+        totals = totals,
+        foreground = foreground,
+        foregroundSince = foreground?.let { openStart[it] } ?: 0L,
+    )
+}
+
 /**
  * 「今天这台手机被怎么用了」那一份读数 (2026-11-07, 球是门户)
  *
@@ -119,15 +217,13 @@ internal object UsageLedger {
         writeAtomically(usageFile(context), payload.toString())
     }
 
-    /** 今天这一天: 每个包累计多久 + 现在前台是谁 */
+    /** 今天这一天: 每个包累计多久 + 现在前台是谁 (2.8.3 #3: 包级会话, 同包多 Activity 不重置 since) */
     fun snapshot(context: Context, now: Long): Snapshot {
         val manager = context.getSystemService(UsageStatsManager::class.java)
             ?: return Snapshot(access = false, apps = emptyList(), foreground = null, foregroundSince = 0L)
         val access = usageAccess(context)
         val dayStart = startOfDay(now)
-        val running = mutableMapOf<String, Long>()
-        val totals = mutableMapOf<String, Long>()
-        val latest = mutableMapOf<String, Long>()
+        val signals = mutableListOf<UsageSignal>()
         runCatching {
             val events = manager.queryEvents(dayStart, now)
             val event = UsageEvents.Event()
@@ -135,37 +231,34 @@ internal object UsageLedger {
                 events.getNextEvent(event)
                 val pkg = event.packageName ?: continue
                 if (pkg == context.packageName) continue
+                val activity = event.className ?: ""
                 when (event.eventType) {
-                    UsageEvents.Event.ACTIVITY_RESUMED -> {
-                        running[pkg] = event.timeStamp
-                        latest[pkg] = event.timeStamp
-                    }
+                    UsageEvents.Event.ACTIVITY_RESUMED -> signals.add(
+                        UsageSignal(pkg, activity, event.timeStamp, UsageEventKind.RESUMED),
+                    )
 
-                    UsageEvents.Event.ACTIVITY_PAUSED,
-                    UsageEvents.Event.ACTIVITY_STOPPED,
-                    -> {
-                        val from = running.remove(pkg) ?: continue
-                        totals[pkg] = (totals[pkg] ?: 0L) + (event.timeStamp - from).coerceAtLeast(0L)
-                    }
+                    UsageEvents.Event.ACTIVITY_PAUSED -> signals.add(
+                        UsageSignal(pkg, activity, event.timeStamp, UsageEventKind.PAUSED),
+                    )
+
+                    UsageEvents.Event.ACTIVITY_STOPPED -> signals.add(
+                        UsageSignal(pkg, activity, event.timeStamp, UsageEventKind.STOPPED),
+                    )
                 }
             }
-            // 还在前台那几个: 算到"现在"
-            running.forEach { (pkg, from) ->
-                totals[pkg] = (totals[pkg] ?: 0L) + (now - from).coerceAtLeast(0L)
-            }
         }
-        val foreground = running.maxByOrNull { it.value }?.key
+        val replay = replayUsageSignals(signals, now)
         // 桌面与输入法 (2.8.1 #10): 包名猜不出来, 问系统 —— 见 [homePackages] / [inputMethodPackages]
         val homes = homePackages(context)
         val imes = inputMethodPackages(context)
-        val apps = totals
+        val apps = replay.totals
             .map { (pkg, ms) -> app(context, pkg, ms, pkg in homes, pkg in imes) }
             .sortedByDescending { it.ms }
         return Snapshot(
             access = access,
             apps = apps,
-            foreground = foreground,
-            foregroundSince = foreground?.let { running[it] } ?: 0L,
+            foreground = replay.foreground,
+            foregroundSince = replay.foregroundSince,
         )
     }
 

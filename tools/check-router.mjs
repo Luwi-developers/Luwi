@@ -50,14 +50,13 @@ const {
   routerChatChance, nextChatMisses, ROUTER_CHAT_CHANCE_MAX, ROUTER_CHAT_MISSES_MAX,
   routerCostOf, routerWorthwhile, routerBusyUseApp, ROUTER_COST_MAX, ROUTER_COST_MIN_NET,
   ROUTER_CALL_RECENT_MS, routerRestCandidate, routerRestEventKey, routerRestGuardOf,
-  routerUsageSnapshotLike,
 } = new Function(
   `${host.slice(at, end)}\nreturn { judgeRouter, judgeRouterV2, routerCheckHit, routerInsideQuiet,`
     + ' routerDayKey, ROUTER_DEFAULTS, heaviestUsageApp, routerRestTier, routerExcludedApp,'
     + ' ROUTER_GAME_PACKAGES, ROUTER_SOCIAL_PACKAGES, routerChatChance, nextChatMisses,'
     + ' ROUTER_CHAT_CHANCE_MAX, ROUTER_CHAT_MISSES_MAX, routerCostOf, routerWorthwhile,'
     + ' routerBusyUseApp, ROUTER_COST_MAX, ROUTER_COST_MIN_NET, ROUTER_CALL_RECENT_MS,'
-    + ' routerRestCandidate, routerRestEventKey, routerRestGuardOf, routerUsageSnapshotLike }',
+    + ' routerRestCandidate, routerRestEventKey, routerRestGuardOf }',
 )()
 
 /* ── 两把"她自己定"的尺子 (2026-11-10) ─────────────────────────────────── */
@@ -748,7 +747,7 @@ const R_MIN = 60 * 1000
 const DZ = 'com.ss.android.ugc.aweme'
 const restRow = { pkg: DZ, label: '抖音', ms: 300 * R_MIN, social: true }
 
-/** 应用真写的 usage.json 快照 (带 v/at/day/access; foreground 缺席 = 此刻没有在用应用) */
+/** 应用写的 usage.json 快照 (带 v/at/day/access; foreground 存在但为 null = 此刻没有前台应用) */
 const usageSnapshot = (over = {}) => ({
   v: 1,
   at: NOW,
@@ -835,13 +834,6 @@ check('事件键 = 日期 | tier | 应用 | 使用时段', [
   '2026-11-07|other|com.example.reader|0',
 ])
 
-check('应用真写的 usage 快照认得出, 纯 today 老数据不算快照', [
-  routerUsageSnapshotLike(usageSnapshot()),
-  routerUsageSnapshotLike({ today: [restRow] }),
-  routerUsageSnapshotLike({ v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] }),
-  routerUsageSnapshotLike(null),
-], [true, false, true, false])
-
 check('当天累计 300 分钟但这一段连续使用只差 1 毫秒满 5 分钟 -> 不出 rest (静态累计不再触发)', (() => {
   const one = judgeRouterV2(restBase({
     usage: usageSnapshot({ foreground: { pkg: DZ, since: NOW - 5 * R_MIN + 1 } }),
@@ -857,12 +849,19 @@ check('同一段连续使用刚好满 appMinutes -> 出 rest, 带 日期|tier|�
   return [one.say, one.kind, ev.key, ev.pkg, ev.tier, ev.day]
 })(), [true, 'rest', `2026-11-07|social|${DZ}|${Math.floor(NOW - 5 * R_MIN)}`, DZ, 'social', '2026-11-07'])
 
-check('真实 usage.json 快照里 foreground 缺席 (熄屏 / 前台空) -> 当天累计再久也不出 rest', (() => {
+check('foreground 存在但为 null (真实快照此刻没有前台应用) -> 当天累计再久也不出 rest', (() => {
   const one = judgeRouterV2(restBase({
-    usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] },
+    usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow], foreground: null },
   }))
   return [one.say, one.kind]
 })(), [false, undefined])
+
+check('foreground 整格缺席 (老版应用 / 旧快照) 保留 today 兜底: 仍出 rest 且带 |today 键', (() => {
+  const one = judgeRouterV2(restBase({
+    usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] },
+  }))
+  return [one.say, one.kind, one.brief, one.restEvent?.key]
+})(), [true, 'rest', '抖音 今天 300 分钟, 现在 21:40', `2026-11-07|social|${DZ}|today`])
 
 check('纯 today 老数据仍按今天累计出 rest, 事件键带 |today', (() => {
   const one = judgeRouterV2(restBase({ usage: { today: [restRow] } }))
@@ -939,6 +938,81 @@ check('快照新旧交替也不重复: foreground 时段键的 guard 挡住同�
   }))
   return [first.kind, one.say, one.kind]
 })(), ['rest', false, undefined])
+
+const missingMulti = runRestTicks([
+  { at: NOW, usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] } },
+  { at: NOW + 35 * R_MIN, usage: { v: 1, at: NOW + 35 * R_MIN, day: '2026-11-07', access: true, today: [restRow] } },
+])
+check('foreground 整格缺席的快照保留 today 兜底并按 |today 事件键去重: 多拍只首拍 rest 一次', [
+  missingMulti.out.map((one) => one.kind),
+  missingMulti.state.guard.key,
+  missingMulti.state.budget.spoken,
+], [['rest', undefined], `2026-11-07|social|${DZ}|today`, 1])
+
+const legacyThenReal = runRestTicks([
+  { at: NOW, usage: { today: [restRow] } },
+  { at: NOW + 35 * R_MIN },
+])
+check('反向交替: 先用 |today 兜底提醒过, 恢复真实 foreground 快照后同应用同日不再重复', [
+  legacyThenReal.out.map((one) => one.kind),
+  legacyThenReal.out[0].restEvent?.key,
+  legacyThenReal.state.guard.key,
+], [['rest', undefined], `2026-11-07|social|${DZ}|today`, `2026-11-07|social|${DZ}|today`])
+
+const altForwardLegacyForward = runRestTicks([
+  { at: NOW },
+  { at: NOW + 85 * R_MIN, lastUserAt: NOW + 80 * R_MIN, usage: { today: [restRow] } },
+  { at: NOW + 120 * R_MIN, rules: { appMinutes: 5, chatChance: 0, preSleepWaitMs: 0, recentCost: 0 } },
+])
+check('反向交替: 回应后旧格式兜底提醒保留原 foreground 键, 下一拍恢复真实快照同键不重复', [
+  altForwardLegacyForward.out.map((one) => one.kind),
+  altForwardLegacyForward.out[1].restEvent?.key,
+  altForwardLegacyForward.state.guard.key,
+], [
+  ['rest', 'rest', undefined],
+  `2026-11-07|social|${DZ}|${Math.floor(NOW - 6 * R_MIN)}`,
+  `2026-11-07|social|${DZ}|${Math.floor(NOW - 6 * R_MIN)}`,
+])
+
+check('rules.legacy=true 完整退回旧口径: foreground=null 且已有 restGuard 也仍按今天累计出 rest (旧文案/无 restEvent/无 v2 gate)', (() => {
+  const one = judgeRouterV2(restBase({
+    usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow], foreground: null },
+    restGuard: {
+      day: '2026-11-07', key: `2026-11-07|social|${DZ}|old`, at: NOW, pkg: DZ, tier: 'social', since: 1,
+    },
+    rules: { legacy: true, appMinutes: 5, chatChance: 0, preSleepWaitMs: 0 },
+  }))
+  return [one.say, one.kind, one.brief, one.restEvent, one.gate, one.act]
+})(), [true, 'rest', '抖音 今天 300 分钟, 现在 21:40', undefined, undefined, undefined])
+
+check('rules.legacy=true: 即使带新 foreground 字段也只按旧静态口径 (今天 300 分钟 -> rest)', (() => {
+  const one = judgeRouterV2(restBase({
+    usage: usageSnapshot({ foreground: { pkg: DZ, since: NOW - R_MIN } }),
+    rules: { legacy: true, appMinutes: 5, chatChance: 0, preSleepWaitMs: 0 },
+  }))
+  return [one.say, one.kind, one.brief, one.restEvent]
+})(), [true, 'rest', '抖音 今天 300 分钟, 现在 21:40', undefined])
+
+check('rules.legacy=true 下旧口径忽略 restGuard, 连续多拍仍是旧的第几拍都会出 rest (开关不被去重拦住)', (() => {
+  const guard = { day: '2026-11-07', key: `2026-11-07|social|${DZ}|${Math.floor(NOW - 6 * R_MIN)}`, at: NOW, pkg: DZ, tier: 'social' }
+  const one = judgeRouterV2(restBase({
+    now: NOW + 35 * R_MIN,
+    restGuard: guard,
+    lastSpokenAt: NOW - 2 * HOUR,
+    rules: { legacy: true, appMinutes: 5, chatChance: 0, preSleepWaitMs: 0 },
+  }))
+  return [one.say, one.kind, one.restEvent]
+})(), [true, 'rest', undefined])
+
+check('rules.legacy=true 与 v1 judgeRouter 输出逐字一致', (() => {
+  const rules = { legacy: true, appMinutes: 5, chatChance: 0, preSleepWaitMs: 0 }
+  const input = restBase({
+    usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] },
+    restGuard: { day: '2026-11-07', key: `2026-11-07|social|${DZ}|today`, at: NOW, pkg: DZ, tier: 'social' },
+    rules,
+  })
+  return JSON.stringify(judgeRouterV2(input)) === JSON.stringify(judgeRouter(input))
+})(), true)
 
 check('冷却外层保护: 刚说完 29 分钟 < 30 分钟时, 连续使用已满线也不出 rest', (() => {
   const one = judgeRouterV2(restBase({ lastSpokenAt: NOW - 29 * R_MIN, usage: otherSnapshot() }))
