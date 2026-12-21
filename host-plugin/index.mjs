@@ -6467,6 +6467,19 @@ function replyTurnHadSay(sessionId) {
 }
 
 /**
+ * talk 场开口记账串行队列 (2.8.3 P0 并发审查)
+ *
+ * 同一轮并行多次 lw_say 时, runStateLoad -> 修改 -> runStateSave 必须串起来,
+ * 否则两次都读到旧的 turns / recent, 后写覆盖先写, 丢一次发言记录或重复计轮.
+ */
+let talkBookingQueue = Promise.resolve()
+function queueTalkBooking(task) {
+  const next = talkBookingQueue.then(task, task)
+  talkBookingQueue = next.then(() => {}, () => {})
+  return next
+}
+
+/**
  * 确认一次 lw_say 已经把行写进 lw/out 之后才落"已开口"账 (2.8.3 P0)
  *
  * 主动 talk 场: 确认判断层那一拍真的说出口 (routerMarkSaid); 同时 run.json 的 turns / recent
@@ -6477,15 +6490,17 @@ async function replyConfirmSaid(sessionId, sayText = '') {
   if (id === '') return
   try {
     if (await isTalkSession(id)) {
-      const run = await runStateLoad()
-      if (isTalkRun(run, id)) {
+      await queueTalkBooking(async () => {
+        const run = await runStateLoad()
+        if (!isTalkRun(run, id)) return
         const state = replySyncTurns.get(id)
-        // 同一轮多次 lw_say 只记一轮, 但每次真的说出口的内容都进 recent
-        let next = bumpTurns({ ...run, mode: MODE_TALK, source: SOURCE_PROACTIVE })
-        if (state && state.talkTurnBooked === true) next = { ...run, mode: MODE_TALK, source: SOURCE_PROACTIVE }
+        const firstInTurn = !state || state.talkTurnBooked !== true
         if (state) state.talkTurnBooked = true
+        // 同一轮多次 lw_say 只记一轮, 但每次真的说出口的内容按写盘顺序进 recent
+        let next = { ...run, mode: MODE_TALK, source: SOURCE_PROACTIVE }
+        if (firstInTurn) next = bumpTurns(next)
         await runStateSave(appendRecent(next, normalizeReplyText(sayText)))
-      }
+      })
     }
   } catch (error) {
     console.warn(`luwi-channel: the talk turn booking failed: ${error?.message ?? error}`)

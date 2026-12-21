@@ -787,6 +787,43 @@ check('门户把老行拆成两项 (outItemsOf 存在, nodesOf 走它并带上 t
       h5.outAppends.length === 0, `appends=${h5.outAppends.length}`)
   }
 
+  const confirmAt = host.indexOf('let talkBookingQueue = Promise.resolve()')
+  const confirmEnd = host.indexOf('async function routerConfirmSaid(', confirmAt)
+  const confirmSrc = confirmAt >= 0 && confirmEnd > confirmAt ? host.slice(confirmAt, confirmEnd) : ''
+  if (confirmSrc === '') {
+    check('2.8.3: replyConfirmSaid 源码段抽得到', false, 'talkBookingQueue 锚点失配')
+  } else {
+    let stored = { day: '2026-12-21', session: 'talk-parallel', mode: 'talk', source: 'proactive', turns: 0, recent: [] }
+    const replyStates = new Map()
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 5))
+    const confirmApi = new Function(
+      'MODE_TALK', 'SOURCE_PROACTIVE',
+      'isTalkSession', 'runStateLoad', 'runStateSave', 'isTalkRun', 'replySyncTurns',
+      'bumpTurns', 'appendRecent', 'normalizeReplyText', 'routerConfirmSaid', 'console',
+      `${confirmSrc}\nreturn { replyConfirmSaid }`,
+    )(
+      'talk', 'proactive',
+      async () => true,
+      async () => { await pause(); return JSON.parse(JSON.stringify(stored)) },
+      async (next) => { await pause(); stored = JSON.parse(JSON.stringify(next)) },
+      (run, id) => Boolean(run && run.mode === 'talk' && run.session === id),
+      replyStates,
+      (run) => ({ ...run, turns: run.turns + 1 }),
+      (run, text) => ({ ...run, recent: [...run.recent, text] }),
+      (text) => String(text ?? '').trim(),
+      async () => false,
+      { warn: () => {}, log: () => {} },
+    )
+    replyStates.set('talk-parallel', { talkTurnBooked: false })
+    await Promise.all([
+      confirmApi.replyConfirmSaid('talk-parallel', '第一句'),
+      confirmApi.replyConfirmSaid('talk-parallel', '第二句'),
+    ])
+    check('2.8.3: 同轮并行 lw_say 开口记账串行, turns 只加一次且两条 recent 都在',
+      stored.turns === 1 && stored.recent.join('|') === '第一句|第二句',
+      JSON.stringify(stored))
+  }
+
   const aloudAt = host.indexOf('function startReadAloud(ctx)')
   const aloudEnd = host.indexOf('/* ── 桌面对话那一格', aloudAt)
   const aloudSrc = aloudAt >= 0 && aloudEnd > aloudAt ? host.slice(aloudAt, aloudEnd) : ''
