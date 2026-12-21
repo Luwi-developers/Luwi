@@ -1941,19 +1941,56 @@ window.__ModuleLoader__.load({
        *
        * 宿主已经不给 talk 场的沉默轮补行, 但旧数据里可能还留着 `origin:'backend'` 的补行 ——
        * 门户认得出这一场是 talk 场时就不把它画成她说的话. 来源: portalStatus().proactive 的
-       * run / recent (跨宿主重启后仍由 proactive.json 恢复).
+       * run / recent / talkSessions (跨宿主重启后仍由 proactive.json 恢复), 再加本机 localStorage 记过的场.
        */
       var talkSessions = {}
+      var TALK_SESSIONS_KEY = 'dsh.luwi.portal.talk-sessions'
+      var talkSessionsLoaded = false
+      function persistTalkSessions() {
+        try {
+          localStorage.setItem(TALK_SESSIONS_KEY, JSON.stringify(Object.keys(talkSessions).slice(-256)))
+        } catch (_storageRefused) {
+          // 存不下就只活在这一次页面里, 展示防御仍按内存里的表走
+        }
+      }
       function rememberTalkSessions(proactive) {
+        if (!talkSessionsLoaded) {
+          talkSessionsLoaded = true
+          try {
+            var saved = JSON.parse(localStorage.getItem(TALK_SESSIONS_KEY) || '[]')
+            if (Array.isArray(saved)) {
+              for (var s = 0; s < saved.length; s += 1) {
+                if (typeof saved[s] === 'string' && saved[s] !== '') talkSessions[saved[s]] = true
+              }
+            }
+          } catch (_storageUnreadable) {
+            // 读不到旧表就只认宿主这一拍给的
+          }
+        }
         if (!proactive || typeof proactive !== 'object') return
-        if (typeof proactive.session === 'string' && proactive.session !== '') {
+        var changed = false
+        if (typeof proactive.session === 'string' && proactive.session !== ''
+          && talkSessions[proactive.session] !== true) {
           talkSessions[proactive.session] = true
+          changed = true
         }
         var recent = Array.isArray(proactive.recent) ? proactive.recent : []
         for (var t = 0; t < recent.length; t += 1) {
           var id = recent[t] && typeof recent[t].session === 'string' ? recent[t].session : ''
-          if (id !== '') talkSessions[id] = true
+          if (id !== '' && talkSessions[id] !== true) {
+            talkSessions[id] = true
+            changed = true
+          }
         }
+        var listed = Array.isArray(proactive.talkSessions) ? proactive.talkSessions : []
+        for (var u = 0; u < listed.length; u += 1) {
+          var listedId = typeof listed[u] === 'string' ? listed[u] : ''
+          if (listedId !== '' && talkSessions[listedId] !== true) {
+            talkSessions[listedId] = true
+            changed = true
+          }
+        }
+        if (changed) persistTalkSessions()
       }
       function isTalkSession(id) {
         return typeof id === 'string' && id !== '' && talkSessions[id] === true
@@ -1962,6 +1999,12 @@ window.__ModuleLoader__.load({
       function isInternalOutLine(line) {
         var origin = line && typeof line.origin === 'string' ? line.origin : ''
         return origin === 'backend' || origin === 'internal'
+      }
+      /** 这一行要不要在门户藏起来: 内部开场行永不上屏; talk 场的 origin:'backend' 补行也不上屏 */
+      function isHiddenOutLine(line, talk) {
+        var origin = line && typeof line.origin === 'string' ? line.origin : ''
+        if (origin === 'internal') return true
+        return talk === true && origin === 'backend'
       }
       /**
        * 主动场那几句 (2026-11-12 #38, 2026-11-13 收紧口径)
@@ -2745,7 +2788,8 @@ window.__ModuleLoader__.load({
       function echoItemOf(sessionId, line) {
         // 2.8.3 P0: 主动场是 talk 场, origin:'backend' 的后台补行 / internal 开场行绝不画成气泡
         if (line && (line.origin === 'backend' || line.origin === 'internal')) return null
-        var item = outItemOf(line)
+        var item = outItemOf(line, true)
+        if (!item) return null
         item.id = 'echo\u0001' + String(sessionId) + '\u0001' + String(line.seq)
         item.seq = ECHO_SEQ_BASE + (Number(line.seq) || 0)
         item.session = String(sessionId)
@@ -3090,8 +3134,16 @@ window.__ModuleLoader__.load({
         return undefined
       }
 
-      /** jsonl 的一行 → 流里的一项 */
-      function outItemOf(line) {
+      /**
+       * jsonl 的一行 → 流里的一项 (2.8.3 P0 展示防御: 内部行不上屏, talk 场的 backend 补行不上屏)
+       * @param {object} line jsonl 的一行
+       * @param {boolean|{talk?:boolean}} [options] true 或 {talk:true} = 这一场是 talk 场
+       * @returns {object|null} 不该上屏的行返回 null
+       */
+      function outItemOf(line, options) {
+        var talk = options === true || !!(options && options.talk === true)
+        var origin = line && typeof line.origin === 'string' ? line.origin : ''
+        if (origin === 'internal' || (talk && origin === 'backend')) return null
         var kind = typeof line.kind === 'string' ? line.kind : 'text'
         var item = {
           who: 'assistant',
@@ -3143,8 +3195,9 @@ window.__ModuleLoader__.load({
        * @param {object} line jsonl 的一行
        * @returns {object[]} 一项或两项 (顺序: 话在前, 东西在后)
        */
-      function outItemsOf(line) {
-        var item = outItemOf(line)
+      function outItemsOf(line, options) {
+        var item = outItemOf(line, options)
+        if (!item) return []
         var text = typeof item.text === 'string' ? item.text.trim() : ''
         // 表情那一种已经由 [outItemOf] 把正文清掉了 (老行里的 `[…]` 占位符不上屏), 这里只管图与文件
         if ((item.kind !== 'image' && item.kind !== 'file') || text === '') return [item]
@@ -3204,7 +3257,8 @@ window.__ModuleLoader__.load({
           var talkNow = isTalkSession(sessionId)
           for (var i = 0; i < rawLines.length; i++) {
             if (!rawLines[i]) continue
-            // 2.8.3 P0: talk 场旧数据里的 origin:'backend' 补行不进门户时间线 (show only lw_say)
+            // 2.8.3 P0: 内部开场行永不上屏; talk 场旧数据里的 origin:'backend' 补行也不进门户时间线
+            if (rawLines[i].origin === 'internal') continue
             if (talkNow && isInternalOutLine(rawLines[i])) continue
             releasedIds[rawLines[i].seq] = true
             seenSeq[rawLines[i].seq] = true
@@ -3230,6 +3284,7 @@ window.__ModuleLoader__.load({
           var one = lines[k]
           if (seenSeq[one.seq] === true) continue
           seenSeq[one.seq] = true
+          if (one.origin === 'internal') continue
           if (talkTail && isInternalOutLine(one)) continue
           outLines.push(one)
           fresh.push(one)
@@ -3551,11 +3606,15 @@ window.__ModuleLoader__.load({
         userKey = userKeyNow
         // 她说的话: 只画"已放出"的行 (水位内的那些), 不再在渲染里自己排队
         // 一行里既有话又有图 / 文件时拆成两项 (2.8.1 #9), 于是老对话也是"话一条气泡, 图一条气泡"
+        var talkNow = isTalkSession(sessionId)
         for (var k = 0; k < outLines.length; k++) {
           var line = outLines[k]
           if (releasedIds[line.seq] !== true) continue
-          var parts = outItemsOf(line)
-          for (var p = 0; p < parts.length; p += 1) rows.push(parts[p])
+          if (isHiddenOutLine(line, talkNow)) continue
+          var parts = outItemsOf(line, talkNow)
+          for (var p = 0; p < parts.length; p += 1) {
+            if (parts[p]) rows.push(parts[p])
+          }
         }
         // 主动场那几句 (2026-11-12 #38): 与本场她的话走同一份 `rows` —— 交给 [orderTimeline] 按 `at`
         // 归轮、按抬高的 `seq` 排在后面, 于是"她刚说的那句"就落在本场时间线的末尾 (条数 +1)。

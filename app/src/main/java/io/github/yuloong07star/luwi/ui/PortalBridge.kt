@@ -274,6 +274,14 @@ internal class PortalBridge(private val context: Context) {
                         })
                     }
                 })
+                // 2.8.3 P0: 宿主持久化的 talk 场清单也交给门户, 旧历史里的 backend 补行同样不上屏
+                val talkSessions = state?.optJSONArray("talkSessions") ?: JSONArray()
+                put("talkSessions", JSONArray().apply {
+                    for (index in 0 until talkSessions.length()) {
+                        val id = talkSessions.optString(index).orEmpty()
+                        if (id.isNotEmpty()) put(id)
+                    }
+                })
             })
         }
         return body.toString()

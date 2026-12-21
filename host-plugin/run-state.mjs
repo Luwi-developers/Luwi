@@ -7,6 +7,17 @@
 export const MODE_TALK = 'talk'
 export const MODE_WORK = 'work'
 
+/** 主动对话来源记号 (2.8.3 P0: talk / proactive 一起记, 重启后仍认得出这一场) */
+export const SOURCE_PROACTIVE = 'proactive'
+
+/** 这一本账记的是不是这一场 talk 场 (talk / work 共用 agent 预设, 只能按 session + mode 判) */
+export function isTalkRun(run, sessionId) {
+  if (!run || typeof run !== 'object') return false
+  const id = String(sessionId ?? '').trim()
+  if (id === '' || String(run.session ?? '') !== id) return false
+  return run.mode === MODE_TALK
+}
+
 /** 一场只留最近三条, 老的挤掉 */
 export const RECENT_MAX = 3
 
@@ -21,10 +32,12 @@ export function modeOf(act) {
 }
 
 export function blankRun({ day, session = null, mode = MODE_TALK } = {}) {
+  const keptMode = mode === MODE_WORK ? MODE_WORK : MODE_TALK
   return {
     day: String(day ?? ''),
     session: session === null ? null : String(session),
-    mode: mode === MODE_WORK ? MODE_WORK : MODE_TALK,
+    mode: keptMode,
+    source: keptMode === MODE_TALK ? SOURCE_PROACTIVE : '',
     turns: 0,
     lastSay: '',
     lastExplore: '',
@@ -105,10 +118,13 @@ export function bumpTurns(run) {
 export function normalizeRun(raw, { day = '', session = null } = {}) {
   if (!raw || typeof raw !== 'object') return blankRun({ day, session })
   const mode = raw.mode === MODE_WORK ? MODE_WORK : MODE_TALK
+  // 来源由 mode 定死: talk 档就是 proactive (老 run.json 缺 source 也补齐), work 档不冒充
+  const source = mode === MODE_TALK ? SOURCE_PROACTIVE : ''
   return {
     day: String(raw.day ?? day ?? ''),
     session: raw.session === null || raw.session === undefined ? null : String(raw.session),
     mode,
+    source,
     turns: Math.max(0, Number(raw.turns) || 0),
     lastSay: String(raw.lastSay ?? ''),
     lastExplore: String(raw.lastExplore ?? ''),

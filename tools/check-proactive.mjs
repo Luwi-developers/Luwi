@@ -25,6 +25,14 @@ import { readFileSync, statSync } from 'node:fs'
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  MODE_TALK,
+  MODE_WORK,
+  SOURCE_PROACTIVE,
+  blankRun,
+  isTalkRun,
+  normalizeRun,
+} from '../host-plugin/run-state.mjs'
 
 const root = new URL('../', import.meta.url)
 const read = (path) => readFile(new URL(path, root), 'utf8')
@@ -68,6 +76,7 @@ const section = host.slice(start, end)
 const api = new Function(
   'readFile', 'readdir', 'join', 'dirname', 'mkdir', 'writeFile', 'rename', 'rm',
   'readFileSync', 'statSync', 'appendFile',
+  'MODE_TALK', 'MODE_WORK', 'SOURCE_PROACTIVE', 'isTalkRun', 'runStateLoad', 'readRouterJson',
   `${section}\nreturn { proactiveStartLine, proactiveGate, proactiveScreenGate, proactiveActingRefusal,`
     + ' proactiveScreenRefusal, proactiveSessionOf, proactiveActing, proactiveActingFrom,'
     + ' proactiveActingLabel, proactiveActingCache, proactiveRun, AGENT_PRESET,'
@@ -85,6 +94,8 @@ const api = new Function(
 )(
   () => '', async () => [], join, () => '', async () => {}, async () => {}, async () => {}, async () => {},
   readFileSync, statSync, appendFile,
+  MODE_TALK, MODE_WORK, SOURCE_PROACTIVE, isTalkRun,
+  async () => null, async () => null,
 )
 
 /* 一个临时的 DSH_HOME: 档位读的是 `$DSH_HOME/lw/sim.json`, 判据让它读真文件 (与上线同一条路)
@@ -858,6 +869,89 @@ check('面板只显示真读数: 没有 proactiveNext, 改读 nextAt / todaySpok
   /reading\.routerNextAt/u.test(settings),
   !/settings_proactive_next/u.test(await read('app/src/main/res/values-zh/strings.xml')),
 ], [true, true, true, true, true])
+
+/* ── 八、talk 场来源标记与跨重启恢复 (2.8.3 P0) ─────────────────────────── */
+
+check('isTalkRun: 只认 session 相同且 mode=talk 的 run (work 共用 agent 预设也不冒充)', [
+  isTalkRun({ session: 's1', mode: MODE_TALK }, 's1'),
+  isTalkRun({ session: 's1', mode: MODE_WORK }, 's1'),
+  isTalkRun({ session: 's1', mode: MODE_TALK }, 's2'),
+  isTalkRun(null, 's1'),
+  isTalkRun({ session: 's1', mode: MODE_TALK }, ''),
+], [true, false, false, false, false])
+const oldTalk = normalizeRun({ day: '2026-12-20', session: 'old', mode: MODE_TALK, turns: 2 })
+const oldWork = normalizeRun({ day: '2026-12-20', session: 'old-w', mode: MODE_WORK, turns: 1 })
+check('run.json: talk 档记 source=proactive, work 档不冒充; 老账缺 source 时按 mode 补齐', [
+  oldTalk.source,
+  blankRun({ day: '2026-12-20', session: 'new' }).source,
+  oldWork.source,
+], [SOURCE_PROACTIVE, SOURCE_PROACTIVE, ''])
+
+const talkStart = host.indexOf('const proactiveRun = {')
+const talkEnd = host.indexOf('/**\n * 这一次调用是不是在主动场里', talkStart)
+const talkSrc = talkStart >= 0 && talkEnd > talkStart ? host.slice(talkStart, talkEnd) : ''
+if (talkSrc === '') {
+  check('talk 场判定源码段抽得到', false, 'proactiveRun / isTalkSession 锚点失配')
+} else {
+  const buildTalk = (disk) => new Function(
+    'MODE_TALK', 'MODE_WORK', 'SOURCE_PROACTIVE', 'isTalkRun', 'runStateLoad',
+    'readRouterJson', 'proactiveStatePath',
+    `${talkSrc}\nreturn { proactiveRun, proactiveTalkSessions, rememberTalkSession,`
+      + ' talkSessionKnown, isTalkSession,'
+      + ' setCurrentRun: (m, s) => { currentRunMode = m; currentRunSession = s },'
+      + ' getCurrentRun: () => ({ mode: currentRunMode, session: currentRunSession }) }',
+  )(
+    MODE_TALK, MODE_WORK, SOURCE_PROACTIVE, isTalkRun,
+    async () => disk.run ?? null,
+    async () => disk.proactive ?? null,
+    () => 'proactive.json',
+  )
+
+  const d1 = { run: { session: 'talk-persisted', mode: MODE_TALK, source: SOURCE_PROACTIVE }, proactive: null }
+  const r1 = buildTalk(d1)
+  check('重启后: run.json 的 session+mode=talk 令 talk 场仍按沉默处理', [
+    await r1.isTalkSession('talk-persisted'),
+    r1.proactiveTalkSessions.has('talk-persisted'),
+  ], [true, true])
+
+  const d2 = { run: { session: 'work-persisted', mode: MODE_WORK, source: '' }, proactive: null }
+  const r2 = buildTalk(d2)
+  check('work 场即使共用 agent 预设也不按 talk 沉默', await r2.isTalkSession('work-persisted'), false)
+
+  const d3 = {
+    run: { session: 'work-now', mode: MODE_WORK },
+    proactive: {
+      run: { session: 'talk-run-old' },
+      talkSessions: ['talk-listed'],
+      recent: [{ session: 'talk-recent' }],
+    },
+  }
+  const r3 = buildTalk(d3)
+  check('proactive.json 的 run / talkSessions / recent 都可恢复 talk 判定, 不误伤 work', [
+    await r3.isTalkSession('talk-run-old'),
+    await r3.isTalkSession('talk-listed'),
+    await r3.isTalkSession('talk-recent'),
+    await r3.isTalkSession('work-now'),
+  ], [true, true, true, false])
+  check('proactiveRun 带 mode=talk / source=proactive', [r3.proactiveRun.mode, r3.proactiveRun.source],
+    [MODE_TALK, SOURCE_PROACTIVE])
+}
+
+const restoreSrc = host.slice(
+  host.indexOf('async function proactiveStateRestore()'),
+  host.indexOf('/** 主动对话那条工作区的读数'),
+)
+check('proactiveStateRestore 先接回 talkSessions/recent 再判 run; 写盘保留 talkSessions', [
+  restoreSrc.indexOf('const talkList = Array.isArray(record?.talkSessions)') >= 0
+    && restoreSrc.indexOf('const talkList = Array.isArray(record?.talkSessions)')
+      < restoreSrc.indexOf("if (run === null || typeof run !== 'object') return false"),
+  /proactiveRun\.mode = MODE_TALK/.test(restoreSrc),
+  /proactiveRun\.source = SOURCE_PROACTIVE/.test(restoreSrc),
+  /talkSessions: \[\.\.\.proactiveTalkSessions\]/.test(host),
+  /source: proactiveRun\.source/.test(host),
+], [true, true, true, true, true])
+check('自动朗读也在 talk 场无 lw_say 时保持沉默 (不朗读 / 不推球)',
+  /const deliverReply = async \(session, text\) => \{[\s\S]{0,220}?if \(await isTalkSession\(session\.id\)\) return/.test(host), true)
 
 /* ── 收尾 ─────────────────────────────────────────────────────────────── */
 

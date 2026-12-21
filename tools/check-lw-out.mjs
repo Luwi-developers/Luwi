@@ -624,8 +624,256 @@ check('lw_say 的工具说明要求最终正文逐字重复同一段文字',
   /the final reply body MUST repeat exactly the text sent here/.test(sayBlock))
 check('lw_say 回执点明「这一轮已经说过」', sayBlock.includes("that is this turn's line"))
 check('persona 不再要求每轮至少一条', !persona.includes('至少一条'))
-check('门户把老行拆成两项 (outItemsOf 存在, nodesOf 走它)',
-  /function outItemsOf\(line\) \{/.test(client) && /var parts = outItemsOf\(line\)/.test(client))
+check('门户把老行拆成两项 (outItemsOf 存在, nodesOf 走它并带上 talk 场标记)',
+  /function outItemsOf\(line, options\) \{/.test(client)
+    && /var parts = outItemsOf\(line, talkNow\)/.test(client)
+    && /function outItemOf\(line, options\) \{/.test(client))
+
+/* ── 十七、talk 场沉默语义 (2.8.3 P0: 抽源码真跑四条路径) ──────────────────── */
+//
+// talk 场只有 lw_say 写入 lw/out 的行才算发言: completed 且本轮无 lw_say 时,
+// lw/out 不补后台正文, 自动朗读/推球也不拿后台正文; 有 lw_say 的轮保留同文校对;
+// 普通对话无 lw_say 仍补行. 这里把 startReplySync / startReadAloud 的源码抽出来喂 mock 真跑.
+
+{
+  const normAt = host.indexOf('function normalizeReplyText(')
+  const syncAt = host.indexOf('function startReplySync(ctx)')
+  const syncEnd = host.indexOf('async function replyConfirmSaid(', syncAt)
+  const replySrc = normAt >= 0 && syncAt >= 0 && syncEnd >= 0 ? host.slice(normAt, syncEnd) : ''
+  const flush = async () => {
+    for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
+  if (replySrc === '') {
+    check('2.8.3: reply-sync 源码段抽得到', false, 'normalizeReplyText / startReplySync 锚点失配')
+  } else {
+    const makeReplyHarness = () => {
+      const sessionListeners = []
+      const createdListeners = []
+      const stopping = {}
+      const outAppends = []
+      const corrections = []
+      const talkSessions = new Set()
+      const ctx = {
+        on: (name, cb) => { if (name === 'agent/created') createdListeners.push(cb) },
+        logger: { warn: () => {}, info: () => {}, debug: () => {} },
+      }
+      const api = new Function(
+        'onSessionEvent', 'replySyncTurns', 'routerConfirmSaid', 'routerDiscardPending',
+        'isTalkSession', 'lwOutHasBackendTurn', 'lwOutAppend', 'shortSession',
+        'createVoiceMessage', 'ctx',
+        `${replySrc}\nreturn { startReplySync, replySayContext, replyRecordSay, replyTurnHadSay, normalizeReplyText }`,
+      )(
+        (_ctx, listener) => { sessionListeners.push(listener) },
+        new Map(),
+        async () => false,
+        async () => false,
+        async (id) => talkSessions.has(id),
+        async () => false,
+        async (id, fields, _prepare, atHint) => {
+          outAppends.push({ id, fields, at: atHint })
+          return { seq: outAppends.length }
+        },
+        (id) => String(id).slice(0, 8),
+        async (text) => ({ content: [{ type: 'text', text }] }),
+        ctx,
+      )
+      api.startReplySync(ctx)
+      const registerAgent = (id) => {
+        for (const cb of createdListeners) {
+          cb({
+            agent: {
+              id,
+              ctx: { on: (name, hook) => { if (name === 'agent/turn-stopping') stopping[id] = hook } },
+            },
+          })
+        }
+      }
+      const emit = (id, event) => {
+        for (const listener of sessionListeners) {
+          listener({ id, meta: {}, agentPreset: 'agent' }, event)
+        }
+      }
+      const agentFor = (id) => ({
+        id,
+        steer: (message) => corrections.push({ id, note: String(message?.content?.[0]?.text ?? '') }),
+      })
+      return { api, emit, registerAgent, agentFor, stopping, outAppends, corrections, talkSessions }
+    }
+
+    // ① talk 场 completed 且本轮无 lw_say -> lw/out 无新行
+    const h1 = makeReplyHarness()
+    h1.talkSessions.add('talk-silent')
+    h1.emit('talk-silent', { type: 'turn/start', data: { turn: 1 } })
+    h1.emit('talk-silent', {
+      type: 'assistant/message',
+      data: {
+        turn: 1,
+        message: { content: [{ type: 'text', text: '他还没有回话，今晚我想说的也已经说过了，就不再发第二条。' }] },
+      },
+    })
+    h1.emit('talk-silent', { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } }, time: 1000 })
+    await flush()
+    check('2.8.3: talk 场无 lw_say 的 completed 轮 lw/out 无新行 (不补后台正文)',
+      h1.outAppends.length === 0, `appends=${h1.outAppends.length}`)
+
+    // ② 普通对话 completed 且本轮无 lw_say -> 仍补一行 origin:'backend'
+    const h2 = makeReplyHarness()
+    h2.emit('user-normal', { type: 'turn/start', data: { turn: 1 } })
+    h2.emit('user-normal', {
+      type: 'assistant/message',
+      data: { turn: 1, message: { content: [{ type: 'text', text: '普通对话的回答' }] } },
+    })
+    h2.emit('user-normal', { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } }, time: 2000 })
+    await flush()
+    check('2.8.3: 普通对话无 lw_say 仍补行 origin:backend, 文案与后台一致',
+      h2.outAppends.length === 1
+        && h2.outAppends[0].id === 'user-normal'
+        && h2.outAppends[0].fields.origin === 'backend'
+        && h2.outAppends[0].fields.turn === '1'
+        && h2.outAppends[0].fields.text === '普通对话的回答',
+      true)
+
+    // ③ talk 场有 lw_say 且后台正文逐字一致 -> 不补行、不纠正
+    const h3 = makeReplyHarness()
+    h3.talkSessions.add('talk-say-ok')
+    h3.registerAgent('talk-say-ok')
+    h3.emit('talk-say-ok', { type: 'turn/start', data: { turn: 7 } })
+    h3.api.replySayContext('talk-say-ok')
+    h3.api.replyRecordSay('talk-say-ok', 7, '早', 1)
+    h3.emit('talk-say-ok', {
+      type: 'assistant/message',
+      data: { turn: 7, message: { content: [{ type: 'text', text: '早' }] } },
+    })
+    await h3.stopping['talk-say-ok']({ agent: h3.agentFor('talk-say-ok'), turn: 7, signal: {} })
+    h3.emit('talk-say-ok', { type: 'turn/end', data: { turn: 7, reason: { kind: 'completed' } }, time: 3000 })
+    await flush()
+    check('2.8.3: talk 场 lw_say 轮只显示一次 (不重复补行), 同文时不发纠正',
+      [h3.outAppends.length, h3.corrections.length], [0, 0])
+
+    // ④ talk 场有 lw_say 但后台正文不同 -> turn-stopping 纠正一次, 内容逐字带上 lw_say 原文
+    const h4 = makeReplyHarness()
+    h4.talkSessions.add('talk-say-drift')
+    h4.registerAgent('talk-say-drift')
+    h4.emit('talk-say-drift', { type: 'turn/start', data: { turn: 8 } })
+    h4.api.replySayContext('talk-say-drift')
+    h4.api.replyRecordSay('talk-say-drift', 8, '第一句\n第二句', 1)
+    h4.emit('talk-say-drift', {
+      type: 'assistant/message',
+      data: { turn: 8, message: { content: [{ type: 'text', text: '后台多了总结' }] } },
+    })
+    await h4.stopping['talk-say-drift']({ agent: h4.agentFor('talk-say-drift'), turn: 8, signal: {} })
+    await h4.stopping['talk-say-drift']({ agent: h4.agentFor('talk-say-drift'), turn: 8, signal: {} })
+    h4.emit('talk-say-drift', { type: 'turn/end', data: { turn: 8, reason: { kind: 'completed' } }, time: 4000 })
+    await flush()
+    check('2.8.3: talk 场 lw_say 轮后台正文不一致时只纠正一次, 逐字带原文, 不补行',
+      h4.corrections.length === 1
+        && h4.corrections[0].note.includes('第一句\n第二句')
+        && h4.corrections[0].note.includes('不写过程说明')
+        && h4.outAppends.length === 0,
+      JSON.stringify({ corrections: h4.corrections, appends: h4.outAppends }))
+
+    // ⑤ 非 completed 的 talk 轮也不补行
+    const h5 = makeReplyHarness()
+    h5.talkSessions.add('talk-aborted')
+    h5.emit('talk-aborted', { type: 'turn/start', data: { turn: 9 } })
+    h5.emit('talk-aborted', {
+      type: 'assistant/message',
+      data: { turn: 9, message: { content: [{ type: 'text', text: '半截内部判断' }] } },
+    })
+    h5.emit('talk-aborted', { type: 'turn/end', data: { turn: 9, reason: { kind: 'aborted' } }, time: 5000 })
+    await flush()
+    check('2.8.3: talk 场非 completed 的轮 lw/out 也不补行',
+      h5.outAppends.length === 0, `appends=${h5.outAppends.length}`)
+  }
+
+  const aloudAt = host.indexOf('function startReadAloud(ctx)')
+  const aloudEnd = host.indexOf('/* ── 桌面对话那一格', aloudAt)
+  const aloudSrc = aloudAt >= 0 && aloudEnd > aloudAt ? host.slice(aloudAt, aloudEnd) : ''
+  if (aloudSrc === '') {
+    check('2.8.3: startReadAloud 源码段抽得到', false, 'startReadAloud 锚点失配')
+  } else {
+    const makeAloudHarness = () => {
+      const sessionListeners = []
+      const calls = []
+      const spoken = []
+      const talkSessions = new Set()
+      const hadSay = new Set()
+      const ctx = { logger: { warn: () => {}, info: () => {}, debug: () => {} } }
+      const api = new Function(
+        'onSessionEvent', 'isPeerProjection', 'turnStartAt', 'call', 'replyTurnHadSay',
+        'isTalkSession', 'readAloudScript', 'ballReplyPolicy', 'padClipFor',
+        'lwSpeakLine', 'voiceReading', 'ctx',
+        `${aloudSrc}\nreturn { startReadAloud }`,
+      )(
+        (_ctx, listener) => { sessionListeners.push(listener) },
+        () => false,
+        new Map(),
+        (channel, payload) => {
+          calls.push({ channel, payload })
+          return Promise.resolve(payload?.op === 'status' ? { readAloud: true } : { ok: true })
+        },
+        (id) => hadSay.has(id),
+        async (id) => talkSessions.has(id),
+        (text) => String(text ?? '').trim(),
+        (_session, text) => ({ speak: true, text, why: 'ok' }),
+        () => null,
+        async (text) => { spoken.push(text); return 'ok' },
+        { count: 0, skipped: 0, last: null, pad: null, error: null },
+        ctx,
+      )
+      api.startReadAloud(ctx)
+      return {
+        emit: (id, event) => {
+          for (const listener of sessionListeners) {
+            listener({ id, meta: {}, agentPreset: 'agent' }, event)
+          }
+        },
+        calls,
+        spoken,
+        talkSessions,
+        hadSay,
+      }
+    }
+
+    const a1 = makeAloudHarness()
+    a1.talkSessions.add('talk-read-silent')
+    a1.emit('talk-read-silent', { type: 'turn/start', data: { turn: 1 } })
+    a1.emit('talk-read-silent', {
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: '他还没有回话，今晚不再发第二条。' }] } },
+    })
+    a1.emit('talk-read-silent', { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    await flush()
+    check('2.8.3: talk 场无 lw_say 的轮不朗读、不推球 (不发 speak status/read)',
+      [a1.spoken.length, a1.calls.filter((one) => one.payload?.op === 'status' || one.payload?.op === 'read').length],
+      [0, 0])
+
+    const a2 = makeAloudHarness()
+    a2.emit('user-read-normal', { type: 'turn/start', data: { turn: 1 } })
+    a2.emit('user-read-normal', {
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: '普通对话照常朗读' }] } },
+    })
+    a2.emit('user-read-normal', { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    await flush()
+    check('2.8.3: 普通对话无 lw_say 仍照常自动朗读',
+      a2.spoken.length === 1 && a2.spoken[0] === '普通对话照常朗读', true)
+
+    const a3 = makeAloudHarness()
+    a3.talkSessions.add('talk-read-said')
+    a3.hadSay.add('talk-read-said')
+    a3.emit('talk-read-said', { type: 'turn/start', data: { turn: 1 } })
+    a3.emit('talk-read-said', {
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: '早' }] } },
+    })
+    a3.emit('talk-read-said', { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    await flush()
+    check('2.8.3: talk 场走 lw_say 的轮不由自动朗读重念后台正文',
+      a3.spoken.length === 0, `spoken=${JSON.stringify(a3.spoken)}`)
+  }
+}
 
 if (failures > 0) {
   console.error(`check-lw-out: FAIL (${failures}/${count})`)

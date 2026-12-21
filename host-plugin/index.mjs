@@ -38,7 +38,7 @@ import { defineTool as registerTool } from '@deepseek-ai/dsh-tools'
 // 纯函数都放那一个文件里: 宿主这一侧只负责"喂读数 / 拼进提示词", 判据可以直接 import 它真跑
 import * as emotion from './emotion/state.mjs'
 import { appendJsonl, readJsonl, writeJsonl } from './emotion/ledger.mjs'
-import { MODE_TALK, MODE_WORK, appendRecent, bumpTurns, handoffMissing, handoffText, normalizeRun, planNextRun } from './run-state.mjs'
+import { MODE_TALK, MODE_WORK, SOURCE_PROACTIVE, appendRecent, bumpTurns, handoffMissing, handoffText, isTalkRun, normalizeRun, planNextRun } from './run-state.mjs'
 
 /** Set by the app when it starts the host; both absent everywhere else */
 const ENDPOINT_VARIABLE = 'LW_CHANNEL_ENDPOINT'
@@ -6327,6 +6327,7 @@ function startReplySync(ctx) {
       turn: key,
       said: [],
       hadSay: false,
+      talkTurnBooked: false,
       assistantText: '',
       messageId: '',
       corrected: false,
@@ -6443,7 +6444,7 @@ function startReplySync(ctx) {
 /** 当前活动轮 (没有 turn/start 时也建一个同 session 的状态, 让 lw_say 的单次调用仍可追踪) */
 function replySayContext(sessionId) {
   const state = replySyncTurns.get(sessionId) ?? {
-    turn: '', said: [], hadSay: false, assistantText: '', messageId: '',
+    turn: '', said: [], hadSay: false, talkTurnBooked: false, assistantText: '', messageId: '',
     corrected: false, syncing: false, synced: false,
   }
   replySyncTurns.set(sessionId, state)
@@ -6477,9 +6478,13 @@ async function replyConfirmSaid(sessionId, sayText = '') {
   try {
     if (await isTalkSession(id)) {
       const run = await runStateLoad()
-      if (run && String(run.session ?? '') === id) {
-        const text = normalizeReplyText(sayText)
-        await runStateSave(appendRecent(bumpTurns({ ...run, mode: MODE_TALK }), text))
+      if (isTalkRun(run, id)) {
+        const state = replySyncTurns.get(id)
+        // 同一轮多次 lw_say 只记一轮, 但每次真的说出口的内容都进 recent
+        let next = bumpTurns({ ...run, mode: MODE_TALK, source: SOURCE_PROACTIVE })
+        if (state && state.talkTurnBooked === true) next = { ...run, mode: MODE_TALK, source: SOURCE_PROACTIVE }
+        if (state) state.talkTurnBooked = true
+        await runStateSave(appendRecent(next, normalizeReplyText(sayText)))
       }
     }
   } catch (error) {
@@ -11209,6 +11214,64 @@ const voiceReading = { count: 0, skipped: 0, last: null, pad: null, error: null 
 function startReadAloud(ctx) {
   // sessionId -> 这一轮最后那条助手正文,一轮里会有好几条, 后一条顶掉前一条
   const pending = new Map()
+  const deliverReply = async (session, text) => {
+    // 2.8.3 P0: talk 场没走 lw_say 的轮一律按本轮选择沉默处理, 后台正文不朗读也不推球
+    if (await isTalkSession(session.id)) return
+    // 念的是"这一轮的稿子" (2026-11-10): [readAloudScript] 内部先过 [readAloudText] 那套 Markdown 规则,
+    // 再补括号 / 文件名那两步 —— 这里不再自己洗一遍, 两套规则不许分叉
+    const spoken = readAloudScript(text)
+    if (!spoken) return
+    // **推给球与「自动朗读」是两件事** (2026-10-15 真机: 朗读关着时主人"完成了也没有回复框"):
+    // 把回答推回浮标那块框从来不是"念出来"的附属品 —— 问一句、看一眼回答, 与要不要出声无关,
+    // 所以这一句排在开关前面, 开关只管念不念
+    //
+    // **推之前先挑出"该说给人听的那一句"** (2026-11-07 主人: 否则会把思考内容给发出去): 一轮正文里
+    // 的过程叙述与工具流水不该糊上那块 650 px 的框, 也不该被念出来; 挑空了就整轮都不推
+    const policy = ballReplyPolicy(session, spoken)
+    if (policy.speak !== true) {
+      ctx.logger?.debug?.(`the reply was not pushed to the ball: ${policy.why}`)
+      return
+    }
+    const speakable = policy.text
+    // 设置页那个「自动朗读回答」关掉之后就不念 —— 开关在应用那一侧 (它与音色/语速放在一起),
+    // 所以这里先问一句。**读不到设定时照念**: 桥出错不该让这个功能静默消失, 只记一行
+    await call('speak', { op: 'status' })
+      .then((state) => {
+        if (state?.readAloud === false) {
+          voiceReading.skipped += 1
+          voiceReading.error = null
+          return null
+        }
+        voiceReading.count += 1
+        voiceReading.last = { at: Date.now(), characters: speakable.length, text: speakable }
+        voiceReading.error = null
+        // **开口前先垫一句** (T13, 见 [padClipFor]): 先交一段预录填音, 再交合成 —— 两个都按顺序
+        // 发出去、都不等结果。那一声几十毫秒就响, 而 Edge 那一趟合成长回答要好几秒, 中间那段
+        // 没有声音的空白就是它填的; 短句不垫 (合成本来就快, 多一声反而多余)
+        const pad = padClipFor(speakable)
+        if (pad) {
+          voiceReading.pad = { at: Date.now(), clip: pad, characters: speakable.length }
+          void call('speak', { op: 'clip', clip: pad }).catch((error) => {
+            // 垫音失败不该挡着念: 记一行就继续
+            ctx.logger?.warn?.(`the pad clip did not play: ${error?.message ?? error}`)
+          })
+        }
+        // 不 await: 这是 emit 钩子, 念多久都不该把会话的事挡在后面
+        // 2026-11-10 起走朗读流 (op=read): 按 6 句一段排进应用的队列, 排队即返回 ——
+        // 这一段真的念到哪儿由应用那本账记 (`status` 的 readCursor / readWaiting)
+        return lwSpeakLine(speakable, 0)
+      })
+      .then((said) => {
+        if (said === null || said === undefined || said === '') return
+        if (!said.includes('failed')) return
+        voiceReading.error = `speaking failed: ${said}`
+        ctx.logger?.warn?.(voiceReading.error)
+      })
+      .catch((error) => {
+        voiceReading.error = `speaking failed: ${error?.message ?? error}`
+        ctx.logger?.warn?.(voiceReading.error)
+      })
+  }
   onSessionEvent(ctx, (session, event) => {
     if (event.type !== 'assistant/message' && event.type !== 'turn/end' && event.type !== 'turn/start') return
     if (session.meta?.origin === 'subagent') return
@@ -11253,60 +11316,9 @@ function startReadAloud(ctx) {
     if (text === undefined || event.data.reason?.kind !== 'completed') return
     // 这一轮她自己用 lw_say 说过话 (包括 speak:true) —— 自动朗读不再重念一遍后台正文
     if (replyTurnHadSay(session.id)) return
-    // 念的是"这一轮的稿子" (2026-11-10): [readAloudScript] 内部先过 [readAloudText] 那套 Markdown 规则,
-    // 再补括号 / 文件名那两步 —— 这里不再自己洗一遍, 两套规则不许分叉
-    const spoken = readAloudScript(text)
-    if (!spoken) return
-    // **推给球与「自动朗读」是两件事** (2026-10-15 真机: 朗读关着时主人"完成了也没有回复框"):
-    // 把回答推回浮标那块框从来不是"念出来"的附属品 —— 问一句、看一眼回答, 与要不要出声无关,
-    // 所以这一句排在开关前面, 开关只管念不念
-    //
-    // **推之前先挑出"该说给人听的那一句"** (2026-11-07 主人: 否则会把思考内容给发出去): 一轮正文里
-    // 的过程叙述与工具流水不该糊上那块 650 px 的框, 也不该被念出来 —— 挑空了就整轮都不推
-    const policy = ballReplyPolicy(session, spoken)
-    if (policy.speak !== true) {
-      ctx.logger?.debug?.(`the reply was not pushed to the ball: ${policy.why}`)
-      return
-    }
-    const speakable = policy.text
-    // 设置页那个「自动朗读回答」关掉之后就不念 —— 开关在应用那一侧 (它与音色/语速放在一起),
-    // 所以这里先问一句。**读不到设定时照念**: 桥出错不该让这个功能静默消失, 只记一行
-    void call('speak', { op: 'status' })
-      .then((state) => {
-        if (state?.readAloud === false) {
-          voiceReading.skipped += 1
-          voiceReading.error = null
-          return null
-        }
-        voiceReading.count += 1
-        voiceReading.last = { at: Date.now(), characters: speakable.length, text: speakable }
-        voiceReading.error = null
-        // **开口前先垫一句** (T13, 见 [padClipFor]): 先交一段预录填音, 再交合成 —— 两个都按顺序
-        // 发出去、都不等结果。那一声几十毫秒就响, 而 Edge 那一趟合成长回答要好几秒, 中间那段
-        // 没有声音的空白就是它填的; 短句不垫 (合成本来就快, 多一声反而多余)
-        const pad = padClipFor(speakable)
-        if (pad) {
-          voiceReading.pad = { at: Date.now(), clip: pad, characters: speakable.length }
-          void call('speak', { op: 'clip', clip: pad }).catch((error) => {
-            // 垫音失败不该挡着念: 记一行就继续
-            ctx.logger?.warn?.(`the pad clip did not play: ${error?.message ?? error}`)
-          })
-        }
-        // 不 await: 这是 emit 钩子, 念多久都不该把会话的事挡在后面
-        // 2026-11-10 起走朗读流 (op=read): 按 6 句一段排进应用的队列, 排队即返回 ——
-        // 这一段真的念到哪儿由应用那本账记 (`status` 的 readCursor / readWaiting)
-        return lwSpeakLine(speakable, 0)
-      })
-      .then((said) => {
-        if (said === null || said === undefined || said === '') return
-        if (!said.includes('failed')) return
-        voiceReading.error = `speaking failed: ${said}`
-        ctx.logger?.warn?.(voiceReading.error)
-      })
-      .catch((error) => {
-        voiceReading.error = `speaking failed: ${error?.message ?? error}`
-        ctx.logger?.warn?.(voiceReading.error)
-      })
+    void deliverReply(session, text).catch((error) => {
+      ctx.logger?.warn?.(`the read-aloud decision failed: ${error?.message ?? error}`)
+    })
   })
 }
 
@@ -11522,9 +11534,11 @@ async function runStateLoad() {
 async function runStateSave(run) {
   const path = runStatePath()
   if (path === null || !run) return
+  // mode 与 source 成对落盘: talk 档恒为 proactive 来源, work 档清空来源, 重启后不会认错
+  const kept = run.mode === MODE_TALK ? { ...run, source: SOURCE_PROACTIVE } : { ...run, source: '' }
   currentRunMode = typeof run.mode === 'string' && run.mode !== '' ? run.mode : null
   currentRunSession = run.session === null || run.session === undefined ? null : String(run.session)
-  await writeRouterJson(path, run)
+  await writeRouterJson(path, kept)
 }
 
 /** 旧账一次性迁移 (T2): `proactive.json` / `explore.json` 里还活着的这一场搬进 `run.json`;
@@ -13230,6 +13244,9 @@ const proactiveRun = {
   day: null,
   // 同一天复用同一场时 startedAt 保持这一场真正创建的时刻, 最近一次活动单独记 (2.8.3 P1)
   lastActivityAt: 0,
+  // 2.8.3 P0: 来源标记随 proactive.json 落盘, 宿主重启后仍认得出 talk 场
+  mode: MODE_TALK,
+  source: SOURCE_PROACTIVE,
 }
 
 /** 这次进程里开过几场 (读数) */
@@ -13504,7 +13521,7 @@ let currentRunSession = null
  */
 function talkSessionKnown(id) {
   if (id === '') return false
-  if (String(proactiveRun.session ?? '') === id) return true
+  if (proactiveRun.mode === MODE_TALK && String(proactiveRun.session ?? '') === id) return true
   if (proactiveTalkSessions.has(id)) return true
   return currentRunMode === MODE_TALK && String(currentRunSession ?? '') === id
 }
@@ -13515,9 +13532,10 @@ async function isTalkSession(sessionId) {
   if (talkSessionKnown(id)) return true
   try {
     const run = await runStateLoad()
-    if (run && String(run.session ?? '') === id && run.mode === MODE_TALK) {
+    if (isTalkRun(run, id)) {
       currentRunMode = run.mode
       currentRunSession = id
+      rememberTalkSession(id)
       return true
     }
   } catch {
@@ -13526,7 +13544,8 @@ async function isTalkSession(sessionId) {
   try {
     const record = await readRouterJson(proactiveStatePath())
     const run = record?.run
-    if (run && String(run.session ?? '') === id) {
+    // 旧账的 run 没有 mode / source 字段, 默认就是 talk; 显式标成别的档不冒充
+    if (run && run.mode !== MODE_WORK && String(run.session ?? '') === id) {
       rememberTalkSession(id)
       return true
     }
@@ -14330,6 +14349,8 @@ async function proactiveStateWriteNow() {
     starts: proactiveStarts,
     // 这一场属于哪一天 (2026-11-28): 重启之后仍认得"今天那场", 不新开
     day: proactiveRun.day,
+    mode: proactiveRun.mode,
+    source: proactiveRun.source,
     run: proactiveRun.session === null ? null : { ...proactiveRun },
     // 同日复用的最近活动时刻 (2.8.3 P1); startedAt 仍是这一场真正创建的时刻
     lastActivityAt: proactiveRun.lastActivityAt,
@@ -14363,14 +14384,14 @@ async function proactiveStateRestore() {
   } catch {
     return false
   }
-  const run = record?.run
-  if (run === null || typeof run !== 'object') return false
-  if (typeof run.session !== 'string' || run.session === '') return false
-  // 那一串也接回来: 宿主刚起时门户照它补漏 (2.8.1 #8), 缺 / 坏就当没有, 不拦住下面那一场
+  // 2.8.3 P0: talk 场清单与 recent 先接回来 —— 就算 run 那一格残缺, 沉默判据也不能丢
+  const talkList = Array.isArray(record?.talkSessions) ? record.talkSessions : []
+  for (const one of talkList) rememberTalkSession(one)
   const recent = Array.isArray(record?.recent) ? record.recent : []
   for (const one of recent) {
     if (one === null || typeof one !== 'object') continue
     if (typeof one.session !== 'string' || one.session === '') continue
+    rememberTalkSession(one.session)
     proactiveRecent.push({
       session: one.session,
       startedAt: Number(one.startedAt) || 0,
@@ -14378,9 +14399,14 @@ async function proactiveStateRestore() {
       via: typeof one.via === 'string' ? one.via : '',
     })
   }
-  const talkList = Array.isArray(record?.talkSessions) ? record.talkSessions : []
-  for (const one of talkList) rememberTalkSession(one)
+  const run = record?.run
+  if (run === null || typeof run !== 'object') return false
+  if (typeof run.session !== 'string' || run.session === '') return false
+  // 显式标了别的 mode / 来源的旧账不冒充 talk 场
+  if (run.mode === MODE_WORK || (typeof run.source === 'string' && run.source !== '' && run.source !== SOURCE_PROACTIVE)) return false
   proactiveRun.session = run.session
+  proactiveRun.mode = MODE_TALK
+  proactiveRun.source = SOURCE_PROACTIVE
   rememberTalkSession(run.session)
   proactiveRun.workspace = typeof run.workspace === 'string' ? run.workspace : ''
   proactiveRun.startedAt = Number(run.startedAt) || 0

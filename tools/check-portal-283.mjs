@@ -152,13 +152,15 @@ check('replyConfirmSaid 才会调 routerMarkSaid (turn/end 不提前记开口)',
 check('静默轮次不 bumpTurns / appendRecent (startProactive 里没有)',
   [startProactiveSrc.includes('bumpTurns('), startProactiveSrc.includes('appendRecent(')], [false, false])
 check('run.json 的 turns / recent 只在 lw_say 确认后更新',
-  /if \(await isTalkSession\(id\)\)[\s\S]{0,500}?bumpTurns\(\{ \.\.\.run, mode: MODE_TALK \}\)/.test(host), true)
+  /if \(await isTalkSession\(id\)\)[\s\S]{0,600}?if \(isTalkRun\(run, id\)\)[\s\S]{0,400}?bumpTurns\(\{ \.\.\.run, mode: MODE_TALK, source: SOURCE_PROACTIVE \}\)/.test(host), true)
 check('talk 场 session 列表跨宿主重启持久化',
   host.includes('talkSessions: [...proactiveTalkSessions]') && host.includes('record?.talkSessions'), true)
 check('rest 事件键写进 restGuard',
   host.includes('restGuard: {') && host.includes('readRouterInputs') && host.includes('restGuard: state?.restGuard'), true)
 check('PortalBridge 透传 lastActivityAt',
   bridge.includes('put("lastActivityAt", run?.optLong("lastActivityAt", 0L) ?: 0L)'), true)
+check('PortalBridge 透传 talkSessions 给门户做展示防御',
+  bridge.includes('optJSONArray("talkSessions")') && bridge.includes('put("talkSessions", JSONArray().apply {'), true)
 
 /* ── 三、门户渲染防御 ───────────────────────────────────────────────────── */
 
