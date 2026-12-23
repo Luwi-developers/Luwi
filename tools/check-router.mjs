@@ -45,17 +45,19 @@ if (at < 0 || end < 0) {
   process.exit(1)
 }
 const {
-  judgeRouter, routerCheckHit, routerInsideQuiet, routerDayKey, ROUTER_DEFAULTS,
+  judgeRouter, judgeRouterV2, routerCheckHit, routerInsideQuiet, routerDayKey, ROUTER_DEFAULTS,
   heaviestUsageApp, routerRestTier, routerExcludedApp, ROUTER_GAME_PACKAGES, ROUTER_SOCIAL_PACKAGES,
   routerChatChance, nextChatMisses, ROUTER_CHAT_CHANCE_MAX, ROUTER_CHAT_MISSES_MAX,
   routerCostOf, routerWorthwhile, routerBusyUseApp, ROUTER_COST_MAX, ROUTER_COST_MIN_NET,
-  ROUTER_CALL_RECENT_MS,
+  ROUTER_CALL_RECENT_MS, routerRestCandidate, routerRestEventKey, routerRestGuardOf,
+  routerUsageSnapshotLike,
 } = new Function(
-  `${host.slice(at, end)}\nreturn { judgeRouter, routerCheckHit, routerInsideQuiet, routerDayKey,`
-    + ' ROUTER_DEFAULTS, heaviestUsageApp, routerRestTier, routerExcludedApp, ROUTER_GAME_PACKAGES,'
-    + ' ROUTER_SOCIAL_PACKAGES, routerChatChance, nextChatMisses, ROUTER_CHAT_CHANCE_MAX,'
-    + ' ROUTER_CHAT_MISSES_MAX, routerCostOf, routerWorthwhile, routerBusyUseApp, ROUTER_COST_MAX,'
-    + ' ROUTER_COST_MIN_NET, ROUTER_CALL_RECENT_MS }',
+  `${host.slice(at, end)}\nreturn { judgeRouter, judgeRouterV2, routerCheckHit, routerInsideQuiet,`
+    + ' routerDayKey, ROUTER_DEFAULTS, heaviestUsageApp, routerRestTier, routerExcludedApp,'
+    + ' ROUTER_GAME_PACKAGES, ROUTER_SOCIAL_PACKAGES, routerChatChance, nextChatMisses,'
+    + ' ROUTER_CHAT_CHANCE_MAX, ROUTER_CHAT_MISSES_MAX, routerCostOf, routerWorthwhile,'
+    + ' routerBusyUseApp, ROUTER_COST_MAX, ROUTER_COST_MIN_NET, ROUTER_CALL_RECENT_MS,'
+    + ' routerRestCandidate, routerRestEventKey, routerRestGuardOf, routerUsageSnapshotLike }',
 )()
 
 /* ── 两把"她自己定"的尺子 (2026-11-10) ─────────────────────────────────── */
@@ -733,6 +735,487 @@ check('认不出来的档落回"其余"那一句', routerRestLine('别的'), ROU
 check('主人自己在 router.json 写的 lines 仍然优先 (三档都用那一句)', routerLine({
   kind: 'rest', tier: 'other', lines: { rest: '该歇了' },
 }), '该歇了')
+
+/* ── 九·二、2.8.3 P0-3: rest 按"使用事件"去重 (落实表 #3) ─────────────────── */
+
+/*
+ * 落实表 #3: rest 不再由"当天累计 >= appMinutes"这个静态条件每拍生成候选.
+ * 这一段走 v2 契约真跑 judgeRouterV2 (带 restEvent), 并用 routerRestGuardOf (与
+ * routerMarkSaid 同一份) 模拟多拍 tick; 冷却 / 退让 / 每日上限仍由原来的外层保护负责.
+ */
+
+const R_MIN = 60 * 1000
+const DZ = 'com.ss.android.ugc.aweme'
+const restRow = { pkg: DZ, label: '抖音', ms: 300 * R_MIN, social: true }
+
+/** 应用写的 usage.json 快照 (带 v/at/day/access; foreground 存在但为 null = 此刻没有前台应用) */
+const usageSnapshot = (over = {}) => ({
+  v: 1,
+  at: NOW,
+  day: '2026-11-07',
+  access: true,
+  today: [restRow],
+  foreground: { pkg: DZ, since: NOW - 6 * R_MIN },
+  ...over,
+})
+
+/** rest 的底座: 五小时前说过话 (过冷却), 关掉随口一句干扰, 只留 rest 这一档可观察 */
+const restBase = (over = {}) => base({
+  contract: 'v2',
+  quiet: { enabled: false, from: '23:00', to: '07:00' },
+  lastSpokenAt: NOW - 5 * HOUR,
+  lastUserAt: 0,
+  checksSaid: {},
+  usage: usageSnapshot(),
+  rules: { appMinutes: 5, chatChance: 0, preSleepWaitMs: 0 },
+  random: () => 0,
+  ...over,
+})
+
+/** 非游戏 / 非视频的应用 (other 档): 前台不扣 cost, 用来单独钉冷却 / 退让外层保护 */
+const otherSnapshot = (over = {}) => usageSnapshot({
+  today: [{ pkg: CHROME, label: 'Chrome', ms: 300 * R_MIN }],
+  foreground: { pkg: CHROME, since: NOW - 6 * R_MIN },
+  ...over,
+})
+
+/** 模拟连续多拍: 真判断 -> 真开口才按 routerMarkSaid 同一份 routerRestGuardOf 落账; 每日上限同 routerTick */
+function runRestTicks(plan, start = {}) {
+  const state = {
+    guard: start.guard ?? null,
+    lastSpokenAt: start.lastSpokenAt ?? NOW - 5 * HOUR,
+    lastUserAt: start.lastUserAt ?? 0,
+    budget: { day: routerDayKey(NOW), spoken: start.spoken ?? 0, cap: start.cap ?? 6 },
+  }
+  const out = []
+  for (const step of plan) {
+    const tickAt = step.at
+    if (step.lastUserAt !== undefined) state.lastUserAt = step.lastUserAt
+    const decision = judgeRouterV2(restBase({
+      now: tickAt,
+      usage: step.usage ?? usageSnapshot({ at: tickAt }),
+      lastSpokenAt: state.lastSpokenAt,
+      lastUserAt: state.lastUserAt,
+      restGuard: state.guard,
+      rules: step.rules ?? { appMinutes: 5, chatChance: 0, preSleepWaitMs: 0 },
+    }))
+    let kind
+    let blocked = null
+    if (decision.say === true) {
+      if (state.budget.spoken >= state.budget.cap) {
+        blocked = 'daily cap'
+      } else {
+        kind = decision.kind
+        state.budget = { day: state.budget.day, spoken: state.budget.spoken + 1, cap: state.budget.cap }
+        state.lastSpokenAt = tickAt
+        const nextGuard = routerRestGuardOf(decision, tickAt)
+        if (nextGuard) state.guard = nextGuard
+      }
+    } else {
+      blocked = decision.why
+    }
+    out.push({
+      at: tickAt,
+      kind,
+      blocked,
+      restEvent: decision.restEvent ?? null,
+      line: kind === 'rest' ? routerLine(decision) : null,
+    })
+  }
+  return { out, state }
+}
+
+check('事件键 = 日期 | tier | 应用 | 使用时段', [
+  routerRestEventKey('2026-11-07', 'social', DZ, 1234567.9),
+  routerRestEventKey('2026-11-07', 'game', GAME, -5),
+  routerRestEventKey('2026-11-07', 'other', READER, '坏'),
+], [
+  `2026-11-07|social|${DZ}|1234567`,
+  `2026-11-07|game|${GAME}|0`,
+  '2026-11-07|other|com.example.reader|0',
+])
+
+check('当天累计 300 分钟但这一段连续使用只差 1 毫秒满 5 分钟 -> 不出 rest (静态累计不再触发)', (() => {
+  const one = judgeRouterV2(restBase({
+    usage: usageSnapshot({ foreground: { pkg: DZ, since: NOW - 5 * R_MIN + 1 } }),
+  }))
+  return [one.say, one.kind, one.restEvent]
+})(), [false, undefined, undefined])
+
+check('同一段连续使用刚好满 appMinutes -> 出 rest, 带 日期|tier|应用|since 事件键', (() => {
+  const one = judgeRouterV2(restBase({
+    usage: usageSnapshot({ foreground: { pkg: DZ, since: NOW - 5 * R_MIN } }),
+  }))
+  const ev = one.restEvent || {}
+  return [one.say, one.kind, ev.key, ev.pkg, ev.tier, ev.day]
+})(), [true, 'rest', `2026-11-07|social|${DZ}|${Math.floor(NOW - 5 * R_MIN)}`, DZ, 'social', '2026-11-07'])
+
+check('快照判定: 带 foreground 格或 v/at/day/access 任一标记都算应用快照, 纯 today 不算', [
+  routerUsageSnapshotLike({ v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] }),
+  routerUsageSnapshotLike({ v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow], foreground: null }),
+  routerUsageSnapshotLike({ foreground: { pkg: DZ, since: NOW } }),
+  routerUsageSnapshotLike({ today: [restRow] }),
+  routerUsageSnapshotLike(null),
+], [true, true, true, false, false])
+
+check('foreground 显式 null (writer 无前台新契约) -> 当天累计再久也不出 rest', (() => {
+  const one = judgeRouterV2(restBase({
+    usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow], foreground: null },
+  }))
+  return [one.say, one.kind, one.heldBack]
+})(), [false, undefined, undefined])
+
+check('真实快照整格缺 foreground (v/at/day/access 在的老快照) -> 不当老数据走 today 累计, 不出 rest', (() => {
+  const one = judgeRouterV2(restBase({
+    usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] },
+  }))
+  return [one.say, one.kind, one.heldBack]
+})(), [false, undefined, undefined])
+
+check('纯 today 老数据仍按今天累计出 rest, 事件键带 |today', (() => {
+  const one = judgeRouterV2(restBase({ usage: { today: [restRow] } }))
+  return [one.kind, one.restEvent?.key]
+})(), ['rest', `2026-11-07|social|${DZ}|today`])
+
+const multi = runRestTicks([
+  { at: NOW },
+  { at: NOW + 35 * R_MIN },
+  { at: NOW + 70 * R_MIN },
+  { at: NOW + 100 * R_MIN },
+])
+check('当天累计过阈值后跨多拍: 只有首拍产生 rest, 之后过冷却也不再出 rest', multi.out.map((one) => one.kind), ['rest', undefined, undefined, undefined])
+check('跨多拍只出现一次同文休息提醒 (社交档固定台词只取一次)', multi.out.map((one) => one.line).filter(Boolean), [routerRestLine('social')])
+check('多拍之后 restGuard / 开口预算只记首拍一次', [
+  multi.state.guard.key, multi.state.guard.pkg, multi.state.guard.tier, multi.state.guard.at,
+  multi.state.lastSpokenAt, multi.state.budget.spoken,
+], [`2026-11-07|social|${DZ}|${Math.floor(NOW - 6 * R_MIN)}`, DZ, 'social', NOW, NOW, 1])
+check('同段连续使用未回应: 第二拍过冷却但 restGuard 命中, 原因是 nothing worth saying (不是又开了 rest)', [
+  multi.out[1].blocked,
+  multi.out[1].restEvent,
+], ['nothing worth saying', undefined])
+
+const replied = runRestTicks([
+  { at: NOW },
+  { at: NOW + 81 * R_MIN, lastUserAt: NOW + 80 * R_MIN },
+  { at: NOW + 86 * R_MIN },
+  { at: NOW + 87 * R_MIN },
+  { at: NOW + 120 * R_MIN },
+])
+check('用户回应后重新计时: 回应后 1 分钟不提醒, 满 5 分钟允许同事件再次触发, 之后同键又不再开口', replied.out.map((one) => one.kind), ['rest', undefined, 'rest', undefined, undefined])
+check('回应后的第二次提醒仍用同一段 since 键, 但 restGuard.at 更新到第二次开口', [
+  replied.out[0].restEvent.key === replied.out[2].restEvent.key,
+  replied.out[2].restEvent.key,
+  replied.state.guard.key,
+  replied.state.guard.at,
+  replied.state.budget.spoken,
+], [true, `2026-11-07|social|${DZ}|${Math.floor(NOW - 6 * R_MIN)}`, `2026-11-07|social|${DZ}|${Math.floor(NOW - 6 * R_MIN)}`, NOW + 86 * R_MIN, 2])
+check('用户回应后没有继续用满线: 回应 1 分钟那一拍被重新计时挡住, 不是又提醒', replied.out[1].blocked, 'nothing worth saying')
+check('第二次提醒后 1 分钟那一拍被冷却挡住 (外层冷却不回归)', replied.out[3].blocked, 'spoke 1 min ago')
+
+const newSession = usageSnapshot({ foreground: { pkg: DZ, since: NOW + 110 * R_MIN } })
+const back = runRestTicks([
+  { at: NOW },
+  { at: NOW + 111 * R_MIN, usage: newSession },
+  { at: NOW + 116 * R_MIN, usage: newSession },
+  { at: NOW + 150 * R_MIN, usage: newSession },
+])
+check('离开后新 since 是新使用时段: 未满线不提醒, 满线重新触发且事件键不同', [
+  back.out.map((one) => one.kind),
+  back.out[2].restEvent.key !== back.out[0].restEvent.key,
+  back.out[2].restEvent.key,
+  back.out[0].restEvent.key,
+], [['rest', undefined, 'rest', undefined], true, `2026-11-07|social|${DZ}|${Math.floor(NOW + 110 * R_MIN)}`, `2026-11-07|social|${DZ}|${Math.floor(NOW - 6 * R_MIN)}`])
+check('新使用时段里同一键提醒一次后不再重复开口', back.state.guard.key, `2026-11-07|social|${DZ}|${Math.floor(NOW + 110 * R_MIN)}`)
+
+const oldMulti = runRestTicks([
+  { at: NOW, usage: { today: [restRow] } },
+  { at: NOW + 35 * R_MIN, usage: { today: [restRow] } },
+])
+check('旧数据兜底也按事件键去重: 首拍 rest 带 |today, 冷却过后第二拍不再 rest', [
+  oldMulti.out.map((one) => one.kind),
+  oldMulti.out[0].restEvent?.key,
+], [['rest', undefined], `2026-11-07|social|${DZ}|today`])
+
+check('快照新旧交替也不重复: foreground 时段键的 guard 挡住同一应用的 |today 兜底', (() => {
+  const first = judgeRouterV2(restBase())
+  const recorded = routerRestGuardOf(first, NOW)
+  const one = judgeRouterV2(restBase({
+    now: NOW + 35 * R_MIN,
+    usage: { today: [restRow] },
+    restGuard: recorded,
+    lastSpokenAt: NOW,
+  }))
+  return [first.kind, one.say, one.kind]
+})(), ['rest', false, undefined])
+
+const missingMulti = runRestTicks([
+  { at: NOW, usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] } },
+  { at: NOW + 35 * R_MIN, usage: { v: 1, at: NOW + 35 * R_MIN, day: '2026-11-07', access: true, today: [restRow] } },
+])
+check('真实快照缺 foreground 跨多拍也不出 rest, 不落 |today guard 也不消耗预算', [
+  missingMulti.out.map((one) => one.kind),
+  missingMulti.state.guard,
+  missingMulti.state.budget.spoken,
+], [[undefined, undefined], null, 0])
+
+const legacyThenReal = runRestTicks([
+  { at: NOW, usage: { today: [restRow] } },
+  { at: NOW + 35 * R_MIN },
+])
+check('反向交替(同一段): |today guard 后恢复真实 foreground 快照, since<=guard.at 仍压住不重复', [
+  legacyThenReal.out.map((one) => one.kind),
+  legacyThenReal.out[0].restEvent?.key,
+  legacyThenReal.state.guard.key,
+], [['rest', undefined], `2026-11-07|social|${DZ}|today`, `2026-11-07|social|${DZ}|today`])
+
+const todayGuardThenNewPeriod = runRestTicks([
+  { at: NOW, usage: { today: [restRow] } },
+  {
+    at: NOW + 80 * R_MIN,
+    usage: usageSnapshot({
+      at: NOW + 80 * R_MIN,
+      foreground: { pkg: DZ, since: NOW + 40 * R_MIN },
+    }),
+  },
+])
+check('反向交替(新时段): |today guard 之后新 since>guard.at 且连续满线 -> 不被旧账压住, 重新出 rest', [
+  todayGuardThenNewPeriod.out.map((one) => one.kind),
+  todayGuardThenNewPeriod.out[0].restEvent?.key,
+  todayGuardThenNewPeriod.out[1].restEvent?.key,
+  todayGuardThenNewPeriod.state.guard?.key,
+  todayGuardThenNewPeriod.state.guard?.at,
+], [
+  ['rest', 'rest'],
+  `2026-11-07|social|${DZ}|today`,
+  `2026-11-07|social|${DZ}|${Math.floor(NOW + 40 * R_MIN)}`,
+  `2026-11-07|social|${DZ}|${Math.floor(NOW + 40 * R_MIN)}`,
+  NOW + 80 * R_MIN,
+])
+check('新时段在 |today guard 之后但未满线时不提醒 (仍按新 since 计时)', (() => {
+  const old = routerRestGuardOf(judgeRouterV2(restBase({ usage: { today: [restRow] } })), NOW)
+  const one = judgeRouterV2(restBase({
+    now: NOW + 80 * R_MIN,
+    usage: usageSnapshot({
+      at: NOW + 80 * R_MIN,
+      foreground: { pkg: DZ, since: NOW + 76 * R_MIN },
+    }),
+    restGuard: old,
+    lastSpokenAt: NOW,
+  }))
+  return [old.key, one.say, one.kind]
+})(), [`2026-11-07|social|${DZ}|today`, false, undefined])
+
+const altForwardLegacyForward = runRestTicks([
+  { at: NOW },
+  { at: NOW + 85 * R_MIN, lastUserAt: NOW + 80 * R_MIN, usage: { today: [restRow] } },
+  { at: NOW + 120 * R_MIN, rules: { appMinutes: 5, chatChance: 0, preSleepWaitMs: 0, recentCost: 0 } },
+])
+check('反向交替: 回应后旧格式兜底提醒保留原 foreground 键, 下一拍恢复真实快照同键不重复', [
+  altForwardLegacyForward.out.map((one) => one.kind),
+  altForwardLegacyForward.out[1].restEvent?.key,
+  altForwardLegacyForward.state.guard.key,
+], [
+  ['rest', 'rest', undefined],
+  `2026-11-07|social|${DZ}|${Math.floor(NOW - 6 * R_MIN)}`,
+  `2026-11-07|social|${DZ}|${Math.floor(NOW - 6 * R_MIN)}`,
+])
+
+check('rules.legacy=true 完整退回旧口径: foreground=null 且已有 restGuard 也仍按今天累计出 rest (旧文案/无 restEvent/无 v2 gate)', (() => {
+  const one = judgeRouterV2(restBase({
+    usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow], foreground: null },
+    restGuard: {
+      day: '2026-11-07', key: `2026-11-07|social|${DZ}|old`, at: NOW, pkg: DZ, tier: 'social', since: 1,
+    },
+    rules: { legacy: true, appMinutes: 5, chatChance: 0, preSleepWaitMs: 0 },
+  }))
+  return [one.say, one.kind, one.brief, one.restEvent, one.gate, one.act]
+})(), [true, 'rest', '抖音 今天 300 分钟, 现在 21:40', undefined, undefined, undefined])
+
+check('rules.legacy=true: 即使带新 foreground 字段也只按旧静态口径 (今天 300 分钟 -> rest)', (() => {
+  const one = judgeRouterV2(restBase({
+    usage: usageSnapshot({ foreground: { pkg: DZ, since: NOW - R_MIN } }),
+    rules: { legacy: true, appMinutes: 5, chatChance: 0, preSleepWaitMs: 0 },
+  }))
+  return [one.say, one.kind, one.brief, one.restEvent]
+})(), [true, 'rest', '抖音 今天 300 分钟, 现在 21:40', undefined])
+
+check('rules.legacy=true 下旧口径忽略 restGuard, 连续多拍仍是旧的第几拍都会出 rest (开关不被去重拦住)', (() => {
+  const guard = { day: '2026-11-07', key: `2026-11-07|social|${DZ}|${Math.floor(NOW - 6 * R_MIN)}`, at: NOW, pkg: DZ, tier: 'social' }
+  const one = judgeRouterV2(restBase({
+    now: NOW + 35 * R_MIN,
+    restGuard: guard,
+    lastSpokenAt: NOW - 2 * HOUR,
+    rules: { legacy: true, appMinutes: 5, chatChance: 0, preSleepWaitMs: 0 },
+  }))
+  return [one.say, one.kind, one.restEvent]
+})(), [true, 'rest', undefined])
+
+check('rules.legacy=true 与 v1 judgeRouter 输出逐字一致', (() => {
+  const rules = { legacy: true, appMinutes: 5, chatChance: 0, preSleepWaitMs: 0 }
+  const input = restBase({
+    usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] },
+    restGuard: { day: '2026-11-07', key: `2026-11-07|social|${DZ}|today`, at: NOW, pkg: DZ, tier: 'social' },
+    rules,
+  })
+  return JSON.stringify(judgeRouterV2(input)) === JSON.stringify(judgeRouter(input))
+})(), true)
+
+check('冷却外层保护: 刚说完 29 分钟 < 30 分钟时, 连续使用已满线也不出 rest', (() => {
+  const one = judgeRouterV2(restBase({ lastSpokenAt: NOW - 29 * R_MIN, usage: otherSnapshot() }))
+  return [one.say, one.kind, one.why]
+})(), [false, undefined, 'spoke 29 min ago'])
+check('冷却边界: 刚好 30 分钟 (>= cooldown) 放行 rest', (() => {
+  const one = judgeRouterV2(restBase({ lastSpokenAt: NOW - 30 * R_MIN, usage: otherSnapshot() }))
+  return [one.say, one.kind]
+})(), [true, 'rest'])
+
+check('退让外层保护: ignored>=2 时 23h59m 仍在退让期, 不出 rest', (() => {
+  const one = judgeRouterV2(restBase({ ignored: 2, lastSpokenAt: NOW - (24 * HOUR - R_MIN) }))
+  return [one.say, one.kind, one.why]
+})(), [false, undefined, 'stepped back after 2 unanswered turns (1439 min ago)'])
+check('退让边界: 满 24 小时退出退让, 连续使用满线可再出 rest', (() => {
+  const one = judgeRouterV2(restBase({ ignored: 2, lastSpokenAt: NOW - 24 * HOUR }))
+  return [one.say, one.kind]
+})(), [true, 'rest'])
+check('ignored=1 不触发退让 (只冷却 30 分钟): 40 分钟前说过话可出 rest', (() => {
+  const one = judgeRouterV2(restBase({ ignored: 1, lastSpokenAt: NOW - 40 * R_MIN, usage: otherSnapshot() }))
+  return [one.say, one.kind]
+})(), [true, 'rest'])
+
+const capConstAt = host.indexOf('const ROUTER_DAILY_CAP_DEFAULT')
+const capConstEnd = host.indexOf('const ROUTER_DAILY_CAP_MAX', capConstAt)
+const capFnAt = host.indexOf('function routerDailyCapOf(')
+const capFnEnd = host.indexOf('async function routerDailyCap(', capFnAt)
+const budgetAt = host.indexOf('function routerBudgetOf(')
+const budgetEnd = host.indexOf('/** 把下一拍写进', budgetAt)
+if ([capConstAt, capConstEnd, capFnAt, capFnEnd, budgetAt, budgetEnd].some((one) => one < 0)) {
+  console.error('FAIL the daily budget block is not in host-plugin/index.mjs any more')
+  process.exit(1)
+}
+const { routerDailyCapOf, routerBudgetOf } = new Function(
+  `${host.slice(capConstAt, host.indexOf('\n', capConstEnd))}\n${host.slice(capFnAt, capFnEnd)}\n${host.slice(budgetAt, budgetEnd)}`
+    + '\nreturn { routerDailyCapOf, routerBudgetOf }',
+)()
+
+check('每日上限取值边界: 缺省 6, 夹 1..12, 小数取整', [
+  routerDailyCapOf(undefined), routerDailyCapOf('坏'), routerDailyCapOf(0), routerDailyCapOf(-3),
+  routerDailyCapOf(1), routerDailyCapOf(6), routerDailyCapOf(12), routerDailyCapOf(13), routerDailyCapOf(2.9),
+], [6, 6, 1, 1, 1, 6, 12, 12, 2])
+
+check('每日开口账: 同一天续上, 跨天归零', [
+  routerBudgetOf({ budget: { day: '2026-11-07', spoken: 5, cap: 6 } }, '2026-11-07'),
+  routerBudgetOf({ budget: { day: '2026-11-06', spoken: 5, cap: 6 } }, '2026-11-07'),
+  routerBudgetOf({}, '2026-11-07'),
+], [
+  { day: '2026-11-07', spoken: 5, cap: 6 },
+  { day: '2026-11-07', spoken: 0, cap: 6 },
+  { day: '2026-11-07', spoken: 0, cap: 0 },
+])
+
+const atCap = runRestTicks([
+  { at: NOW },
+  { at: NOW + 111 * R_MIN, lastUserAt: NOW + 90 * R_MIN },
+], { spoken: 5, cap: 6 })
+check('每日上限外层保护: 第 6 条 (到顶) 放行, 回应后再次满线但已到顶不开口', [
+  atCap.out.map((one) => one.kind),
+  Boolean(atCap.out[1].restEvent),
+  atCap.out[1].blocked,
+  atCap.state.budget.spoken,
+  atCap.state.lastSpokenAt,
+], [['rest', undefined], true, 'daily cap', 6, NOW])
+check('到顶被拦下的那一拍不更新 restGuard (at 仍是首拍开口时刻)', atCap.state.guard.at, NOW)
+
+const underCap = runRestTicks([
+  { at: NOW },
+  { at: NOW + 111 * R_MIN, lastUserAt: NOW + 90 * R_MIN },
+], { spoken: 4, cap: 6 })
+check('每日上限未到顶 (4/6 -> 5/6 -> 6/6) 时回应后的新一段 rest 仍正常开口', [
+  underCap.out.map((one) => one.kind),
+  underCap.state.budget.spoken,
+], [['rest', 'rest'], 6])
+
+check('routerRestGuardOf: 非 rest 决定不生成 restGuard, 确认时刻可显式给', [
+  routerRestGuardOf({ kind: 'chat' }, NOW),
+  routerRestGuardOf({ restEvent: judgeRouterV2(restBase()).restEvent }, 4242).at,
+], [null, 4242])
+
+/* 真跑 routerMarkSaid (stub 掉文件读写): rest 真开口后才落 restGuard 与开口预算 */
+const markSaidEnd = host.indexOf('const WISH_MAX', markAt)
+if (markSaidEnd < 0) {
+  console.error('FAIL routerMarkSaid block is not in host-plugin/index.mjs any more')
+  process.exit(1)
+}
+const markSaidSrc = host.slice(markAt, markSaidEnd)
+let memoryRouter = {}
+const markWrites = []
+const markApi = new Function(
+  'routerStatePath', 'readRouterJson', 'writeRouterJson', 'routerBudgetOf', 'routerDailyCap',
+  'routerDayKey', 'routerRestGuardOf', 'readWishes', 'writeWishes',
+  `${markSaidSrc}\nreturn { routerMarkSaid }`,
+)(
+  () => '/memory/router.json',
+  async () => memoryRouter,
+  async (_path, payload) => { memoryRouter = payload; markWrites.push(payload) },
+  routerBudgetOf,
+  async () => routerDailyCapOf(6),
+  routerDayKey,
+  routerRestGuardOf,
+  async () => [],
+  async () => {},
+)
+const savedHome = process.env.DSH_HOME
+process.env.DSH_HOME = savedHome || 'lw-check-router'
+const markTickAt = Date.now()
+const markDecision = judgeRouterV2(restBase({
+  now: markTickAt,
+  usage: usageSnapshot({ at: markTickAt, foreground: { pkg: DZ, since: markTickAt - 6 * R_MIN } }),
+}))
+const beforeMark = Date.now()
+await markApi.routerMarkSaid(markDecision, { checkMessages: 1 })
+const afterMark = Date.now()
+check('routerMarkSaid: rest 真开口后把 restEvent 落成 restGuard (键/应用/档位/确认时刻)', (() => {
+  const g = memoryRouter.restGuard || {}
+  return [
+    markDecision.kind,
+    markWrites.length,
+    g.key === markDecision.restEvent.key,
+    g.day === markDecision.restEvent.day,
+    g.pkg,
+    g.tier,
+    g.at === memoryRouter.at && g.at >= beforeMark && g.at <= afterMark,
+    g.since === Math.floor(markTickAt - 6 * R_MIN),
+  ]
+})(), ['rest', 1, true, true, DZ, 'social', true, true])
+check('routerMarkSaid: 开口预算同日 +1 (1/6)', [memoryRouter.budget.spoken, memoryRouter.budget.cap], [1, 6])
+const guardBeforeChat = { ...memoryRouter.restGuard }
+await markApi.routerMarkSaid({ kind: 'chat', to: 'ball', brief: '随口问一句', why: '随口问一句' }, { checkMessages: 1 })
+check('非 rest 开口不改上一笔 restGuard, 开口预算照加 (2/6)', [
+  memoryRouter.restGuard.key === guardBeforeChat.key,
+  memoryRouter.restGuard.at === guardBeforeChat.at,
+  memoryRouter.budget.spoken,
+], [true, true, 2])
+if (savedHome === undefined) delete process.env.DSH_HOME
+else process.env.DSH_HOME = savedHome
+
+check('接线: judgeCore 走 routerRestCandidate, routerMarkSaid 用 routerRestGuardOf, readRouterInputs 带出 restGuard', [
+  /const rest = routerRestCandidate\(input, rules, now, interrupt\)/.test(host),
+  /const restGuard = routerRestGuardOf\(decision, now\)/.test(host),
+  /restGuard: \{ \.\.\.restGuard \}/.test(host),
+  /restGuard: state\?\.restGuard && typeof state\.restGuard === 'object' \? state\.restGuard : null,/.test(host),
+], [true, true, true, true])
+
+const tickBody283 = host.slice(
+  host.indexOf('async function routerTick(ctx)'),
+  host.indexOf('/**\n * 一张全黑的图'),
+)
+check('每日上限 / 冷却 / 退让仍是外层: routerTick 判完再查预算, 预算挡在 startProactive 之前', [
+  /const cap = await routerDailyCap\(\)/.test(tickBody283),
+  /if \(budget\.spoken >= cap\)/.test(tickBody283),
+  tickBody283.indexOf('budget.spoken >= cap') > 0
+    && tickBody283.indexOf('budget.spoken >= cap') < tickBody283.indexOf('await startProactive(ctx'),
+  /if \(lastSpokenAt > 0 && now - lastSpokenAt < cooldown\)/.test(host),
+  /const backoff = ignored >= 2 \? Number\(rules\.ignoredCooldownMs\) : 0/.test(host),
+], [true, true, true, true, true])
 
 /* ── 十、随口一句的概率递增 (2.8.1 #11) ────────────────────────────────────── */
 
