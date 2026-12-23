@@ -107,6 +107,7 @@
     <string name="settings_feedback_empty">正文还是空的</string>
     <string name="settings_feedback_copied">已复制: 粘到页面里, 在那里提交</string>
     <string name="settings_feedback_fallback_url">可用地址: %1$s</string>
+    <string name="settings_feedback_copy_failed">剪贴板不可用，请保留上方正文并用下方地址提交。</string>
     <string name="settings_feedback_success_title">提交成功</string>
     <string name="settings_feedback_success_note">感谢您的反馈~ 您的每一次反馈都会让 Luwi 变得更好~ 如果你有兴趣, 可以加入 QQ 和飞书的交流群</string>
     <string name="settings_feedback_group_qq">QQ 群</string>
@@ -1301,6 +1302,7 @@
     <string name="doctor_group_line">修不好就来群里说：%1$s（点这一行复制群号，再把上面的报告贴进去）。群里修得更快，也是对我们的支持。</string>
     <string name="doctor_group_copy">复制群号 %1$s</string>
     <string name="doctor_group_copied">群号已复制</string>
+    <string name="doctor_group_copy_failed">剪贴板不可用，请手动记下 QQ 群号：%1$s</string>
     <string name="doctor_feedback_page">意见反馈页</string>
     <string name="doctor_open_qq_group">打开 QQ 群</string>
     <string name="doctor_fallback_copied">上报失败，完整报告已复制；请打开反馈页粘贴提交：%1$s</string>

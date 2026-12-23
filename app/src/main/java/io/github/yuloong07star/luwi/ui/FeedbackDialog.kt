@@ -100,6 +100,8 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
     var refused by remember { mutableStateOf<String?>(null) }
     // 兜底时打开 / 展示的那个可用地址 (公开: 当前仓库 New Issue 页; 私密: 作者邮箱 mailto)
     var fallbackUrl by remember { mutableStateOf<String?>(null) }
+    // 剪贴板服务为空或抛异常时不能假报已复制: 提示手动保留正文并按下方地址提交
+    var copyFailed by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -144,9 +146,13 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
 
     /** 兜底那一下: 复制完整草稿 + 打开传入的正确去处, 并把地址留在窗里 */
     fun copyAndOpen(text: String, target: String) {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText(metaKind, text))
-        copied = clipboard != null
+        val didCopy = runCatching {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText(metaKind, text))
+            clipboard != null
+        }.getOrDefault(false)
+        copied = didCopy
+        copyFailed = !didCopy
         fallbackUrl = target
         // 打不开 (没有浏览器 / 没有邮件客户端) 就把那一句念在窗里: 文字已经在剪贴板里, 一个字都不丢
         refused = openPage(context, target)
@@ -162,6 +168,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
         backend = null
         refused = null
         note = null
+        copyFailed = false
         // 提交那一刻整体快照: 请求体 / 标题 / 剪贴板草稿 / 失败回退去处全用同一份.
         // 慢请求期间用户再动 Tab 或输入框, 也不会把私密草稿配到公开 issue 页 (或反向).
         val submittedKind = kind
@@ -366,6 +373,13 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                 if (copied) {
                     Text(
                         text = stringResource(R.string.settings_feedback_copied),
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+                if (copyFailed) {
+                    Text(
+                        text = stringResource(R.string.settings_feedback_copy_failed),
+                        color = colorScheme.error,
                         modifier = Modifier.padding(top = 12.dp),
                     )
                 }

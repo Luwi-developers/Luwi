@@ -107,6 +107,7 @@
     <string name="settings_feedback_empty">Write something first</string>
     <string name="settings_feedback_copied">Copied: paste it into the page, then submit there</string>
     <string name="settings_feedback_fallback_url">Usable address: %1$s</string>
+    <string name="settings_feedback_copy_failed">Clipboard is unavailable. Keep your text and submit it at the address below.</string>
     <string name="settings_feedback_success_title">Sent</string>
     <string name="settings_feedback_success_note">Thanks for your feedback — every note makes Luwi better. If you like, join us in the QQ or Feishu group.</string>
     <string name="settings_feedback_group_qq">QQ group</string>
@@ -1302,6 +1303,7 @@
     <string name="doctor_group_line">Still stuck? Come to the QQ group %1$s (tap this line to copy the number, then paste the report above). Things get fixed faster there, and it helps us too.</string>
     <string name="doctor_group_copy">Copy group number %1$s</string>
     <string name="doctor_group_copied">Group number copied</string>
+    <string name="doctor_group_copy_failed">Clipboard is unavailable. Note the QQ group number manually: %1$s</string>
     <string name="doctor_feedback_page">Feedback page</string>
     <string name="doctor_open_qq_group">Open QQ group</string>
     <string name="doctor_fallback_copied">Could not send; the full report was copied. Open the feedback page and paste it: %1$s</string>

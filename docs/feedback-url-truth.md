@@ -41,10 +41,10 @@
 | 页面 12 s 未渲染 root | `page_stuck` | 同上, WebView 附 polyfill 缺失项; 原因含页面加载错误与未渲染 root | 重新加载界面、复制完整诊断、打开自检与上报、意见反馈页、QQ 群入口 |
 | renderer 连续退出, 自动重建额度用尽 | `page_renderer_gave_up` | 同上; 原因含 `crashed` 标记 | 同上 |
 | 上报接口断网 / 非 2xx / 抛错 | - | 完整报告进剪贴板; 剪贴板不可用时报告区可长按选字, 提示手动全选复制与重试 | 打开 `report.html` 并显示该地址; 不显示「已上报」 |
-| 普通反馈 POST 失败 / 带附件 / 无后端 | - | 提交时快照正文 / 方式 / 联系方式 / 附件并生成同一份草稿, 在途锁住表单; 失败时复制这份快照 | 公开: 当前仓库 `issues/new`; 私密: 作者邮箱 `mailto:`; 去向也按同一份提交快照选, 窗内显示可用地址 |
+| 普通反馈 POST 失败 / 带附件 / 无后端 | - | 提交时快照正文 / 方式 / 联系方式 / 附件并生成同一份草稿, 在途锁住表单; 失败时 runCatching 复制这份快照, 剪贴板异常不崩溃并提示保留正文按地址提交 | 公开: 当前仓库 `issues/new`; 私密: 作者邮箱 `mailto:`; 去向也按同一份提交快照选, 窗内显示可用地址 |
 | 本机 issue / 邮件投递失败 | - | 完整草稿与服务器原话 | 公开: `issues/new`; 私密: `mailto:` |
 
-启动失败页与开屏停摆面板都是原生 Compose (`HostBootPanel` + `DoctorDialog`), 不打开网页、不依赖门户或已启动的宿主; `Doctor.collect` 只读本机状态, WebView 版本通过系统 WebView provider 读取.
+启动失败页与开屏停摆面板都是原生 Compose (`HostBootPanel` + `DoctorDialog`), 不打开网页、不依赖门户或已启动的宿主; `Doctor.collect` 只读本机状态, WebView 版本通过系统 WebView provider 读取. `bootLogExpanded` / `bootReportOpen` 与 `lastPageIncident` 提升在 `HostScreen`: 页面阶段回到 `DOWN` / `UP` 或 `HostBootPanel` 淡入后卸载时, 已打开的报告框继续用最后一次非空 `incident`, 失败四行不会退化成普通自检. 群号复制失败单独提示可手动记下群号, 不复用需要长按报告的指引.
 
 脱敏 (`FailureDiagnostics.sanitizeReason`) 覆盖: URL userinfo、查询串里的 token / key / secret / password / code / state / ls、Bearer 凭据、`sk-*` / `github_pat_*` / `ghp_*` 等令牌、本机绝对路径; 折叠空白并限制 240 字符. 宿主 `Running` URL 的 token 先经 `HostStatus.toString()` 打码.
 

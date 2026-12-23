@@ -126,7 +126,11 @@ internal fun DoctorDialog(
         }.getOrDefault(false)
         Toast.makeText(
             context,
-            if (copied) R.string.doctor_group_copied else R.string.doctor_copy_failed,
+            if (copied) {
+                context.getString(R.string.doctor_group_copied)
+            } else {
+                context.getString(R.string.doctor_group_copy_failed, PublicUrls.QQ_GROUP)
+            },
             Toast.LENGTH_SHORT,
         ).show()
     }

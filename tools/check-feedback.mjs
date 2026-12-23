@@ -19,6 +19,12 @@ import { fileURLToPath } from 'node:url'
 const root = new URL('../', import.meta.url)
 const rootPath = fileURLToPath(root)
 const read = (path) => readFile(new URL(path, root), 'utf8')
+function between(source, from, to) {
+  const start = source.indexOf(from)
+  const end = source.indexOf(to, start + from.length)
+  if (start < 0 || end < 0) throw new Error(`check-feedback slice failed: ${from}`)
+  return source.slice(start, end + to.length)
+}
 
 let checks = 0
 let failures = 0
@@ -163,13 +169,14 @@ check('FeedbackIssue 走真值表 issue API', [
   issue.includes('URL(PublicUrls.ISSUES_API)'),
   issue.includes('requestMethod = "POST"'),
 ], [true, true])
-check('普通反馈兜底复制完整草稿并打开对应去处 / 显示地址', [
+check('普通反馈兜底复制完整草稿 / 剪贴板异常不崩溃 / 显示地址', [
   feedbackDialog.includes('fun copyAndOpen(text: String, target: String)'),
+  between(feedbackDialog, 'fun copyAndOpen(text: String, target: String) {', 'refused = openPage(context, target)')
+    .includes('runCatching {'),
+  feedbackDialog.includes('copyFailed = !didCopy'),
   feedbackDialog.includes('fallbackUrl = target'),
   feedbackDialog.includes('refused = openPage(context, target)'),
-  feedbackDialog.includes('Feedback.ISSUE_PAGE'),
-  feedbackDialog.includes('Feedback.mailUrl(mailSubject)'),
-  feedbackDialog.includes('Feedback.fallbackUrl(submittedChosen, mailSubject)'),
+  feedbackDialog.includes('R.string.settings_feedback_copy_failed'),
   feedbackDialog.includes('R.string.settings_feedback_fallback_url'),
   feedbackDialog.includes('PublicUrls.GROUP_QQ'),
   feedbackDialog.includes('PublicUrls.GROUP_FEISHU'),
@@ -181,14 +188,49 @@ check('普通反馈提交时快照草稿 / 方式 / 去处, 慢请求不被切 T
   feedbackDialog.includes('val submittedAttachment = attachment'),
   feedbackDialog.includes('val submittedDraft = Feedback.compose('),
   feedbackDialog.includes('val submittedChosen = if (submittedKind == 0) Feedback.Kind.ISSUE else Feedback.Kind.EMAIL'),
-  feedbackDialog.includes('FeedbackMail.send(channel, mailSubject, submittedDraft)'),
-  feedbackDialog.includes('FeedbackIssue.create(channel.githubToken, title, submittedDraft)'),
-  feedbackDialog.includes('kind = submittedChosen,\n                        body = submittedBody,\n                        contact = submittedContact,'),
-  feedbackDialog.includes('submittedDraft,\n                            Feedback.fallbackUrl(submittedChosen, mailSubject),'),
   feedbackDialog.includes('onTabSelected = { if (!busy) kind = it }'),
-  feedbackDialog.includes('enabled = !busy'),
+  (feedbackDialog.match(/enabled = !busy/g) ?? []).length,
   feedbackDialog.includes('draftText()'),
-], [true, true, true, true, true, true, true, true, true, true, true, true, false])
+], [true, true, true, true, true, true, true, 4, false])
+const feedbackRoutes = between(
+  feedbackDialog,
+  'when (Feedback.route(submittedChosen',
+  '// 反馈也是一张"要打字"的窗',
+)
+const mailBranch = between(feedbackRoutes, 'Feedback.Route.MAIL -> {', 'Feedback.Route.ISSUE -> {')
+const issueBranch = between(feedbackRoutes, 'Feedback.Route.ISSUE -> {', 'Feedback.Route.POST -> {')
+const postBranch = between(feedbackRoutes, 'Feedback.Route.POST -> {', 'Feedback.Route.COPY_NO_BACKEND -> {')
+const noBackendBranch = between(
+  feedbackRoutes,
+  'Feedback.Route.COPY_NO_BACKEND -> {',
+  'Feedback.Route.COPY_WITH_ATTACHMENT -> {',
+)
+const attachmentBranch = feedbackRoutes.slice(feedbackRoutes.indexOf('Feedback.Route.COPY_WITH_ATTACHMENT -> {'))
+check('普通反馈 MAIL 分支: 发送与失败回退共用提交快照和邮件去处', [
+  mailBranch.includes('FeedbackMail.send(channel, mailSubject, submittedDraft)'),
+  mailBranch.includes('copyAndOpen(submittedDraft, Feedback.mailUrl(mailSubject))'),
+  mailBranch.includes('draftText()') || mailBranch.includes('body,') || mailBranch.includes('kind,'),
+], [true, true, false])
+check('普通反馈 ISSUE 分支: 标题 / 正文 / 失败回退共用提交快照和 issue 页', [
+  issueBranch.includes('FeedbackIssue.titleOf(submittedBody, submittedApp)'),
+  issueBranch.includes('FeedbackIssue.create(channel.githubToken, title, submittedDraft)'),
+  issueBranch.includes('copyAndOpen(submittedDraft, Feedback.ISSUE_PAGE)'),
+  issueBranch.includes('draftText()') || issueBranch.includes('titleOf(body'),
+], [true, true, true, false])
+check('普通反馈 POST 分支: payload 与失败回退都用提交快照与同一去向', [
+  postBranch.includes('kind = submittedChosen,'),
+  postBranch.includes('body = submittedBody,'),
+  postBranch.includes('contact = submittedContact,'),
+  postBranch.includes('app = submittedApp,'),
+  postBranch.includes('device = submittedDevice,'),
+  postBranch.includes('submittedDraft,\n                            Feedback.fallbackUrl(submittedChosen, mailSubject),'),
+  postBranch.includes('draftText()') || postBranch.includes('kind = chosen') || postBranch.includes('body = body'),
+], [true, true, true, true, true, true, false])
+check('普通反馈 COPY_NO_BACKEND / COPY_WITH_ATTACHMENT 分支都配对提交快照', [
+  noBackendBranch.includes('copyAndOpen(submittedDraft, Feedback.fallbackUrl(submittedChosen, mailSubject))'),
+  attachmentBranch.includes('copyAndOpen(submittedDraft, Feedback.fallbackUrl(submittedChosen, mailSubject))'),
+  noBackendBranch.includes('draftText()') || attachmentBranch.includes('draftText()'),
+], [true, true, false])
 check('人类入口不把程序 POST 接口当网页打开', [
   doctorDialog.includes('PublicUrls.FEEDBACK_ENDPOINT'),
   feedbackDialog.includes('PublicUrls.FEEDBACK_ENDPOINT'),
@@ -234,6 +276,11 @@ check('自检对话框接收 incident 并展示可手动选字的完整报告', 
   doctorDialog.includes('fun copyReport(): Boolean = runCatching {'),
   doctorDialog.includes('R.string.doctor_copy_failed'),
 ], [true, true, true, true, true, true, true, true])
+check('群号复制失败提示可手动记下群号, 不复用报告长按指引', [
+  doctorDialog.includes('R.string.doctor_group_copy_failed, PublicUrls.QQ_GROUP'),
+  en.includes('Note the QQ group number manually: %1$s'),
+  zh.includes('请手动记下 QQ 群号：%1$s'),
+], [true, true, true])
 check('自检上报失败: 复制完整报告 + 打开正确反馈页 + 地址可见 + 不假装成功', [
   doctorDialog.includes('clipboard?.setPrimaryClip(ClipData.newPlainText("Luwi doctor", text))'),
   doctorDialog.includes('fallbackUrl = PublicUrls.FEEDBACK_PAGE'),
@@ -254,12 +301,12 @@ check('开屏失败面板记录页面故障原因并传阶段标记', [
   host.includes('页面在 ${STUCK_SECONDS} 秒内没有渲染出 root'),
 ], [true, true, true, true, true, true, true])
 check('原生启动失败页带阶段 / WebView / 宿主状态, 不依赖 WebView', [
+  host.includes('private fun rememberFailureIncident('),
+  host.includes('stage = (status as? HostStatus.Failed)?.let { FailureStage.HOST_START }'),
   host.includes('FailureIncident.of('),
-  host.includes('failureStage ?: if (failure != null) FailureStage.HOST_START else null'),
   host.includes('webViewLabel = info?.label.orEmpty()'),
   host.includes('rawHost = DshHost.status.toString()'),
-  host.includes('failureStage: FailureStage? = null'),
-  host.includes('pageReason: String = ""'),
+  host.includes('rawReason = rawReason.ifBlank { fallbackReason }'),
 ], [true, true, true, true, true, true])
 check('启动失败页复制的是完整脱敏诊断而非裸原因, 剪贴板异常不假报成功', [
   host.includes('Doctor.collect(context, incident).toText('),
@@ -269,13 +316,22 @@ check('启动失败页复制的是完整脱敏诊断而非裸原因, 剪贴板�
   host.includes('if (copied) R.string.doctor_copied else R.string.boot_copy_failed'),
   host.includes('newPlainText("Luwi", failure.reason)') === false,
 ], [true, true, true, true, true, true])
-check('阶段切换不重置正在看的报告框与展开日志, 只刷新 incident', [
-  host.includes('var expanded by remember(failure) { mutableStateOf(false) }'),
-  host.includes('var reportFailure by remember(failure) { mutableStateOf(false) }'),
-  host.includes('remember(failure, failureStage)'),
-  host.includes('val incident = remember(failure, stageKind, pageReason)'),
-], [true, true, false, true])
-check('启动失败页的按钮指向正确目标并共享 incident', [
+const bootPanelBody = host.slice(
+  host.indexOf('private fun HostBootPanel('),
+  host.indexOf('private fun rememberFailureIncident('),
+)
+check('失败状态 / 最后一次非空现场提升到 HostScreen, 阶段回退与面板卸载不丢报告和四行', [
+  host.includes('var bootLogExpanded by remember { mutableStateOf(false) }'),
+  host.includes('var bootReportOpen by remember { mutableStateOf(false) }'),
+  host.includes('var lastPageIncident by remember { mutableStateOf<FailureIncident?>(null) }'),
+  host.includes('if (liveIncident != null) {\n                                lastPageIncident = liveIncident\n                            } else if (pageUp && !bootReportOpen) {'),
+  host.includes('lastPageIncident = null'),
+  host.includes('val panelIncident = liveIncident ?: lastPageIncident'),
+  host.includes('if (bootReportOpen && panelIncident != null) {\n                            DoctorDialog(\n                                onDismissRequest = { bootReportOpen = false },\n                                incident = panelIncident,\n                            )\n                        }'),
+  host.includes('if (bootReportOpen && hostIncident != null) {\n                            DoctorDialog(\n                                onDismissRequest = { bootReportOpen = false },\n                                incident = hostIncident,\n                            )\n                        }'),
+  bootPanelBody.includes('remember(failure') || bootPanelBody.includes('DoctorDialog(') || bootPanelBody.includes('FailureIncident.of('),
+], [true, true, true, true, true, true, true, true, false])
+check('启动失败页的按钮指向正确目标并共享提升后的 incident', [
   host.includes('R.string.boot_retry'),
   host.includes('R.string.boot_copy_diag'),
   host.includes('R.string.boot_failed_report'),
@@ -283,8 +339,12 @@ check('启动失败页的按钮指向正确目标并共享 incident', [
   host.includes('R.string.boot_group'),
   host.includes('openPage(context, PublicUrls.FEEDBACK_PAGE)'),
   host.includes('openPage(context, PublicUrls.GROUP_QQ)'),
-  host.includes('DoctorDialog(onDismissRequest = { reportFailure = false }, incident = incident)'),
-], [true, true, true, true, true, true, true, true])
+  host.includes('incident = panelIncident'),
+  host.includes('incident = hostIncident'),
+  bootPanelBody.includes('onClick = onReportOpen'),
+  bootPanelBody.includes('onCollapse = { onExpandedChange(false) }'),
+  bootPanelBody.includes('onExpandedChange(true)'),
+], [true, true, true, true, true, true, true, true, true, true, true, true])
 check('两种失败现场都走同一组按钮与诊断 (incident 非空才画)', [
   host.includes('if (incident != null) {'),
   host.includes('if (failure != null) {\n                    TextButton(\n                        text = stringResource(R.string.boot_retry)'),
@@ -366,6 +426,8 @@ const newKeys = [
   'doctor_fallback_not_copied',
   'doctor_copy_failed',
   'boot_copy_failed',
+  'doctor_group_copy_failed',
+  'settings_feedback_copy_failed',
 ]
 for (const key of newKeys) {
   const pattern = new RegExp(`<string name="${key}">`, 'g')
