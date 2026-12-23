@@ -54,6 +54,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -112,6 +113,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.yuloong07star.luwi.R
 import io.github.yuloong07star.luwi.constants.UiSpacing
+import io.github.yuloong07star.luwi.doctor.Doctor
+import io.github.yuloong07star.luwi.doctor.FailureIncident
+import io.github.yuloong07star.luwi.doctor.FailureStage
+import io.github.yuloong07star.luwi.feedback.FeedbackSubmit
+import io.github.yuloong07star.luwi.feedback.PublicUrls
 import io.github.yuloong07star.luwi.channel.PreviewControl
 import io.github.yuloong07star.luwi.channel.ScreenRoster
 import io.github.yuloong07star.luwi.channel.ScreenState
@@ -256,9 +262,42 @@ fun HostScreen(modifier: Modifier = Modifier) {
     var readyDoctor by remember { mutableStateOf(false) }
     // 正在弹的那条虚拟屏错误, null 表示没有 (2.8.0 B2-c): 以前这里是一行常驻文字, 现在是一次性的
     var screenError by remember { mutableStateOf<String?>(null) }
+    // 启动失败 / 开屏停摆的展开日志、报告框与最后一次非空失败现场都提升到这一层:
+    // 阶段回退到 DOWN/UP 或 HostBootPanel 在淡入后卸载时, 已经打开的报告框与失败四行不会丢
+    var bootLogExpanded by remember { mutableStateOf(false) }
+    var bootReportOpen by remember { mutableStateOf(false) }
+    var lastPageIncident by remember { mutableStateOf<FailureIncident?>(null) }
+    // 宿主启动失败 -> Starting/Installing 过渡 -> 再失败期间也要留住最后现场, 不能卸载报告框
+    var lastHostIncident by remember { mutableStateOf<FailureIncident?>(null) }
+    // Running 分支里的当前页面失败现场镜像到这一层, 供稳定的对话框调用点读取
+    var pageIncidentLive by remember { mutableStateOf<FailureIncident?>(null) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val hostStatus = DshHost.status
+    val hostIncidentLive = rememberFailureIncident(
+        context = context,
+        stage = (hostStatus as? HostStatus.Failed)?.let { FailureStage.HOST_START },
+        rawReason = (hostStatus as? HostStatus.Failed)?.reason.orEmpty(),
+        fallbackReason = "",
+    )
+    LaunchedEffect(hostIncidentLive) {
+        if (hostIncidentLive != null) lastHostIncident = hostIncidentLive
+    }
+    val activeIncident = if (hostStatus is HostStatus.Running) {
+        pageIncidentLive ?: lastHostIncident ?: lastPageIncident
+    } else {
+        hostIncidentLive ?: lastHostIncident ?: lastPageIncident
+    }
+    // 宿主重试成功并回到健康 Running 后才收掉旧的启动失败报告框; 页面失败/自动重试过渡期间不因 incident 暂空而关框
+    LaunchedEffect(hostStatus, pageIncidentLive, activeIncident?.stage) {
+        if (hostStatus is HostStatus.Running && pageIncidentLive == null) {
+            if (bootReportOpen && activeIncident?.stage == FailureStage.HOST_START) {
+                bootReportOpen = false
+            }
+            lastHostIncident = null
+        }
+    }
     // 前台「开发」面板里那两件要人动手的: 起名字 / 选一份 zip (2026-11-17)
     val devImport = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -411,7 +450,7 @@ fun HostScreen(modifier: Modifier = Modifier) {
         ) {
             Column(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
                 // 画面空着就是空着, 页面上不留一行字 - 有没有屏、选中哪一块, ⋮ 菜单里都写着
-                when (val status = DshHost.status) {
+                when (val status = hostStatus) {
                     is HostStatus.Running -> {
                         // host 一就绪 WebView 就挂上, 而它把八百多 KB 的前端跑起来还要一两秒 —— 那一段
                         // 原来是纯白屏。开屏那块**不能盖在 WebView 上面** (它是同一个窗口里的子 View,
@@ -421,6 +460,35 @@ fun HostScreen(modifier: Modifier = Modifier) {
                         // 页面那一层现在什么光景 (2026-11-13): 它决定开屏那块画哪一句、要不要给那个
                         // 「重新加载界面」的按钮 —— 以前 `halted` 之后这一屏没有任何出口, 只能重启 host
                         var layer by remember(status) { mutableStateOf(PageStage.UP) }
+                        // 页面停摆的脱敏前原因 (加载错误 / renderer 退出 / 12 s 没画出 root)
+                        var pageReason by remember(status) { mutableStateOf("") }
+                        // 当前阶段若是一次失败, 生成现场; 恢复/自动重试阶段为 null, 但 lastPageIncident 仍留着
+                        val pageFailureStage = when (layer) {
+                            PageStage.STUCK -> FailureStage.PAGE_STUCK
+                            PageStage.DOWN_GAVE_UP -> FailureStage.PAGE_RENDERER_GAVE_UP
+                            else -> null
+                        }
+                        val pageFallbackReason = when (pageFailureStage) {
+                            FailureStage.PAGE_STUCK -> "页面在 ${STUCK_SECONDS} 秒内没有渲染出 root"
+                            FailureStage.PAGE_RENDERER_GAVE_UP -> "WebView renderer 在重建窗口内连续退出, 自动重建额度用尽"
+                            else -> ""
+                        }
+                        val liveIncident = rememberFailureIncident(
+                            context = context,
+                            stage = pageFailureStage,
+                            rawReason = pageReason,
+                            fallbackReason = pageFallbackReason,
+                        )
+                        LaunchedEffect(liveIncident, pageUp, bootReportOpen) {
+                            pageIncidentLive = liveIncident
+                            if (liveIncident != null) {
+                                lastPageIncident = liveIncident
+                            } else if (pageUp && !bootReportOpen) {
+                                // 页面真恢复且报告框已关: 清掉旧现场, 不把上一轮失败按钮带进下一次正常加载
+                                lastPageIncident = null
+                            }
+                        }
+                        val panelIncident = liveIncident ?: lastPageIncident
                         // 人点那个按钮: 一变就让 `HostWebView` 换一块新的重新加载
                         var retryTick by remember(status) { mutableIntStateOf(0) }
                         val alpha by animateFloatAsState(
@@ -451,6 +519,7 @@ fun HostScreen(modifier: Modifier = Modifier) {
                                 onLost = { pageUp = false },
                                 // 页面那一层现在什么光景 / 人点了按钮 (2.8.0 renderer-retry)
                                 onStage = { layer = it },
+                                onProblem = { pageReason = it },
                                 retryTick = retryTick,
                             )
                             // `alpha < 1f` 是"页面还没淡进来"; `layer != UP` 是"这一格现在
@@ -466,6 +535,11 @@ fun HostScreen(modifier: Modifier = Modifier) {
                                         if (layer == PageStage.DOWN_GAVE_UP) R.string.boot_stage_page_lost
                                         else R.string.boot_stage_page,
                                     ),
+                                    incident = panelIncident,
+                                    expanded = bootLogExpanded,
+                                    onExpandedChange = { bootLogExpanded = it },
+                                    onReportOpen = { bootReportOpen = true },
+                                    onFeedback = { feedbackOpen = true },
                                     // 自动退避途中 (`DOWN`) 不需要人管, 不给按钮
                                     onRetry = if (layer == PageStage.DOWN_GAVE_UP || layer == PageStage.STUCK) {
                                         { retryTick += 1 }
@@ -483,8 +557,24 @@ fun HostScreen(modifier: Modifier = Modifier) {
                         LaunchedEffect(status) {
                             if (status is HostStatus.Failed) GettingStarted.settle()
                         }
-                        HostBootPanel(status = status, modifier = Modifier.weight(1f).fillMaxWidth())
+                        HostBootPanel(
+                            status = status,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            incident = hostIncidentLive,
+                            expanded = bootLogExpanded,
+                            onExpandedChange = { bootLogExpanded = it },
+                            onReportOpen = { bootReportOpen = true },
+                            onFeedback = { feedbackOpen = true },
+                        )
                     }
+                }
+                // 唯一稳定的报告框调用点: 不随 HostBootPanel 显隐/卸载, 也不随 Failed -> Starting -> Failed 的状态分支换位置;
+                // 只有 activeIncident 非空且用户没关闭时才挂, 过渡期间用 lastHostIncident/lastPageIncident 保持挂载与内部结果状态
+                if (bootReportOpen && activeIncident != null) {
+                    DoctorDialog(
+                        onDismissRequest = { bootReportOpen = false },
+                        incident = activeIncident,
+                    )
                 }
             }
             // 小窗直接挂在 Scaffold 的内容里, **中间不留任何一层容器**: 拖动范围就是这一层按 inset
@@ -1148,6 +1238,7 @@ internal enum class PageStage { UP, DOWN, DOWN_GAVE_UP, STUCK }
  * @param onReady 页面真的画出东西了 (`root` 有子节点) 时叫一次
  * @param onLost renderer 死了、这一页要重建时叫一次 (调用方据此把开屏盖回去)
  * @param onStage 这一层现在是什么光景 (见 [PageStage]): 开屏那块据此换文案与那个按钮
+ * @param onProblem 最近一次页面故障的原因 (renderer 退出 / 加载错误 / 12 s 未渲染), 供失败诊断脱敏上报
  * @param retryTick 人点了「重新加载界面」/ 回前台那一趟: 一变就换一块新的 WebView 重新加载
  */
 @Composable
@@ -1158,6 +1249,7 @@ private fun HostWebView(
     onReady: () -> Unit = {},
     onLost: () -> Unit = {},
     onStage: (PageStage) -> Unit = {},
+    onProblem: (String) -> Unit = {},
     retryTick: Int = 0,
 ) {
     val context = LocalContext.current
@@ -1212,6 +1304,7 @@ private fun HostWebView(
     // `root` 有子节点就算起来了 —— 那是"界面真的画出来"的判据 (与 SHELL_PROBE 那个日志同一件事)
     var readyAt by remember { mutableIntStateOf(0) }
     var stuck by remember { mutableStateOf(false) }
+    var loadProblem by remember { mutableStateOf("") }
     // 这一屏的协程作用域: 选图那条路要把几 MB 的字节读下来落盘 (下 IO 那一趟), 返回键问页面那一句
     // 也走它 —— 同一个作用域, 离开这一屏就一起停
     val scope = rememberCoroutineScope()
@@ -1385,6 +1478,8 @@ private fun HostWebView(
                             detail: RenderProcessGoneDetail,
                         ): Boolean {
                             Log.w(WEB_TAG, "renderer gone (crashed=${detail.didCrash()}), rebuilding the page")
+                            loadProblem = "WebView renderer 退出 (crashed=${detail.didCrash()})"
+                            onProblem(loadProblem)
                             (view.parent as? ViewGroup)?.removeView(view)
                             runCatching { view.destroy() }
                             if (page === view) page = null
@@ -1438,6 +1533,7 @@ private fun HostWebView(
                                     // 这一页真的画出来了: 上一次那几笔 renderer 事故就不该再
                                     // 占着"最多自动重建几次"的额度
                                     rebuildPlan.rendered()
+                                    loadProblem = ""
                                     onReady()
                                 }
                             }
@@ -1456,6 +1552,10 @@ private fun HostWebView(
                             errorResponse: WebResourceResponse,
                         ) {
                             Log.w(WEB_TAG, "http ${errorResponse.statusCode} for ${request.url}")
+                            if (request.isForMainFrame) {
+                                loadProblem = "页面 HTTP ${errorResponse.statusCode}"
+                                onProblem(loadProblem)
+                            }
                         }
 
                         override fun onReceivedError(
@@ -1464,6 +1564,10 @@ private fun HostWebView(
                             error: WebResourceError,
                         ) {
                             Log.w(WEB_TAG, "error ${error.errorCode} ${error.description} for ${request.url}")
+                            if (request.isForMainFrame) {
+                                loadProblem = "页面加载错误 ${error.errorCode}: ${error.description}"
+                                onProblem(loadProblem)
+                            }
                         }
                     }
                     webChromeClient = object : WebChromeClient() {
@@ -1603,6 +1707,7 @@ private fun HostWebView(
         exhausted = false
         deaths = 0
         waitMs = null
+        loadProblem = ""
         rebuildPlan.reset()
     }
     // renderer 死了之后**退避**重建 (2026-11-13 真机那一档): 以前的写法是一死在回调里就
@@ -1621,6 +1726,7 @@ private fun HostWebView(
             if (generation != seen || !halted) return@LaunchedEffect
             exhausted = false
             rebuildPlan.reset()
+            loadProblem = ""
             generation += 1
             halted = false
             return@LaunchedEffect
@@ -1629,6 +1735,7 @@ private fun HostWebView(
         val seen = generation
         delay(wait)
         if (generation != seen || !halted) return@LaunchedEffect
+        loadProblem = ""
         generation += 1
         halted = false
     }
@@ -1640,6 +1747,7 @@ private fun HostWebView(
         exhausted = false
         stuck = false
         halted = false
+        loadProblem = ""
         generation += 1
     }
     // 切后台再回来那一下 (2026-11-13): 以前 `MainActivity.onResume` 只把 host 服务拉一次,
@@ -1667,6 +1775,10 @@ private fun HostWebView(
         if (readyAt == seen) {
             stuck = true
             Log.w(WEB_TAG, "the page never rendered within ${STUCK_SECONDS}s on ${webInfo.label}")
+            val render = "页面在 ${STUCK_SECONDS} 秒内没有渲染出 root"
+            val missing = compatMissing.takeIf { it.isNotEmpty() }
+                ?.let { " · polyfill 缺失: ${it.joinToString()}" }.orEmpty()
+            onProblem(listOf(loadProblem, render + missing).filter { it.isNotBlank() }.joinToString("; "))
         }
     }
     // 「WebView 版本太旧 / 卡住了」那个弹窗 **2026-11-07 撤掉了** (主人: "这个也去掉"): 它原来
@@ -2687,6 +2799,10 @@ private const val WAKE_BADGE_JS = """
  * @param onRetry 页面那一层已经停摆时给的那条出路 (2026-11-13): null = 不画按钮 —— 自动退避那一档
  *   不需要人管; 而"额度用光"那一档不给按钮, 就等于把主人锁在一屏「界面加载中…」上 (真机上正是这样
  *   坐了十六分钟)
+ * @param incident 已提升到 HostScreen 的现场 (页面阶段回退时仍保留最后一次非空值)
+ * @param expanded 诊断日志展开状态 (提升到 HostScreen, 面板卸载不丢)
+ * @param onExpandedChange 改变展开状态
+ * @param onReportOpen 打开自检与上报框 (对话框本体也挂在 HostScreen, 不随面板卸载)
  */
 @Composable
 private fun HostBootPanel(
@@ -2694,15 +2810,16 @@ private fun HostBootPanel(
     modifier: Modifier = Modifier,
     /** host 已经就绪、只剩页面还在加载时的那一句 (那一档 [HostStatus] 自己说不出来) */
     pageStage: String? = null,
+    incident: FailureIncident? = null,
+    expanded: Boolean = false,
+    onExpandedChange: (Boolean) -> Unit = {},
+    onReportOpen: () -> Unit = {},
+    onFeedback: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
     val failure = status as? HostStatus.Failed
-    var expanded by remember(failure) { mutableStateOf(false) }
-    // 起不来的时候设置页可能都进不去, 自检这条路得摆在这一屏上
-    // (2026-11-08 主人: 自检修不了, 由他自己决定要不要匿名上报)
-    var reportFailure by remember(failure) { mutableStateOf(false) }
     // 主人 / agent 写的那份 splash.json (见 [SplashSetting]): 每次进来现读, 改完下一次开屏就是新的
     val splash = SplashSetting.config(context)
     // 自己那张图标: 只在文件真的换了 (大小/时间变了) 才重新解一遍
@@ -2773,7 +2890,7 @@ private fun HostBootPanel(
             }
             Spacer(Modifier.height(4.dp))
             if (failure == null) BootIndicator(
-                color = if (failure != null) colors.error else accent,
+                color = accent,
                 motion = splash.motion,
             )
             Spacer(Modifier.height(14.dp))
@@ -2784,33 +2901,70 @@ private fun HostBootPanel(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (failure != null) {
+            if (incident != null) {
+                // 宿主起不来: 重试只重启宿主; 页面停摆由下面那颗「重新加载界面」重建 WebView
+                if (failure != null) {
+                    TextButton(
+                        text = stringResource(R.string.boot_retry),
+                        onClick = { DshHost.restart(context) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
+                if (onRetry != null) {
+                    TextButton(
+                        text = stringResource(R.string.boot_page_retry),
+                        onClick = onRetry,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
                 TextButton(
-                    text = "重试",
-                    onClick = { DshHost.restart(context) },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
-                TextButton(
-                    text = "复制诊断",
+                    text = stringResource(R.string.boot_copy_diag),
                     onClick = {
-                        context.getSystemService(android.content.ClipboardManager::class.java)
-                            ?.setPrimaryClip(ClipData.newPlainText("Luwi", failure.reason))
-                        Toast.makeText(context, R.string.settings_api_copied, Toast.LENGTH_SHORT).show()
+                        // 复制完整诊断 (含版本 / 失败阶段 / 脱敏原因 / WebView / 宿主状态), 不是一行裸报错
+                        val full = Doctor.collect(context, incident).toText(
+                            app = FeedbackSubmit.appLine(context),
+                            device = FeedbackSubmit.deviceLine(context),
+                        )
+                        val copied = runCatching {
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Luwi diagnostics", full))
+                            clipboard != null
+                        }.getOrDefault(false)
+                        Toast.makeText(
+                            context,
+                            if (copied) R.string.doctor_copied else R.string.boot_copy_failed,
+                            Toast.LENGTH_LONG,
+                        ).show()
                     },
                 )
                 TextButton(
                     text = stringResource(R.string.boot_failed_report),
-                    onClick = { reportFailure = true },
+                    onClick = onReportOpen,
                     modifier = Modifier.padding(top = 6.dp),
                 )
-            }
-            // 页面那一层停摆时的那条出路 (2026-11-13): 与上面那颗「上报」同一形状, 位置也一样
-            if (onRetry != null) {
-                TextButton(
-                    text = stringResource(R.string.boot_page_retry),
-                    onClick = onRetry,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(
+                        text = stringResource(R.string.boot_feedback),
+                        onClick = {
+                            onFeedback?.invoke() ?: openPage(context, "mailto:${PublicUrls.EMAIL}")?.let { problem ->
+                                Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        text = stringResource(R.string.boot_group),
+                        onClick = {
+                            openPage(context, PublicUrls.GROUP_QQ)?.let { problem ->
+                                Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
             if (splash.subtitle.isNotBlank()) {
                 Text(
@@ -2833,7 +2987,7 @@ private fun HostBootPanel(
             Spacer(Modifier.height(10.dp))
             if (expanded) {
                 BootLogExpanded(
-                    onCollapse = { expanded = false },
+                    onCollapse = { onExpandedChange(false) },
                     modifier = Modifier.fillMaxWidth(),
                     hintColor = onBackgroundDim,
                 )
@@ -2847,14 +3001,11 @@ private fun HostBootPanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 4.dp)
-                            .clickable { expanded = true },
+                            .clickable { onExpandedChange(true) },
                     )
                 }
             }
         }
-        // 「开始使用」那张体检表**不再挂在启动页底部** (2026-11-04 主人 #2: 不要放底部): 它现在是
-        // 一个居中对话框, 首启由 [ReadyPrompt] 弹一次, 之后走设置页那一行「检查所需依赖」
-        if (reportFailure) DoctorDialog(onDismissRequest = { reportFailure = false })
         if (splash.credit.isNotBlank()) {
             Text(
                 text = splash.credit,
@@ -2867,6 +3018,30 @@ private fun HostBootPanel(
                     .padding(bottom = 26.dp),
             )
         }
+    }
+}
+
+/**
+ * 由失败阶段与原始原因生成已脱敏现场; 原因空时用该阶段的兜底句.
+ * 只在阶段或原因变化时重算, 不随 HostBootPanel 的显隐卸载.
+ */
+@Composable
+private fun rememberFailureIncident(
+    context: Context,
+    stage: FailureStage?,
+    rawReason: String,
+    fallbackReason: String,
+): FailureIncident? = remember(stage, rawReason, fallbackReason) {
+    stage?.let { kind ->
+        val info = runCatching { WebCompat.info(context) }.getOrNull()
+        FailureIncident.of(
+            stage = kind,
+            rawReason = rawReason.ifBlank { fallbackReason },
+            webViewLabel = info?.label.orEmpty(),
+            webViewMajor = info?.major ?: 0,
+            webViewOld = info?.isOld == true,
+            rawHost = DshHost.status.toString(),
+        )
     }
 }
 

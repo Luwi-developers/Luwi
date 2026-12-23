@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
@@ -48,8 +49,10 @@ import androidx.compose.ui.unit.dp
 import io.github.yuloong07star.luwi.R
 import io.github.yuloong07star.luwi.doctor.Doctor
 import io.github.yuloong07star.luwi.doctor.DoctorStatus
+import io.github.yuloong07star.luwi.doctor.FailureIncident
 import io.github.yuloong07star.luwi.feedback.Feedback
 import io.github.yuloong07star.luwi.feedback.FeedbackSubmit
+import io.github.yuloong07star.luwi.feedback.PublicUrls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -61,28 +64,40 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
-/** 报告区的最高高度: 再长就在框里滚, 不把对话框撑到屏幕外 */
-private val ReportMaxHeight = 340.dp
+/** 报告区的最高高度: 整个对话框还能在外层滚动, 这里再限高给结果区与按钮留出可见空间 */
+private val ReportMaxHeight = 220.dp
+
+/** 整个自检内容区的最高高度: 小屏或结果文案较长时整框可滚, 不把结果和地址裁出屏外 */
+private val DoctorContentMaxHeight = 560.dp
 
 /**
- * 反馈群号 —— 修不好时第一优先的动作是「进群说一句」, 不是「填表上报」
+ * 自检与上报对话框
  *
- * 主人 2026-11-08: 群号要放在最显眼处, 并且明说加群修得更快、也是对我们的支持。
- * 留空时这一行不显示 (换成群号只改这一处)。
+ * 反馈群号与进群 / 反馈页入口全部取自 [PublicUrls]; 启动失败 / 页面停摆时由调用方传入
+ * [FailureIncident], 报告里会多出失败阶段、脱敏原因、WebView 与宿主状态.
  */
-internal const val QQ_GROUP_NUMBER: String = "1130917719"
-
 @Composable
-internal fun DoctorDialog(onDismissRequest: () -> Unit) {
+internal fun DoctorDialog(
+    onDismissRequest: () -> Unit,
+    incident: FailureIncident? = null,
+) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    var report by remember { mutableStateOf(Doctor.collect(context)) }
+    // 失败阶段切换时只刷新报告内容, 不重置正在看的对话框或发送状态
+    var report by remember(incident) { mutableStateOf(Doctor.collect(context, incident)) }
     var askingToSend by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     // null = 还没报过, "" = 报成功, 其它 = 一句人话
     var outcome by remember { mutableStateOf<String?>(null) }
+    // 上报失败后的兜底现场: 完整报告是否已进剪贴板 / 打开失败原因
+    var fallbackCopied by remember { mutableStateOf(false) }
+    var openProblem by remember { mutableStateOf<String?>(null) }
+    // 手动复制是否失败; 报告区始终可长按选字, 失败时给可执行提示而不是假报已复制
+    var copyFailed by remember { mutableStateOf(false) }
+    // 上报失败或点「意见反馈」: 弹应用内反馈弹窗并预填自检报告，不再跳浏览器
+    var feedbackSeed by remember { mutableStateOf<String?>(null) }
 
     val text = remember(report) {
         report.toText(
@@ -91,16 +106,37 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
         )
     }
 
+    fun copyReport(): Boolean = runCatching {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Luwi doctor", text))
+        clipboard != null
+    }.getOrDefault(false)
+
     fun copyOut() {
-        context.getSystemService(ClipboardManager::class.java)
-            ?.setPrimaryClip(ClipData.newPlainText("Luwi doctor", text))
-        Toast.makeText(context, R.string.doctor_copied, Toast.LENGTH_SHORT).show()
+        val copied = copyReport()
+        copyFailed = !copied
+        Toast.makeText(
+            context,
+            if (copied) R.string.doctor_copied else R.string.doctor_copy_failed,
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     fun copyGroup() {
-        context.getSystemService(ClipboardManager::class.java)
-            ?.setPrimaryClip(ClipData.newPlainText("Luwi group", QQ_GROUP_NUMBER))
-        Toast.makeText(context, R.string.doctor_group_copied, Toast.LENGTH_SHORT).show()
+        val copied = runCatching {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText("Luwi group", PublicUrls.QQ_GROUP))
+            clipboard != null
+        }.getOrDefault(false)
+        Toast.makeText(
+            context,
+            if (copied) {
+                context.getString(R.string.doctor_group_copied)
+            } else {
+                context.getString(R.string.doctor_group_copy_failed, PublicUrls.QQ_GROUP)
+            },
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     OverlayDialog(
@@ -110,7 +146,57 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
         defaultWindowInsetsPadding = false,
         onDismissRequest = onDismissRequest,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = DoctorContentMaxHeight)
+                .overScrollVertical()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            // 上报结果 / 回退地址 / 剪贴板失败提示放在最上面: 结果一出现就能看到, 不跟长报告和按钮抢屏高
+            outcome?.let { message ->
+                Text(
+                    text = if (message.isEmpty()) {
+                        stringResource(R.string.doctor_send_ok)
+                    } else {
+                        stringResource(R.string.doctor_send_failed, message)
+                    },
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = if (message.isEmpty()) colorScheme.onSurfaceVariantSummary else colorScheme.error,
+                )
+                if (message.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(
+                            if (fallbackCopied) {
+                                R.string.doctor_fallback_copied
+                            } else {
+                                R.string.doctor_fallback_not_copied
+                            },
+                            PublicUrls.EMAIL,
+                        ),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            if (copyFailed) {
+                Text(
+                    text = stringResource(R.string.doctor_copy_failed),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colorScheme.error,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            openProblem?.let { problem ->
+                Text(
+                    text = problem,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colorScheme.error,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -119,18 +205,23 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = 12.dp),
             ) {
-                text.lineSequence().forEach { line ->
-                    // 只有 FAIL 用红: 别的都用次级色, 免得满屏红把人吓一跳
-                    val color = if (line.startsWith("[FAIL]")) {
-                        colorScheme.error
-                    } else {
-                        colorScheme.onSurfaceVariantSummary
+                // 剪贴板不可用时人还能长按选字复制完整报告 (手动兜底必须真的可执行)
+                SelectionContainer {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        text.lineSequence().forEach { line ->
+                            // 只有 FAIL 用红: 别的都用次级色, 免得满屏红把人吓一跳
+                            val color = if (line.startsWith("[FAIL]")) {
+                                colorScheme.error
+                            } else {
+                                colorScheme.onSurfaceVariantSummary
+                            }
+                            Text(
+                                text = line,
+                                style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
+                                color = color,
+                            )
+                        }
                     }
-                    Text(
-                        text = line,
-                        style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
-                        color = color,
-                    )
                 }
             }
 
@@ -141,12 +232,12 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
                 color = colorScheme.onSurfaceVariantSummary,
             )
 
-            if (QQ_GROUP_NUMBER.isNotBlank()) {
+            if (PublicUrls.QQ_GROUP.isNotBlank()) {
                 // 群号放在按钮上面 (主人: 优先附群号, 加群修得更快, 也是对我们的支持)
                 // 整行可点就复制, 不再单独占一个大按钮
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.doctor_group_line, QQ_GROUP_NUMBER),
+                    text = stringResource(R.string.doctor_group_line, PublicUrls.QQ_GROUP),
                     style = MiuixTheme.textStyles.footnote1,
                     color = colorScheme.primary,
                     modifier = Modifier
@@ -173,7 +264,10 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
                 MiniAction(stringResource(R.string.doctor_recheck)) {
                     haptic.contextClick()
                     outcome = null
-                    report = Doctor.collect(context)
+                    fallbackCopied = false
+                    openProblem = null
+                    copyFailed = false
+                    report = Doctor.collect(context, incident)
                 }
                 if (report.needsAttention) {
                     MiniAction(
@@ -189,18 +283,22 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
                 }
             }
 
-            outcome?.let { message ->
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (message.isEmpty()) {
-                        stringResource(R.string.doctor_send_ok)
-                    } else {
-                        stringResource(R.string.doctor_send_failed, message)
-                    },
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = if (message.isEmpty()) colorScheme.onSurfaceVariantSummary else colorScheme.error,
-                )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MiniAction(stringResource(R.string.doctor_feedback_page)) {
+                    haptic.contextClick()
+                    feedbackSeed = text
+                }
+                MiniAction(stringResource(R.string.doctor_open_qq_group)) {
+                    haptic.contextClick()
+                    openProblem = openPage(context, PublicUrls.GROUP_QQ)
+                }
             }
+
         }
     }
 
@@ -242,7 +340,19 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
                                         ),
                                     )
                                 }
-                                outcome = error.orEmpty()
+                                if (error == null) {
+                                    outcome = ""
+                                    fallbackCopied = false
+                                    openProblem = null
+                                    copyFailed = false
+                                } else {
+                                    // 断网 / 接口报错: 完整报告进剪贴板，并弹应用内反馈弹窗（预填报告）
+                                    val copied = copyReport()
+                                    outcome = error
+                                    fallbackCopied = copied
+                                    copyFailed = !copied
+                                    feedbackSeed = text
+                                }
                                 sending = false
                             }
                         },
@@ -252,6 +362,13 @@ internal fun DoctorDialog(onDismissRequest: () -> Unit) {
                 }
             }
         }
+    }
+
+    feedbackSeed?.let { seed ->
+        FeedbackDialog(
+            onDismissRequest = { feedbackSeed = null },
+            initialBody = seed,
+        )
     }
 }
 

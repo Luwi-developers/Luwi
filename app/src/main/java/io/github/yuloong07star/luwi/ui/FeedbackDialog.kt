@@ -5,9 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +45,7 @@ import io.github.yuloong07star.luwi.feedback.FeedbackChannel
 import io.github.yuloong07star.luwi.feedback.FeedbackIssue
 import io.github.yuloong07star.luwi.feedback.FeedbackMail
 import io.github.yuloong07star.luwi.feedback.FeedbackSubmit
+import io.github.yuloong07star.luwi.feedback.PublicUrls
 import io.github.yuloong07star.luwi.scaffolds.SuperTextField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -58,10 +61,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 /**
  * 「反馈」: 500 字 + 方式 + 一张附件 + 联系方式 (2.7.9 第 10 条)
  *
- * **这一版通常一个字都不发出去**: 后端地址 ([FeedbackSubmit.KEY_ENDPOINT]) 缺省是空的, 于是提交那一步
- * 走的是本地兜底 —— 正文连同几项设备读数**复制进剪贴板**, 再打开仓库的 New Issue 页 (私密那一档打开
- * 邮件客户端), 界面上明说「已复制」, 不假装发送成功。后端接上之后**只改那个偏好**就换成真 POST,
- * 这一页一个字都不用动
+ * 缺省后端是官网反馈接口, 发不出去时走本地兜底: 正文连同设备读数
+ * 复制进剪贴板, 统一打开原反馈窗口上的作者 QQ 邮箱 mailto:
+ * 界面上明说「已复制」并显示可用地址, 不假装发送成功. 后端地址仍可按偏好换成自建接口
  *
  * 三条口径 (施工单 §2.8):
  *
@@ -73,14 +75,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
  * 画哪一个, 同一刻只开一个)
  */
 @Composable
-internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
+internal fun FeedbackDialog(onDismissRequest: () -> Unit, initialBody: String = "") {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     // 表单那几项: 正文 / 方式 / 联系方式转屏要兜住; 附件只记名字与大小 (这一版不读字节, 于是也
     // 不接持久 URI 权限 —— 那份授权一直留着却没人用, 是一件看不见的债)
-    var body by rememberSaveable { mutableStateOf("") }
+    var body by rememberSaveable { mutableStateOf(Feedback.clamp(initialBody)) }
     var kind by rememberSaveable { mutableIntStateOf(0) }
     var contact by rememberSaveable { mutableStateOf("") }
     var attachment by remember { mutableStateOf<Feedback.Attachment?>(null) }
@@ -96,6 +98,10 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
     var note by remember { mutableStateOf<String?>(null) }
     var backend by remember { mutableStateOf<String?>(null) }
     var refused by remember { mutableStateOf<String?>(null) }
+    // 兜底时打开 / 展示的那个可用地址 (统一作者 QQ 邮箱 mailto)
+    var fallbackUrl by remember { mutableStateOf<String?>(null) }
+    // 剪贴板服务为空或抛异常时不能假报已复制: 提示手动保留正文并按下方地址提交
+    var copyFailed by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -138,25 +144,16 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
     val mailSubject = stringResource(R.string.settings_feedback_mail_subject)
     val emptyText = stringResource(R.string.settings_feedback_empty)
 
-    /** 交给 issue / 邮件 / 剪贴板的那一段文字 (三条路共用同一份, 于是它们说的是同一件事) */
-    fun draftText(): String = Feedback.compose(
-        body = body,
-        extra = listOfNotNull(
-            metaHeading,
-            "$metaKind: ${kindLabels[kind]}",
-            contact.takeIf { it.isNotBlank() }?.let { "$metaContact: $it" },
-            attachmentLine,
-            FeedbackSubmit.appLine(context),
-            FeedbackSubmit.deviceLine(context),
-        ),
-    )
-
-    /** 兜底那一下: 复制 + 打开那一个去处 (私密走邮件客户端, 公开走 New Issue 页) */
-    fun copyAndOpen(text: String) {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText(metaKind, text))
-        copied = clipboard != null
-        val target = if (kind == 0) Feedback.ISSUE_PAGE else Feedback.mailUrl(mailSubject)
+    /** 兜底那一下: 复制完整草稿 + 打开作者 QQ 邮箱, 并把地址留在窗里 */
+    fun copyAndOpen(text: String, target: String) {
+        val didCopy = runCatching {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText(metaKind, text))
+            clipboard != null
+        }.getOrDefault(false)
+        copied = didCopy
+        copyFailed = !didCopy
+        fallbackUrl = target
         // 打不开 (没有浏览器 / 没有邮件客户端) 就把那一句念在窗里: 文字已经在剪贴板里, 一个字都不丢
         refused = openPage(context, target)
     }
@@ -171,16 +168,36 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
         backend = null
         refused = null
         note = null
-        val chosen = if (kind == 0) Feedback.Kind.ISSUE else Feedback.Kind.EMAIL
+        copyFailed = false
+        // 提交那一刻整体快照: 请求体 / 标题 / 剪贴板草稿 / 失败回退去处全用同一份.
+        // 慢请求期间用户再动 Tab 或输入框, 也不会把私密草稿配到公开 issue 页 (或反向).
+        val submittedKind = kind
+        val submittedBody = body
+        val submittedContact = contact
+        val submittedAttachment = attachment
+        val submittedAttachmentLine = attachmentLine
+        val submittedDraft = Feedback.compose(
+            body = submittedBody,
+            extra = listOfNotNull(
+                metaHeading,
+                "$metaKind: ${kindLabels[submittedKind]}",
+                submittedContact.takeIf { it.isNotBlank() }?.let { "$metaContact: $it" },
+                submittedAttachmentLine,
+                FeedbackSubmit.appLine(context),
+                FeedbackSubmit.deviceLine(context),
+            ),
+        )
+        val submittedChosen = if (submittedKind == 0) Feedback.Kind.ISSUE else Feedback.Kind.EMAIL
+        val submittedApp = FeedbackSubmit.appLine(context)
+        val submittedDevice = FeedbackSubmit.deviceLine(context)
         val endpoint = FeedbackSubmit.endpoint(context)
-        when (Feedback.route(chosen, endpoint, attachment, channel.mailReady, channel.issueReady)) {
+        when (Feedback.route(submittedChosen, endpoint, submittedAttachment, channel.mailReady, channel.issueReady)) {
             // 设备上有那两只凭据时走真投递 (主人本机那一档); 没配的设备永远走不到这两支
             Feedback.Route.MAIL -> {
                 busy = true
                 scope.launch {
-                    val text = draftText()
                     val failure = withContext(Dispatchers.IO) {
-                        FeedbackMail.send(channel, mailSubject, text)
+                        FeedbackMail.send(channel, mailSubject, submittedDraft)
                     }
                     busy = false
                     if (failure == null) {
@@ -189,7 +206,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                         // 没发成也要把正文留住: 换成复制, 并把服务器那句原文念出来
                         note = sendFailed
                         backend = failure
-                        copyAndOpen(text)
+                        copyAndOpen(submittedDraft, Feedback.mailUrl(mailSubject))
                     }
                 }
             }
@@ -197,10 +214,9 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
             Feedback.Route.ISSUE -> {
                 busy = true
                 scope.launch {
-                    val text = draftText()
-                    val title = FeedbackIssue.titleOf(body, FeedbackSubmit.appLine(context))
+                    val title = FeedbackIssue.titleOf(submittedBody, submittedApp)
                     val failure = withContext(Dispatchers.IO) {
-                        FeedbackIssue.create(channel.githubToken, title, text)
+                        FeedbackIssue.create(channel.githubToken, title, submittedDraft)
                     }
                     busy = false
                     if (failure == null) {
@@ -208,7 +224,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                     } else {
                         note = sendFailed
                         backend = failure
-                        copyAndOpen(text)
+                        copyAndOpen(submittedDraft, Feedback.fallbackUrl(mailSubject))
                     }
                 }
             }
@@ -217,11 +233,11 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                 busy = true
                 scope.launch {
                     val payload = FeedbackSubmit.payload(
-                        kind = chosen,
-                        body = body,
-                        contact = contact,
-                        app = FeedbackSubmit.appLine(context),
-                        device = FeedbackSubmit.deviceLine(context),
+                        kind = submittedChosen,
+                        body = submittedBody,
+                        contact = submittedContact,
+                        app = submittedApp,
+                        device = submittedDevice,
                     )
                     val failure = withContext(Dispatchers.IO) { FeedbackSubmit.post(endpoint, payload) }
                     busy = false
@@ -231,7 +247,10 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                         // 后端没接上: 说清为什么, 然后照旧走兜底 (正文不丢)
                         note = noBackend
                         backend = failure
-                        copyAndOpen(draftText())
+                        copyAndOpen(
+                            submittedDraft,
+                            Feedback.fallbackUrl(mailSubject),
+                        )
                     }
                 }
             }
@@ -239,13 +258,13 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
             Feedback.Route.COPY_NO_BACKEND -> {
                 note = noBackend
                 copied = false
-                copyAndOpen(draftText())
+                copyAndOpen(submittedDraft, Feedback.fallbackUrl(mailSubject))
             }
 
             Feedback.Route.COPY_WITH_ATTACHMENT -> {
                 note = attachNotSent
                 copied = false
-                copyAndOpen(draftText())
+                copyAndOpen(submittedDraft, Feedback.fallbackUrl(mailSubject))
             }
         }
     }
@@ -266,7 +285,8 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                 TabRow(
                     tabs = kindLabels,
                     selectedTabIndex = kind,
-                    onTabSelected = { kind = it },
+                    // 提交在途时锁住方式 / 文本 / 联系方式和附件; 即使状态被别处改动, 请求与兜底也只用上面的快照
+                    onTabSelected = { if (!busy) kind = it },
                 )
                 Text(
                     text = kindSummaries[kind],
@@ -279,6 +299,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                     onValueChange = { body = Feedback.clamp(it) },
                     modifier = Modifier.padding(top = 16.dp),
                     label = stringResource(R.string.settings_feedback_body),
+                    enabled = !busy,
                     minLines = 5,
                     maxLines = 8,
                 )
@@ -303,6 +324,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                     onValueChange = { contact = it },
                     modifier = Modifier.padding(top = 12.dp),
                     label = stringResource(R.string.settings_feedback_contact),
+                    enabled = !busy,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
@@ -320,16 +342,20 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                             attachmentLabel.orEmpty()
                         },
                         onClick = {
+                            if (busy) return@TextButton
                             haptic.contextClick()
                             picker.launch(arrayOf("*/*"))
                         },
+                        enabled = !busy,
                         modifier = Modifier.weight(1f),
                     )
                     if (current != null) {
                         Spacer(Modifier.width(16.dp))
                         TextButton(
                             text = stringResource(R.string.settings_feedback_attach_remove),
+                            enabled = !busy,
                             onClick = {
+                                if (busy) return@TextButton
                                 haptic.contextClick()
                                 attachment = null
                             },
@@ -348,6 +374,20 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                     Text(
                         text = stringResource(R.string.settings_feedback_copied),
                         modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+                if (copyFailed) {
+                    Text(
+                        text = stringResource(R.string.settings_feedback_copy_failed),
+                        color = colorScheme.error,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+                fallbackUrl?.let { url ->
+                    Text(
+                        text = stringResource(R.string.settings_feedback_fallback_url, url),
+                        color = colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(top = if (copied) 4.dp else 12.dp),
                     )
                 }
                 note?.let { line ->
@@ -372,8 +412,8 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                     )
                 }
             }
-            // 底下那一排: 还没交是"取消 / 提交", 兜底之后只剩"关闭" —— 再点一次只会多开一条
-            if (copied) {
+            // 底下那一排: 还没交是"取消 / 提交", 兜底之后只剩"关闭" (含剪贴板异常, 避免重复提交/反复开页)
+            if (copied || copyFailed) {
                 TextButton(
                     text = stringResource(R.string.settings_close),
                     onClick = onDismissRequest,
@@ -445,11 +485,13 @@ private fun FeedbackSuccess(onClose: () -> Unit) {
             GroupCode(
                 icon = R.drawable.feedback_qr_qq,
                 label = stringResource(R.string.settings_feedback_group_qq),
+                target = PublicUrls.GROUP_QQ,
                 modifier = Modifier.weight(1f),
             )
             GroupCode(
                 icon = R.drawable.feedback_qr_feishu,
                 label = stringResource(R.string.settings_feedback_group_feishu),
+                target = PublicUrls.GROUP_FEISHU,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -464,9 +506,10 @@ private fun FeedbackSuccess(onClose: () -> Unit) {
     }
 }
 
-/** 一张二维码 + 底下那行名字 */
+/** 一张二维码 + 底下那行名字; 点图打开官方二维码解出的同一个进群目标 */
 @Composable
-private fun GroupCode(icon: Int, label: String, modifier: Modifier = Modifier) {
+private fun GroupCode(icon: Int, label: String, target: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -477,7 +520,12 @@ private fun GroupCode(icon: Int, label: String, modifier: Modifier = Modifier) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(12.dp)),
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                    openPage(context, target)?.let { problem ->
+                        Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
+                    }
+                },
         )
         Text(
             text = label,

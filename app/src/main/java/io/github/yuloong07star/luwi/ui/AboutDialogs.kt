@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.yuloong07star.luwi.R
+import io.github.yuloong07star.luwi.feedback.PublicUrls
 import io.github.yuloong07star.luwi.scaffolds.InputDialog
 import io.github.yuloong07star.luwi.scaffolds.SuperTextField
 import io.github.yuloong07star.luwi.update.AboutSettings
@@ -162,6 +163,11 @@ internal fun VersionDialog(
                 title = stringResource(R.string.settings_about_source),
                 summary = source,
                 onClick = { onOpen(AboutPage.SOURCE) },
+            )
+            ArrowPreference(
+                title = stringResource(R.string.settings_release_page),
+                summary = PublicUrls.RELEASES_PAGE,
+                onClick = { problem = openPage(context, PublicUrls.RELEASES_PAGE) },
             )
         }
         val noAddress = stringResource(R.string.settings_update_failed, "那条 Release 没给地址")

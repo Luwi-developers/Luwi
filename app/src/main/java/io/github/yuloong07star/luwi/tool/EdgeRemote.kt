@@ -1,6 +1,7 @@
 package io.github.yuloong07star.luwi.tool
 
 import android.util.Log
+import io.github.yuloong07star.luwi.feedback.PublicUrls
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -29,7 +30,7 @@ internal object EdgeRemote {
     private const val TAG = "EdgeRemote"
 
     /** 与官网函数那条路由同一个地址 (施工单 §8.9) */
-    private const val URL = "https://luwi.dpdns.org/api/edge-token"
+    private const val URL = PublicUrls.EDGE_TOKEN
 
     private val TOKEN = Regex("[0-9A-Fa-f]{16}-[0-9A-Fa-f]{64}")
 

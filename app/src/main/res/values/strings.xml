@@ -31,6 +31,11 @@
     <string name="boot_log_waiting">Waiting for the host…</string>
     <string name="boot_log_hint">Tap for the full log</string>
     <string name="boot_log_collapse">Tap to collapse</string>
+    <string name="boot_retry">Retry</string>
+    <string name="boot_copy_diag">Copy diagnostics</string>
+    <string name="boot_copy_failed">Clipboard is unavailable. Open Self-check &amp; report, then long-press the report to copy it manually.</string>
+    <string name="boot_feedback">Feedback page</string>
+    <string name="boot_group">Join QQ group</string>
 
     <string name="settings_section_api">Interfaces</string>
     <string name="settings_section_api_summary">Which interfaces are open right now</string>
@@ -74,6 +79,7 @@
     <string name="settings_about_version">Version %1$s (%2$d)</string>
     <string name="settings_about_source">Update source</string>
     <string name="settings_about_source_default">The built-in one</string>
+    <string name="settings_release_page">Release page</string>
     <string name="settings_version_title">Version</string>
     <string name="settings_version_menu">Version &amp; updates</string>
     <string name="settings_version_menu_summary">Version %1$s (%2$d), tap to check once</string>
@@ -100,6 +106,8 @@
     <string name="settings_feedback_sending">Sending ...</string>
     <string name="settings_feedback_empty">Write something first</string>
     <string name="settings_feedback_copied">Copied: paste it into the page, then submit there</string>
+    <string name="settings_feedback_fallback_url">Usable address: %1$s</string>
+    <string name="settings_feedback_copy_failed">Clipboard is unavailable. Keep your text and submit it at the address below.</string>
     <string name="settings_feedback_success_title">Sent</string>
     <string name="settings_feedback_success_note">Thanks for your feedback — every note makes Luwi better. If you like, join us in the QQ or Feishu group.</string>
     <string name="settings_feedback_group_qq">QQ group</string>
@@ -1283,17 +1291,23 @@
     <string name="doctor_entry_from_guide">Stuck here? Self-check &amp; report</string>
     <string name="doctor_copy">Copy report</string>
     <string name="doctor_copied">Copied</string>
+    <string name="doctor_copy_failed">Clipboard is unavailable. Long-press the report below, select all and copy it manually, then retry.</string>
     <string name="doctor_recheck">Check again</string>
     <string name="doctor_send">Report anonymously</string>
     <string name="doctor_sending">Sending…</string>
     <string name="doctor_send_ok">Sent, thank you</string>
     <string name="doctor_send_failed">Could not send: %1$s</string>
     <string name="doctor_send_confirm_title">Only this report goes out — okay?</string>
-    <string name="doctor_send_confirm_summary">What is sent is exactly the report above, ten lines:\n· app version (e.g. 2.8.0 (19))\n· model / system / SDK / language (e.g. Xiaomi M2012K10C (ares) · Android 13 (SDK 33) · zh_CN)\n· one line per check, each just OK/WARN/FAIL plus a sentence; the eight checks are app, device, host, Node, privileged channel, accessibility, virtual screen, storage.\n\nWhat is never sent: screenshots or screen content, chats or typing, contacts / files / photos, accounts or API keys, host logs, any unique device identifier (no IMEI, ANDROID_ID or advertising ID, and we generate no install id). Like any website, the server sees your IP address, but we store no identifier tied to it.</string>
+    <string name="doctor_send_confirm_summary">What is sent is exactly the report above:\n· app version (e.g. 2.8.0 (19))\n· model / system / SDK / language (e.g. Xiaomi M2012K10C (ares) · Android 13 (SDK 33) · zh_CN)\n· one line per check, each just OK/WARN/FAIL plus a sentence; the eight checks are app, device, host, Node, privileged channel, accessibility, virtual screen, storage.\n· after a startup or page failure, four more lines: the failure stage, the redacted reason, the WebView version and the host state.\n\nWhat is never sent: screenshots or screen content, chats or typing, contacts / files / photos, accounts or API keys, host logs, any unique device identifier (no IMEI, ANDROID_ID or advertising ID, and we generate no install id). Like any website, the server sees your IP address, but we store no identifier tied to it.</string>
     <string name="doctor_send_confirm_send">Send</string>
     <string name="doctor_group_line">Still stuck? Come to the QQ group %1$s (tap this line to copy the number, then paste the report above). Things get fixed faster there, and it helps us too.</string>
     <string name="doctor_group_copy">Copy group number %1$s</string>
     <string name="doctor_group_copied">Group number copied</string>
+    <string name="doctor_group_copy_failed">Clipboard is unavailable. Note the QQ group number manually: %1$s</string>
+    <string name="doctor_feedback_page">Feedback</string>
+    <string name="doctor_open_qq_group">Open QQ group</string>
+    <string name="doctor_fallback_copied">Could not send; the full report was copied and the feedback dialog is open, ready to submit. If it does not open, email %1$s.</string>
+    <string name="doctor_fallback_not_copied">Could not send and the clipboard is unavailable; the feedback dialog is open, keep the report manually before submitting. If it does not open, email %1$s.</string>
     <string name="boot_failed_report">Report this error</string>
 
     <!-- 2.8.1 #16: 开发板块, 两件伴侣软件由用户自己下载 -->

@@ -19,8 +19,8 @@ import java.io.File
  *
  * ```json
  * {
- *   "mailTo": "3021605064@qq.com",
- *   "smtp": { "host": "smtp.qq.com", "port": 465, "user": "3021605064@qq.com", "code": "<授权码>" },
+ *   "mailTo": "<可选的自定义收件邮箱>",
+ *   "smtp": { "host": "smtp.example.com", "port": 465, "user": "<发信账号>", "code": "<授权码>" },
  *   "githubToken": "github_pat_…"
  * }
  * ```

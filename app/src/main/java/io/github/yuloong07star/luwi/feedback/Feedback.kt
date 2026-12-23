@@ -10,8 +10,8 @@ import java.util.Locale
  * (500 字拦得住 / 没后端时进剪贴板 / 附件存在时不走后端) 都在这里量
  *
  * **应用里没有一个令牌** (施工单 §2.8): 那条 `POST <后端>/feedback` 由"同步 / 签到"那一台一起做,
- * 应用只提交正文与几项设备读数; 后端没就绪时走本地兜底 —— **复制正文 + 打开 New Issue 页**, 并明确说
- * "已复制", 不假装发送成功
+ * 应用只提交正文与几项设备读数; 后端没就绪时走本地兜底 —— **复制正文 + 打开作者 QQ 邮箱**, 并明确说
+ * "已复制", 不假装发送成功; 兜底地址与原反馈窗口私密邮件那一档同源
  *
  * 收件的那两处都是公开信息 (仓库与 README 里就写着), 不是凭据:
  * 私密那一档走 `mailto:` 交给主人那台机器上的邮件客户端, **应用自己不碰 SMTP**
@@ -21,14 +21,14 @@ internal object Feedback {
     /** 正文上限 (施工单 §2.8: 500 字, 实时计数) */
     const val LIMIT = 500
 
-    /** 反馈去的那个仓库: 与更新源 (`AboutSettings.DEFAULT_SOURCE`) 同一个 */
-    const val REPO = "yuloong07-star/Luwi"
+    /** 反馈去的那个仓库: 唯一地址表在 [PublicUrls] */
+    const val REPO = PublicUrls.REPO_SLUG
 
-    /** 兜底时打开的 New Issue 页 */
-    const val ISSUE_PAGE = "https://github.com/$REPO/issues/new"
+    /** 兜底时打开的 New Issue 页 (给人类浏览器打开) */
+    const val ISSUE_PAGE = PublicUrls.ISSUE_NEW_PAGE
 
-    /** 私密那一档的收件人: README「交流与反馈」里那个邮箱, 与仓库一样是公开信息 */
-    const val EMAIL = "3021605064@qq.com"
+    /** 私密那一档的收件人 (README「交流与反馈」里那个公开邮箱) */
+    const val EMAIL = PublicUrls.EMAIL
 
     /** 两种方式: 公开 issue (缺省) 与私密邮件 */
     enum class Kind { ISSUE, EMAIL }
@@ -98,5 +98,8 @@ internal object Feedback {
 
     /** 私密那一档的 `mailto:`: 只带主题, 正文靠剪贴板 —— 长正文塞进 URL 会被各家客户端截断 */
     fun mailUrl(subject: String): String =
-        "mailto:$EMAIL?subject=" + URLEncoder.encode(subject, "UTF-8").replace("+", "%20")
+        "mailto:${PublicUrls.EMAIL}?subject=" + URLEncoder.encode(subject, "UTF-8").replace("+", "%20")
+
+    /** 本地兜底时给人打开的去处: 公开 / 私密统一走原反馈窗口上的作者 QQ 邮箱 mailto */
+    fun fallbackUrl(subject: String): String = mailUrl(subject)
 }
