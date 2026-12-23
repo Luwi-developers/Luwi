@@ -2,6 +2,7 @@ package io.github.yuloong07star.luwi.tool
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -179,5 +180,44 @@ class UsageLedgerReplayTest {
         assertNull(replay.foreground)
         assertEquals(0L, replay.foregroundSince)
         assertEquals(emptyMap<String, Long>(), replay.totals)
+    }
+
+    @Test
+    fun `写盘 payload 无前台时显式写 foreground null 而不是省略这一格`() {
+        val payload = UsageLedger.payloadOf(
+            now = 1_000L,
+            day = "2026-12-21",
+            snapshot = UsageLedger.Snapshot(
+                access = true,
+                apps = listOf(UsageLedger.App("com.ss.android.ugc.aweme", "抖音", 60_000L, false)),
+                foreground = null,
+                foregroundSince = 0L,
+            ),
+        )
+        assertTrue(payload.containsKey("foreground"))
+        assertEquals("null", payload["foreground"].toString())
+        assertEquals("1", payload["v"].toString())
+        assertEquals("\"2026-12-21\"", payload["day"].toString())
+        assertTrue(payload["today"].toString().contains("com.ss.android.ugc.aweme"))
+        assertTrue(!payload.toString().contains("\"foreground\":{\"pkg\""))
+    }
+
+    @Test
+    fun `写盘 payload 有前台时写 foreground 对象与 since`() {
+        val payload = UsageLedger.payloadOf(
+            now = 2_000L,
+            day = "2026-12-21",
+            snapshot = UsageLedger.Snapshot(
+                access = true,
+                apps = emptyList(),
+                foreground = "com.ss.android.ugc.aweme",
+                foregroundSince = 1_234L,
+            ),
+        )
+        assertEquals(
+            "{\"pkg\":\"com.ss.android.ugc.aweme\",\"since\":1234}",
+            payload["foreground"].toString(),
+        )
+        assertEquals("[]", payload["today"].toString())
     }
 }

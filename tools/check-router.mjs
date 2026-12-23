@@ -50,13 +50,14 @@ const {
   routerChatChance, nextChatMisses, ROUTER_CHAT_CHANCE_MAX, ROUTER_CHAT_MISSES_MAX,
   routerCostOf, routerWorthwhile, routerBusyUseApp, ROUTER_COST_MAX, ROUTER_COST_MIN_NET,
   ROUTER_CALL_RECENT_MS, routerRestCandidate, routerRestEventKey, routerRestGuardOf,
+  routerUsageSnapshotLike,
 } = new Function(
   `${host.slice(at, end)}\nreturn { judgeRouter, judgeRouterV2, routerCheckHit, routerInsideQuiet,`
     + ' routerDayKey, ROUTER_DEFAULTS, heaviestUsageApp, routerRestTier, routerExcludedApp,'
     + ' ROUTER_GAME_PACKAGES, ROUTER_SOCIAL_PACKAGES, routerChatChance, nextChatMisses,'
     + ' ROUTER_CHAT_CHANCE_MAX, ROUTER_CHAT_MISSES_MAX, routerCostOf, routerWorthwhile,'
     + ' routerBusyUseApp, ROUTER_COST_MAX, ROUTER_COST_MIN_NET, ROUTER_CALL_RECENT_MS,'
-    + ' routerRestCandidate, routerRestEventKey, routerRestGuardOf }',
+    + ' routerRestCandidate, routerRestEventKey, routerRestGuardOf, routerUsageSnapshotLike }',
 )()
 
 /* ── 两把"她自己定"的尺子 (2026-11-10) ─────────────────────────────────── */
@@ -849,19 +850,27 @@ check('同一段连续使用刚好满 appMinutes -> 出 rest, 带 日期|tier|�
   return [one.say, one.kind, ev.key, ev.pkg, ev.tier, ev.day]
 })(), [true, 'rest', `2026-11-07|social|${DZ}|${Math.floor(NOW - 5 * R_MIN)}`, DZ, 'social', '2026-11-07'])
 
-check('foreground 存在但为 null (真实快照此刻没有前台应用) -> 当天累计再久也不出 rest', (() => {
+check('快照判定: 带 foreground 格或 v/at/day/access 任一标记都算应用快照, 纯 today 不算', [
+  routerUsageSnapshotLike({ v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] }),
+  routerUsageSnapshotLike({ v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow], foreground: null }),
+  routerUsageSnapshotLike({ foreground: { pkg: DZ, since: NOW } }),
+  routerUsageSnapshotLike({ today: [restRow] }),
+  routerUsageSnapshotLike(null),
+], [true, true, true, false, false])
+
+check('foreground 显式 null (writer 无前台新契约) -> 当天累计再久也不出 rest', (() => {
   const one = judgeRouterV2(restBase({
     usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow], foreground: null },
   }))
-  return [one.say, one.kind]
-})(), [false, undefined])
+  return [one.say, one.kind, one.heldBack]
+})(), [false, undefined, undefined])
 
-check('foreground 整格缺席 (老版应用 / 旧快照) 保留 today 兜底: 仍出 rest 且带 |today 键', (() => {
+check('真实快照整格缺 foreground (v/at/day/access 在的老快照) -> 不当老数据走 today 累计, 不出 rest', (() => {
   const one = judgeRouterV2(restBase({
     usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] },
   }))
-  return [one.say, one.kind, one.brief, one.restEvent?.key]
-})(), [true, 'rest', '抖音 今天 300 分钟, 现在 21:40', `2026-11-07|social|${DZ}|today`])
+  return [one.say, one.kind, one.heldBack]
+})(), [false, undefined, undefined])
 
 check('纯 today 老数据仍按今天累计出 rest, 事件键带 |today', (() => {
   const one = judgeRouterV2(restBase({ usage: { today: [restRow] } }))
@@ -943,21 +952,58 @@ const missingMulti = runRestTicks([
   { at: NOW, usage: { v: 1, at: NOW, day: '2026-11-07', access: true, today: [restRow] } },
   { at: NOW + 35 * R_MIN, usage: { v: 1, at: NOW + 35 * R_MIN, day: '2026-11-07', access: true, today: [restRow] } },
 ])
-check('foreground 整格缺席的快照保留 today 兜底并按 |today 事件键去重: 多拍只首拍 rest 一次', [
+check('真实快照缺 foreground 跨多拍也不出 rest, 不落 |today guard 也不消耗预算', [
   missingMulti.out.map((one) => one.kind),
-  missingMulti.state.guard.key,
+  missingMulti.state.guard,
   missingMulti.state.budget.spoken,
-], [['rest', undefined], `2026-11-07|social|${DZ}|today`, 1])
+], [[undefined, undefined], null, 0])
 
 const legacyThenReal = runRestTicks([
   { at: NOW, usage: { today: [restRow] } },
   { at: NOW + 35 * R_MIN },
 ])
-check('反向交替: 先用 |today 兜底提醒过, 恢复真实 foreground 快照后同应用同日不再重复', [
+check('反向交替(同一段): |today guard 后恢复真实 foreground 快照, since<=guard.at 仍压住不重复', [
   legacyThenReal.out.map((one) => one.kind),
   legacyThenReal.out[0].restEvent?.key,
   legacyThenReal.state.guard.key,
 ], [['rest', undefined], `2026-11-07|social|${DZ}|today`, `2026-11-07|social|${DZ}|today`])
+
+const todayGuardThenNewPeriod = runRestTicks([
+  { at: NOW, usage: { today: [restRow] } },
+  {
+    at: NOW + 80 * R_MIN,
+    usage: usageSnapshot({
+      at: NOW + 80 * R_MIN,
+      foreground: { pkg: DZ, since: NOW + 40 * R_MIN },
+    }),
+  },
+])
+check('反向交替(新时段): |today guard 之后新 since>guard.at 且连续满线 -> 不被旧账压住, 重新出 rest', [
+  todayGuardThenNewPeriod.out.map((one) => one.kind),
+  todayGuardThenNewPeriod.out[0].restEvent?.key,
+  todayGuardThenNewPeriod.out[1].restEvent?.key,
+  todayGuardThenNewPeriod.state.guard?.key,
+  todayGuardThenNewPeriod.state.guard?.at,
+], [
+  ['rest', 'rest'],
+  `2026-11-07|social|${DZ}|today`,
+  `2026-11-07|social|${DZ}|${Math.floor(NOW + 40 * R_MIN)}`,
+  `2026-11-07|social|${DZ}|${Math.floor(NOW + 40 * R_MIN)}`,
+  NOW + 80 * R_MIN,
+])
+check('新时段在 |today guard 之后但未满线时不提醒 (仍按新 since 计时)', (() => {
+  const old = routerRestGuardOf(judgeRouterV2(restBase({ usage: { today: [restRow] } })), NOW)
+  const one = judgeRouterV2(restBase({
+    now: NOW + 80 * R_MIN,
+    usage: usageSnapshot({
+      at: NOW + 80 * R_MIN,
+      foreground: { pkg: DZ, since: NOW + 76 * R_MIN },
+    }),
+    restGuard: old,
+    lastSpokenAt: NOW,
+  }))
+  return [old.key, one.say, one.kind]
+})(), [`2026-11-07|social|${DZ}|today`, false, undefined])
 
 const altForwardLegacyForward = runRestTicks([
   { at: NOW },

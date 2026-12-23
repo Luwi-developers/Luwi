@@ -12,6 +12,7 @@ import android.view.inputmethod.InputMethodManager
 import io.github.yuloong07star.luwi.automation.AutomationRule
 import io.github.yuloong07star.luwi.host.DshHost
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -186,34 +187,43 @@ internal object UsageLedger {
     }
 
     /** 现算一份并落盘 (设置页那行读数、排查、与 [maybeRefresh] 共用同一段) */
-    fun writeSnapshot(context: Context, now: Long) {
-        val snapshot = snapshot(context, now)
-        val payload = buildJsonObject {
-            put("v", 1)
-            put("at", now)
-            put("day", AutomationRule.dayKey(now))
-            // 没有「使用情况访问」时这一份是空的: 把"为什么空"写在数据里, 而不是让下一个读者去猜
-            put("access", snapshot.access)
-            put("today", buildJsonArray {
-                snapshot.apps.take(TOP_APPS).forEach { app ->
-                    add(buildJsonObject {
-                        put("pkg", app.pkg)
-                        put("label", app.label)
-                        put("ms", app.ms)
-                        put("game", app.game)
-                        // 2.8.1 #10: 桌面与输入法不参与"用了多久"那一笔账, 判断层照这两个标记排除
-                        put("home", app.home)
-                        put("ime", app.ime)
-                    })
-                }
-            })
-            snapshot.foreground?.let { foreground ->
-                put("foreground", buildJsonObject {
-                    put("pkg", foreground)
-                    put("since", snapshot.foregroundSince)
+    /**
+     * usage.json 整份 payload (纯函数, 判据直接构造快照验证写盘形状)
+     *
+     * 2.8.3 #3: foreground 没有前台时显式写 null, 不再省略这一格 —— 宿主据此区分
+     * "应用写的无前台快照"与"只有 today 的老数据", 不能把无前台快照误判成老数据.
+     */
+    fun payloadOf(now: Long, day: String, snapshot: Snapshot) = buildJsonObject {
+        put("v", 1)
+        put("at", now)
+        put("day", day)
+        // 没有「使用情况访问」时这一份是空的: 把"为什么空"写在数据里, 而不是让下一个读者去猜
+        put("access", snapshot.access)
+        put("today", buildJsonArray {
+            snapshot.apps.take(TOP_APPS).forEach { app ->
+                add(buildJsonObject {
+                    put("pkg", app.pkg)
+                    put("label", app.label)
+                    put("ms", app.ms)
+                    put("game", app.game)
+                    // 2.8.1 #10: 桌面与输入法不参与"用了多久"那一笔账, 判断层照这两个标记排除
+                    put("home", app.home)
+                    put("ime", app.ime)
                 })
             }
-        }
+        })
+        val foreground = snapshot.foreground
+        put("foreground", foreground?.let {
+            buildJsonObject {
+                put("pkg", it)
+                put("since", snapshot.foregroundSince)
+            }
+        } ?: JsonNull)
+    }
+
+    fun writeSnapshot(context: Context, now: Long) {
+        val snapshot = snapshot(context, now)
+        val payload = payloadOf(now, AutomationRule.dayKey(now), snapshot)
         writeAtomically(usageFile(context), payload.toString())
     }
 

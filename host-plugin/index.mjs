@@ -9395,6 +9395,13 @@ function routerRestGuardOf(decision, at) {
   }
 }
 
+/** usage.json 是不是应用写的快照 (带 foreground 格或版本/时间戳任一标记); 只有纯 today 的手写老数据不算 */
+function routerUsageSnapshotLike(usage) {
+  if (!usage || typeof usage !== 'object') return false
+  return ['foreground', 'v', 'at', 'day', 'access']
+    .some((key) => Object.prototype.hasOwnProperty.call(usage, key))
+}
+
 function routerRestCandidate(input, rules, now, interrupt) {
   const line = Math.round(Number(rules?.appMinutes))
   if (!Number.isFinite(line) || line <= 0) return null
@@ -9421,10 +9428,11 @@ function routerRestCandidate(input, rules, now, interrupt) {
   const eventOf = (key, pkg, tier, since) => ({
     day, key, pkg, tier, since: Math.max(0, Math.floor(Number(since) || 0)), at: now,
   })
-  // 只有 foreground 这一格**存在**才算应用写了当前快照: null/空 = 此刻没有前台应用, 不出 rest.
-  // 整格缺席 (老版应用 / 同包多 Activity 旧快照) 仍退回今天累计兜底, 不能让用户整天收不到提醒
-  const hasForeground = Object.prototype.hasOwnProperty.call(usage, 'foreground')
-  if (hasForeground) {
+  // 应用写的真实快照 (含 v/at/day/access 任一标记) 里没有有效 foreground = 此刻没有前台应用:
+  // 新 writer 显式写 foreground:null, 老快照可能整格缺席; 两种都不出 rest, 不当成老数据走 today 累计.
+  // 只有整份 usage 没有任何快照标记的纯 today 老数据才退回今天累计兜底.
+  const snapshotLike = routerUsageSnapshotLike(usage)
+  if (snapshotLike) {
     const fg = usage.foreground && typeof usage.foreground === 'object' ? usage.foreground : null
     const fgPkg = String(fg?.pkg ?? '')
     if (fgPkg === '') return null
@@ -9440,11 +9448,13 @@ function routerRestCandidate(input, rules, now, interrupt) {
     const since = Number(fg?.since ?? 0) || 0
     const key = routerRestEventKey(day, tier, fgPkg, since)
     // 同键命中后同段不再开口; 用户回应过 (晚于上一次提醒) 或离开后新 since 才放行.
-    // 同一应用今天已用 |today 兜底键记过账时, 恢复真实快照也认这笔账 (反向交替不重复)
+    // 同一应用今天已用 |today 兜底键记过账时, 只有 since<=guard.at 才算同一段 (反向交替不重复);
+    // guard.at 之后开始的新使用时段 since 更新, 满线后应重新触发.
     const sameTodayGuard = Boolean(guard && String(guard.key ?? '').endsWith('|today')
       && String(guard.day ?? '') === day
       && String(guard.tier ?? '') === tier
-      && String(guard.pkg ?? '') === fgPkg)
+      && String(guard.pkg ?? '') === fgPkg
+      && since <= Number(guard.at ?? 0))
     const sameEvent = Boolean(guard && (String(guard.key ?? '') === key || sameTodayGuard))
     if (sameEvent && !respondedSince) return null
     // 新增连续使用时长: 从这一段 since 起算; 用户回应过就从回应时刻重新计时
@@ -9463,7 +9473,7 @@ function routerRestCandidate(input, rules, now, interrupt) {
         ? { restEvent: eventOf(key, fgPkg, tier, since) } : {}),
     }
   }
-  // 旧版应用 / 老数据 / 旧快照没有 foreground 这一格: 退回今天累计口径, 仍然按事件键去重
+  // 只有纯 today 的老数据 (整份没有快照标记): 退回今天累计口径, 仍然按事件键去重
   const heaviest = heaviestUsageApp(today, line)
   if (!heaviest) return null
   const tier = routerRestTier(heaviest)
