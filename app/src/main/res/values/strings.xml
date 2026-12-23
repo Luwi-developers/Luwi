@@ -1306,8 +1306,8 @@
     <string name="doctor_group_copy_failed">Clipboard is unavailable. Note the QQ group number manually: %1$s</string>
     <string name="doctor_feedback_page">Feedback</string>
     <string name="doctor_open_qq_group">Open QQ group</string>
-    <string name="doctor_fallback_copied">Could not send; the full report was copied and the feedback dialog is open, ready to submit.</string>
-    <string name="doctor_fallback_not_copied">Could not send and the clipboard is unavailable; the feedback dialog is open, keep the report manually before submitting.</string>
+    <string name="doctor_fallback_copied">Could not send; the full report was copied and the feedback dialog is open, ready to submit. If it does not open, email %1$s.</string>
+    <string name="doctor_fallback_not_copied">Could not send and the clipboard is unavailable; the feedback dialog is open, keep the report manually before submitting. If it does not open, email %1$s.</string>
     <string name="boot_failed_report">Report this error</string>
 
     <!-- 2.8.1 #16: 开发板块, 两件伴侣软件由用户自己下载 -->

@@ -10,8 +10,8 @@ import java.util.Locale
  * (500 字拦得住 / 没后端时进剪贴板 / 附件存在时不走后端) 都在这里量
  *
  * **应用里没有一个令牌** (施工单 §2.8): 那条 `POST <后端>/feedback` 由"同步 / 签到"那一台一起做,
- * 应用只提交正文与几项设备读数; 后端没就绪时走本地兜底 —— **复制正文 + 打开 New Issue 页**, 并明确说
- * "已复制", 不假装发送成功
+ * 应用只提交正文与几项设备读数; 后端没就绪时走本地兜底 —— **复制正文 + 打开作者 QQ 邮箱**, 并明确说
+ * "已复制", 不假装发送成功; 兜底地址与原反馈窗口私密邮件那一档同源
  *
  * 收件的那两处都是公开信息 (仓库与 README 里就写着), 不是凭据:
  * 私密那一档走 `mailto:` 交给主人那台机器上的邮件客户端, **应用自己不碰 SMTP**
@@ -100,9 +100,6 @@ internal object Feedback {
     fun mailUrl(subject: String): String =
         "mailto:${PublicUrls.EMAIL}?subject=" + URLEncoder.encode(subject, "UTF-8").replace("+", "%20")
 
-    /** 本地兜底时给人打开的去处: 公开走当前仓库 New Issue 页, 私密走作者邮箱 mailto */
-    fun fallbackUrl(kind: Kind, subject: String): String = when (kind) {
-        Kind.ISSUE -> PublicUrls.ISSUE_NEW_PAGE
-        Kind.EMAIL -> mailUrl(subject)
-    }
+    /** 本地兜底时给人打开的去处: 公开 / 私密统一走原反馈窗口上的作者 QQ 邮箱 mailto */
+    fun fallbackUrl(subject: String): String = mailUrl(subject)
 }

@@ -91,7 +91,7 @@ internal fun DoctorDialog(
     var sending by remember { mutableStateOf(false) }
     // null = 还没报过, "" = 报成功, 其它 = 一句人话
     var outcome by remember { mutableStateOf<String?>(null) }
-    // 上报失败后的兜底现场: 完整报告是否已进剪贴板 / 给人打开的正确反馈页地址 / 打开失败原因
+    // 上报失败后的兜底现场: 完整报告是否已进剪贴板 / 打开失败原因
     var fallbackCopied by remember { mutableStateOf(false) }
     var openProblem by remember { mutableStateOf<String?>(null) }
     // 手动复制是否失败; 报告区始终可长按选字, 失败时给可执行提示而不是假报已复制
@@ -173,6 +173,7 @@ internal fun DoctorDialog(
                             } else {
                                 R.string.doctor_fallback_not_copied
                             },
+                            PublicUrls.EMAIL,
                         ),
                         style = MiuixTheme.textStyles.footnote1,
                         color = colorScheme.onSurfaceVariantSummary,

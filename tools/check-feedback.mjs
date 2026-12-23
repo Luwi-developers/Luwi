@@ -148,14 +148,14 @@ check('应用源码与测试无旧仓库全名 (迁移用片段拼出)', oldRepo
 check('宿主插件不再引用旧应用仓库', /yuloong07-star\/(?:Luwi|DSH-LW)/.test(hostPlugin), false)
 
 /* ── 2. 反馈模块与普通对话 ─────────────────────────────────────────── */
-check('Feedback 只从真值表取仓库 / issue 页 / 邮箱', [
+check('Feedback 从真值表取仓库 / 邮箱, 兜底地址统一原反馈窗 QQ 邮箱', [
   feedback.includes('const val REPO = PublicUrls.REPO_SLUG'),
   feedback.includes('const val ISSUE_PAGE = PublicUrls.ISSUE_NEW_PAGE'),
   feedback.includes('const val EMAIL = PublicUrls.EMAIL'),
   feedback.includes('mailto:${PublicUrls.EMAIL}?subject='),
-  feedback.includes('fun fallbackUrl(kind: Kind, subject: String): String'),
-  feedback.includes('Kind.ISSUE -> PublicUrls.ISSUE_NEW_PAGE'),
-  feedback.includes('Kind.EMAIL -> mailUrl(subject)'),
+  feedback.includes('fun fallbackUrl(subject: String): String = mailUrl(subject)'),
+  feedbackDialog.includes('Feedback.fallbackUrl(mailSubject)'),
+  feedbackDialog.includes('Feedback.ISSUE_PAGE') === false,
 ], [true, true, true, true, true, true, true])
 check('FeedbackSubmit 缺省端点同源 + 程序 POST + 读取时迁移', [
   submit.includes('const val DEFAULT_ENDPOINT = PublicUrls.FEEDBACK_ENDPOINT'),
@@ -215,7 +215,7 @@ check('普通反馈 MAIL 分支: 发送与失败回退共用提交快照和邮�
 check('普通反馈 ISSUE 分支: 标题 / 正文 / 失败回退共用提交快照和 issue 页', [
   issueBranch.includes('FeedbackIssue.titleOf(submittedBody, submittedApp)'),
   issueBranch.includes('FeedbackIssue.create(channel.githubToken, title, submittedDraft)'),
-  issueBranch.includes('copyAndOpen(submittedDraft, Feedback.ISSUE_PAGE)'),
+  issueBranch.includes('copyAndOpen(submittedDraft, Feedback.fallbackUrl(mailSubject))'),
   issueBranch.includes('draftText()') || issueBranch.includes('titleOf(body'),
 ], [true, true, true, false])
 check('普通反馈 POST 分支: payload 与失败回退都用提交快照与同一去向', [
@@ -224,14 +224,22 @@ check('普通反馈 POST 分支: payload 与失败回退都用提交快照与同
   postBranch.includes('contact = submittedContact,'),
   postBranch.includes('app = submittedApp,'),
   postBranch.includes('device = submittedDevice,'),
-  postBranch.includes('submittedDraft,\n                            Feedback.fallbackUrl(submittedChosen, mailSubject),'),
+  postBranch.includes('submittedDraft,\n                            Feedback.fallbackUrl(mailSubject),'),
   postBranch.includes('draftText()') || postBranch.includes('kind = chosen') || postBranch.includes('body = body'),
 ], [true, true, true, true, true, true, false])
 check('普通反馈 COPY_NO_BACKEND / COPY_WITH_ATTACHMENT 分支都配对提交快照', [
-  noBackendBranch.includes('copyAndOpen(submittedDraft, Feedback.fallbackUrl(submittedChosen, mailSubject))'),
-  attachmentBranch.includes('copyAndOpen(submittedDraft, Feedback.fallbackUrl(submittedChosen, mailSubject))'),
+  noBackendBranch.includes('copyAndOpen(submittedDraft, Feedback.fallbackUrl(mailSubject))'),
+  attachmentBranch.includes('copyAndOpen(submittedDraft, Feedback.fallbackUrl(mailSubject))'),
   noBackendBranch.includes('draftText()') || attachmentBranch.includes('draftText()'),
 ], [true, true, false])
+check('反馈地址兜底统一原反馈窗 QQ 邮箱 (未触发反馈窗口也给同一邮箱)', [
+  !feedbackDialog.includes('Feedback.ISSUE_PAGE'),
+  !feedbackDialog.includes('PublicUrls.FEEDBACK_PAGE'),
+  doctorDialog.includes('PublicUrls.EMAIL'),
+  host.includes('mailto:${PublicUrls.EMAIL}'),
+  zh.includes('未弹出时请发邮件至 %1$s'),
+  en.includes('If it does not open, email %1$s'),
+], [true, true, true, true, true, true])
 check('人类入口不把程序 POST 接口当网页打开', [
   doctorDialog.includes('PublicUrls.FEEDBACK_ENDPOINT'),
   feedbackDialog.includes('PublicUrls.FEEDBACK_ENDPOINT'),

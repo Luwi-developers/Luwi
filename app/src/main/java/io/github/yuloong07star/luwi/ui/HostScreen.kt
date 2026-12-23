@@ -2948,7 +2948,11 @@ private fun HostBootPanel(
                 ) {
                     TextButton(
                         text = stringResource(R.string.boot_feedback),
-                        onClick = { onFeedback?.invoke() },
+                        onClick = {
+                            onFeedback?.invoke() ?: openPage(context, "mailto:${PublicUrls.EMAIL}")?.let { problem ->
+                                Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
+                            }
+                        },
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(

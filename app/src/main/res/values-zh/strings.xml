@@ -1305,8 +1305,8 @@
     <string name="doctor_group_copy_failed">剪贴板不可用，请手动记下 QQ 群号：%1$s</string>
     <string name="doctor_feedback_page">意见反馈</string>
     <string name="doctor_open_qq_group">打开 QQ 群</string>
-    <string name="doctor_fallback_copied">上报失败，完整报告已复制；已打开反馈弹窗，可直接提交。</string>
-    <string name="doctor_fallback_not_copied">上报失败，剪贴板不可用；已打开反馈弹窗，请手动保留报告后提交。</string>
+    <string name="doctor_fallback_copied">上报失败，完整报告已复制；已打开反馈弹窗，可直接提交。未弹出时请发邮件至 %1$s。</string>
+    <string name="doctor_fallback_not_copied">上报失败，剪贴板不可用；已打开反馈弹窗，请手动保留报告后提交。未弹出时请发邮件至 %1$s。</string>
     <string name="boot_failed_report">自检与上报</string>
 
     <!-- 2.8.1 #16: 开发板块, 两件伴侣软件由用户自己下载 -->

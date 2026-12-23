@@ -62,7 +62,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
  * 「反馈」: 500 字 + 方式 + 一张附件 + 联系方式 (2.7.9 第 10 条)
  *
  * 缺省后端是官网反馈接口, 发不出去时走本地兜底: 正文连同设备读数
- * 复制进剪贴板, 公开那一档打开当前仓库的 New Issue 页, 私密那一档打开作者邮箱的 mailto:
+ * 复制进剪贴板, 统一打开原反馈窗口上的作者 QQ 邮箱 mailto:
  * 界面上明说「已复制」并显示可用地址, 不假装发送成功. 后端地址仍可按偏好换成自建接口
  *
  * 三条口径 (施工单 §2.8):
@@ -98,7 +98,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit, initialBody: String = 
     var note by remember { mutableStateOf<String?>(null) }
     var backend by remember { mutableStateOf<String?>(null) }
     var refused by remember { mutableStateOf<String?>(null) }
-    // 兜底时打开 / 展示的那个可用地址 (公开: 当前仓库 New Issue 页; 私密: 作者邮箱 mailto)
+    // 兜底时打开 / 展示的那个可用地址 (统一作者 QQ 邮箱 mailto)
     var fallbackUrl by remember { mutableStateOf<String?>(null) }
     // 剪贴板服务为空或抛异常时不能假报已复制: 提示手动保留正文并按下方地址提交
     var copyFailed by remember { mutableStateOf(false) }
@@ -144,7 +144,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit, initialBody: String = 
     val mailSubject = stringResource(R.string.settings_feedback_mail_subject)
     val emptyText = stringResource(R.string.settings_feedback_empty)
 
-    /** 兜底那一下: 复制完整草稿 + 打开传入的正确去处, 并把地址留在窗里 */
+    /** 兜底那一下: 复制完整草稿 + 打开作者 QQ 邮箱, 并把地址留在窗里 */
     fun copyAndOpen(text: String, target: String) {
         val didCopy = runCatching {
             val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -224,7 +224,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit, initialBody: String = 
                     } else {
                         note = sendFailed
                         backend = failure
-                        copyAndOpen(submittedDraft, Feedback.ISSUE_PAGE)
+                        copyAndOpen(submittedDraft, Feedback.fallbackUrl(mailSubject))
                     }
                 }
             }
@@ -249,7 +249,7 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit, initialBody: String = 
                         backend = failure
                         copyAndOpen(
                             submittedDraft,
-                            Feedback.fallbackUrl(submittedChosen, mailSubject),
+                            Feedback.fallbackUrl(mailSubject),
                         )
                     }
                 }
@@ -258,13 +258,13 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit, initialBody: String = 
             Feedback.Route.COPY_NO_BACKEND -> {
                 note = noBackend
                 copied = false
-                copyAndOpen(submittedDraft, Feedback.fallbackUrl(submittedChosen, mailSubject))
+                copyAndOpen(submittedDraft, Feedback.fallbackUrl(mailSubject))
             }
 
             Feedback.Route.COPY_WITH_ATTACHMENT -> {
                 note = attachNotSent
                 copied = false
-                copyAndOpen(submittedDraft, Feedback.fallbackUrl(submittedChosen, mailSubject))
+                copyAndOpen(submittedDraft, Feedback.fallbackUrl(mailSubject))
             }
         }
     }

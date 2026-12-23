@@ -217,12 +217,13 @@ class FeedbackTest {
 
     /* ── 去处 ───────────────────────────────────────────────────────────── */
 
-    /** 兜底打开的是当前官方仓库的 New Issue 页 (与更新源同一个仓库) */
+    /** 兜底统一打开原反馈窗口上的作者 QQ 邮箱 (公开 / 私密同源) */
     @Test
-    fun `兜底去仓库的 new issue 页`() {
+    fun `兜底统一走作者 QQ 邮箱`() {
         assertEquals("https://github.com/Luwi-developers/Luwi/issues/new", Feedback.ISSUE_PAGE)
-        assertEquals(PublicUrls.ISSUE_NEW_PAGE, Feedback.fallbackUrl(Feedback.Kind.ISSUE, "主题"))
-        assertTrue(Feedback.fallbackUrl(Feedback.Kind.EMAIL, "Luwi 反馈").startsWith("mailto:${PublicUrls.EMAIL}?subject="))
+        assertEquals(Feedback.mailUrl("主题"), Feedback.fallbackUrl("主题"))
+        assertEquals(Feedback.mailUrl("Luwi 反馈"), Feedback.fallbackUrl("Luwi 反馈"))
+        assertTrue(Feedback.fallbackUrl("主题").startsWith("mailto:${PublicUrls.EMAIL}?subject="))
     }
 
     /** 私密那一档: mailto 只带主题, 空格与中文都要编码 (不然各家客户端会截断) */
