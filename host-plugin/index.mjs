@@ -6298,8 +6298,42 @@ async function sayToConversation(sessionId, fields) {
 /** 一轮的回复状态 (只留当前轮, turn/start 重置) */
 const replySyncTurns = new Map()
 
-/** 判断层已开出一场主动轮, 但模型还没通过 lw_say 真正开口 —— 开口记账只在这里确认之后落 (2.8.3 P0) */
-let pendingRouterSaid = null
+/**
+ * 判断层已开出一场主动轮, 但模型还没通过 lw_say 真正开口 —— 开口记账等确认后再落 (2.8.3 P0)
+ *
+ * 并发审查: 旧实现是单槽全局变量, 两个 routerTick 或连点会互相覆盖, 后一拍把前一拍的
+ * decision/quota/restEvent 冲掉. 现在按会话 id 各存一条 pending; routerTick 串行执行,
+ * 同一会话还有 pending 时不再重复开场; confirm / discard 只消费对应会话那一条.
+ */
+const pendingRouterSaid = new Map()
+
+/** routerTick 与 routerMarkSaid 都会读写 router.json, 用同一条串行队列避免丢账 */
+let routerLedgerQueue = Promise.resolve()
+function queueRouterLedger(task) {
+  const next = routerLedgerQueue.then(task, task)
+  routerLedgerQueue = next.then(() => {}, () => {})
+  return next
+}
+
+function pendingRouterSaidOf(sessionId) {
+  const id = String(sessionId ?? '')
+  return id === '' ? null : (pendingRouterSaid.get(id) ?? null)
+}
+
+function rememberPendingRouterSaid(sessionId, entry) {
+  const id = String(sessionId ?? '')
+  if (id === '' || pendingRouterSaid.has(id)) return false
+  pendingRouterSaid.set(id, { ...entry, session: id })
+  return true
+}
+
+function takePendingRouterSaid(sessionId) {
+  const id = String(sessionId ?? '')
+  if (id === '') return null
+  const pending = pendingRouterSaid.get(id) ?? null
+  if (pending) pendingRouterSaid.delete(id)
+  return pending
+}
 
 /** 只统一换行与整段首尾空白, 内部每一行原样保留 */
 function normalizeReplyText(text) {
@@ -6510,24 +6544,25 @@ async function replyConfirmSaid(sessionId, sayText = '') {
 
 async function routerConfirmSaid(sessionId) {
   const id = String(sessionId ?? '')
-  const pending = pendingRouterSaid
-  if (!pending || id === '' || String(pending.session ?? '') !== id) return false
-  pendingRouterSaid = null
-  try {
-    await routerMarkSaid(pending.decision, pending.quota)
-    console.log(`luwi-channel: the router speech was confirmed by lw_say`
-      + ` (${String(pending.decision?.kind ?? '')}: ${String(pending.decision?.brief ?? '')})`)
-  } catch (error) {
-    console.warn(`luwi-channel: the router speech booking failed: ${error?.message ?? error}`)
-  }
-  return true
+  if (id === '') return false
+  return queueRouterLedger(async () => {
+    const pending = takePendingRouterSaid(id)
+    if (!pending) return false
+    try {
+      await routerMarkSaid(pending.decision, pending.quota)
+      console.log(`luwi-channel: the router speech was confirmed by lw_say`
+        + ` (${String(pending.decision?.kind ?? '')}: ${String(pending.decision?.brief ?? '')})`)
+    } catch (error) {
+      console.warn(`luwi-channel: the router speech booking failed: ${error?.message ?? error}`)
+    }
+    return true
+  })
 }
 
 async function routerDiscardPending(sessionId, why = '') {
   const id = String(sessionId ?? '')
-  const pending = pendingRouterSaid
-  if (!pending || id === '' || String(pending.session ?? '') !== id) return false
-  pendingRouterSaid = null
+  const pending = takePendingRouterSaid(id)
+  if (!pending) return false
   console.log(`luwi-channel: the router opening was dropped without speech (${String(pending.decision?.kind ?? '')}`
     + `${why === '' ? '' : `, ${why}`})`)
   return true
@@ -12500,6 +12535,10 @@ async function routerSampleTick(inputs, decision) {
  * 拿全量上下文换一句"歇会儿吧"
  */
 async function routerTick(ctx) {
+  return queueRouterLedger(() => routerTickOnce(ctx))
+}
+
+async function routerTickOnce(ctx) {
   const inputs = await readRouterInputs()
   if (inputs === null) return { skipped: true, why: 'this profile has no DSH_HOME' }
   // 2.8.2 T1: 真机上走新契约 —— `last` 里多出 `act` / `score` / `gate`, 面板与判据读同一份
@@ -12557,6 +12596,15 @@ async function routerTick(ctx) {
     })
     return { said: false, why: 'daily cap' }
   }
+  // 同一场还有上一拍未确认的开口待记账: 连点 / 重叠唤醒不再开第二拍把它覆盖
+  const routerToday = routerDayKey(Date.now())
+  const liveSession = proactiveRun?.day === routerToday && typeof proactiveRun?.session === 'string'
+    ? proactiveRun.session
+    : ''
+  if (liveSession !== '' && pendingRouterSaid.has(liveSession)) {
+    console.log(`luwi-channel: the router skipped this beat (speech pending for proactive ${shortSession(liveSession)})`)
+    return { said: false, why: 'router speech pending', via: 'proactive', session: liveSession }
+  }
   const opening = routerStartLine(decision, inputs.checks, inputs.checksSaid, quota)
   // **到点就是一场对话** (2026-11-28, R10): 不再开探索 —— 探索是后台工作场 (读屏 / 写摘要), 不是
   // "她来找你说话". 到点那一支只开主动场 (一天一场, 由 [startProactive] 复用), 探索仍由她自己叫
@@ -12569,11 +12617,9 @@ async function routerTick(ctx) {
   }
   // 2.8.3 P0: 这一拍只是开出一轮, 模型还没决定说不说 —— "已开口"账等 lw_say 真的写盘
   // (或 turn/end 确认本轮说过) 之后由 [routerConfirmSaid] 落; 沉默轮次不记开口次数
-  pendingRouterSaid = {
-    session: String(started?.session ?? ''),
-    decision,
-    quota,
-    at: Date.now(),
+  const sessionId = String(started?.session ?? '')
+  if (!rememberPendingRouterSaid(sessionId, { decision, quota, at: Date.now() })) {
+    console.warn(`luwi-channel: the router pending speech was not recorded (session ${shortSession(sessionId) || '-'})`)
   }
   console.log(
     `luwi-channel: the router opened a proactive turn (${decision.kind}: ${decision.brief}) ->`
