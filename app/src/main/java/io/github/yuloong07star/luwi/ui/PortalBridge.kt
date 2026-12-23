@@ -257,6 +257,8 @@ internal class PortalBridge(private val context: Context) {
                 val run = state?.optJSONObject("run")
                 put("session", run?.optString("session").orEmpty())
                 put("startedAt", run?.optLong("startedAt", 0L) ?: 0L)
+                // 2.8.3 P1: 同一天复用同一场时 startedAt 不变, 最近一次活动单独给读数
+                put("lastActivityAt", run?.optLong("lastActivityAt", 0L) ?: 0L)
                 // 最近那几场 (2.8.1 #8): 连点「唤醒一下」时, 中间那一场会被下一场从 `run` 覆盖掉 ——
                 // 页面照这一串把还没收过的逐场补进来, 于是"连点三次三条都在" (宿主最多记 8 条)
                 val recent = state?.optJSONArray("recent") ?: JSONArray()
@@ -268,7 +270,16 @@ internal class PortalBridge(private val context: Context) {
                         put(JSONObject().apply {
                             put("session", id)
                             put("startedAt", one.optLong("startedAt", 0L))
+                            put("lastActivityAt", one.optLong("lastActivityAt", 0L))
                         })
+                    }
+                })
+                // 2.8.3 P0: 宿主持久化的 talk 场清单也交给门户, 旧历史里的 backend 补行同样不上屏
+                val talkSessions = state?.optJSONArray("talkSessions") ?: JSONArray()
+                put("talkSessions", JSONArray().apply {
+                    for (index in 0 until talkSessions.length()) {
+                        val id = talkSessions.optString(index).orEmpty()
+                        if (id.isNotEmpty()) put(id)
                     }
                 })
             })

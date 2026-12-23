@@ -125,12 +125,12 @@ expect(
   '⑦ 判定没有接上 planNextRun',
 )
 expect(
-  host.includes('runStateSave(appendRecent(bumpTurns(runPlan.run), openLine))'),
-  '⑦ 复用那一支没有把这一轮记下来',
+  host.includes('runStateSave({ ...runPlan.run, day: today, session: sessionId, mode: MODE_TALK })'),
+  '⑦ 复用 / 新开两支没有把这一场记成 talk',
 )
 expect(
-  host.includes('runStateSave(appendRecent({ ...runPlan.run, day: today, session: sessionId }, openLine))'),
-  '⑦ 新开那一支没有把这一场记下来',
+  !host.slice(host.indexOf('async function startProactive(ctx, options = {})'), host.indexOf('/* ── 探索')).includes('writeOpenLine'),
+  '⑦ startProactive 不许再预写固定开场行 (2.8.3 P0)',
 )
 expect(!host.includes('requireRunPath('), '⑦ 缺 DSH_HOME 时不该抛错 (应当什么也不做)')
 

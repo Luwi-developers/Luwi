@@ -2430,7 +2430,7 @@ expect('client.js', client, 'function adoptEchoRun')
 expect('client.js', client, 'function adoptProactiveRuns')
 expect('host-plugin', hostPlugin, 'recent: proactiveRecent.slice(-PROACTIVE_RECENT_MAX)')
 expect('host-plugin', hostPlugin, 'rememberRecent(sessionId)')
-expect('host-plugin', hostPlugin, 'proactiveRecent.push(one)')
+expect('host-plugin', hostPlugin, 'proactiveRecent.push({ session, startedAt: created, lastActivityAt: startedAt, via })')
 expect('host-plugin', hostPlugin, 'Array.isArray(record?.recent) ? record.recent : []')
 expect('PortalBridge.kt', portalBridge, 'optJSONArray("recent")')
 expect('client.js', client, 'adoptProactiveRuns(run) === 0')
@@ -2503,7 +2503,7 @@ if (splitSource === '' || itemSource === '') {
   } else {
     failures.push(`outItemsOf 拆错了: ${broken.join(' / ')}`)
   }
-  expect('client.js', client, 'var parts = outItemsOf(line)')
+  expect('client.js', client, 'var parts = outItemsOf(line, talkNow)')
 }
 
 // ── 十九、探索面板真的显示盘上那几份 (2.8.1 #12) ───────────────────────────────
@@ -2594,8 +2594,9 @@ const retiredWakeSymbols = [
 ]
 const stillPresent = retiredWakeSymbols.filter((one) => hostPlugin.includes(one))
 expectSame('host-plugin: 手动唤醒专用常量与函数全部删除', stillPresent, [])
-expectSame('host-plugin: 自动主动对话仍把 topicSource 写进 lw/out',
-  hostPlugin.includes("...(openTopic === '' ? {} : { topicSource: openTopic })"), true)
+// 2.8.3 P0-2: 主动对话不再预写固定开场行 / topicSource, 只保留旧数据的解析兼容
+expectSame('host-plugin: 主动对话不再预写固定开场行',
+  hostPlugin.includes('writeOpenLine') || hostPlugin.includes("...(openTopic === '' ? {} : { topicSource: openTopic })"), false)
 expect('client.js', client, 'item.meta = { topicSource: topicSource }')
 expect('client.js', client, "row.setAttribute('data-topic', item.meta.topicSource)")
 expectSame('client.js: outItemOf 读 topicSource', client.includes("typeof line.topicSource === 'string'"), true)
@@ -5339,6 +5340,82 @@ expect('回顾: 发送前问宿主一句 (新开一场才有)', client, "'?fresh
 expect('回顾: 拿到就追加在原话之后 (单独一个 text 块)', client, "if (recall !== '') blocks.push({ type: 'text', text: recall })")
 expect('回顾: 气泡按记号剥 (user 节点那一支)', client, 'splitAttach(stripTurnNote(stripRecall(textOf(node.content))))')
 expect('回顾: 电脑那一场不问 (手机上的私话不跟过去)', client, 'if (zoneRow && inPeerWorkspaces(zoneRow.cwd)) return Promise.resolve(\'\')')
+
+// ── 2.8.3 P0: 门户展示防御 (talk 场 backend 补行 / 内部开场行不上屏) ────────────
+//
+// 宿主已经不给 talk 场的沉默轮补行; 门户这一层再拦旧数据与遗漏路径:
+//   · talk 场的 origin:'backend' 补行、任何场的 origin:'internal' 开场行都不画成气泡
+//   · 普通对话的 origin:'backend' 补行照旧显示 (无 lw_say 补行兜底不回归)
+//   · 主动场 echo 只显示 lw_say 说过的行; talk 场不画 peerRows / "只在后台说了话" note
+{
+  const defenseItemSrc = takeFunction('outItemOf')
+  const defenseItemsSrc = takeFunction('outItemsOf')
+  const defenseEchoSrc = takeFunction('echoItemOf')
+  const defenseHiddenSrc = takeFunction('isHiddenOutLine')
+  if (defenseItemSrc === '' || defenseItemsSrc === '' || defenseEchoSrc === '' || defenseHiddenSrc === '') {
+    failures.push('client.js: 抽不出 outItemOf / outItemsOf / echoItemOf / isHiddenOutLine')
+  } else {
+    const dOutItemOf = new Function(`${defenseItemSrc}\nreturn outItemOf`)()
+    const dOutItemsOf = new Function('outItemOf', `${defenseItemsSrc}\nreturn outItemsOf`)(dOutItemOf)
+    const dEchoItemOf = new Function('outItemOf', 'ECHO_SEQ_BASE',
+      `${defenseEchoSrc}\nreturn echoItemOf`)(dOutItemOf, 1000000)
+    const dIsHidden = new Function(`${defenseHiddenSrc}\nreturn isHiddenOutLine`)()
+    const internalLine = { seq: 1, at: 10, kind: 'text', text: '内部开场', origin: 'internal' }
+    const backendLine = { seq: 2, at: 20, kind: 'text', text: '后台补行', origin: 'backend' }
+    const sayLine = { seq: 3, at: 30, kind: 'text', text: '她真的说了', origin: 'say' }
+    const cases = [
+      ['内部开场行任何场都不上屏', dOutItemOf(internalLine, false) === null && dOutItemOf(internalLine, true) === null],
+      ['talk 场 origin:backend 补行不进 outItemOf', dOutItemOf(backendLine, true) === null
+        && dOutItemOf(backendLine, { talk: true }) === null],
+      ['普通对话 origin:backend 补行照旧显示', (() => {
+        const one = dOutItemOf(backendLine, false)
+        return Boolean(one && one.text === '后台补行')
+      })()],
+      ['talk 场 lw_say 行照常显示', (() => {
+        const one = dOutItemOf(sayLine, true)
+        return Boolean(one && one.text === '她真的说了')
+      })()],
+      ['outItemsOf: talk 场 backend 补行拆出 0 项', dOutItemsOf(backendLine, true).length === 0],
+      ['outItemsOf: 普通对话 backend 补行拆出 1 项', dOutItemsOf(backendLine, false).length === 1],
+      ['outItemsOf: 内部开场行拆出 0 项', dOutItemsOf(internalLine, false).length === 0],
+      ['echoItemOf: 主动场 backend / internal 为 null, lw_say 行显示', dEchoItemOf('s1', backendLine) === null
+        && dEchoItemOf('s1', internalLine) === null
+        && (() => {
+          const one = dEchoItemOf('s1', sayLine)
+          return Boolean(one && one.text === '她真的说了' && one.echo === true)
+        })()],
+      ['isHiddenOutLine: internal 恒藏, backend 仅 talk 藏', [
+        dIsHidden(internalLine, false), dIsHidden(internalLine, true),
+        dIsHidden(backendLine, false), dIsHidden(backendLine, true),
+        dIsHidden(sayLine, true),
+      ].join(',') === 'true,true,false,true,false'],
+    ]
+    const wrong = cases.filter(([, ok]) => ok !== true).map(([label]) => label)
+    if (wrong.length === 0) {
+      notes.push('ok   2.8.3 展示防御: talk 场 backend 补行与内部开场行不上屏, lw_say 行与普通对话兜底照常')
+    } else {
+      failures.push(`2.8.3 展示防御: ${wrong.join(' / ')}`)
+    }
+  }
+  const defenseWiring = [
+    ['门户记住 talk 场 (run / recent / talkSessions + localStorage)', client.includes('rememberTalkSessions(status && status.proactive)')
+      && client.includes('TALK_SESSIONS_KEY') && client.includes('Array.isArray(proactive.talkSessions)')],
+    ['loadOut 对 talk 场过滤 backend/internal 行', /if \(talkNow && isInternalOutLine\(rawLines\[i\]\)\) continue/.test(client)
+      && /if \(talkTail && isInternalOutLine\(one\)\) continue/.test(client)],
+    ['renderFlow 画行前用 isHiddenOutLine 过滤并带 talk 标记拆项', client.includes('if (isHiddenOutLine(line, talkNow)) continue')
+      && client.includes('var parts = outItemsOf(line, talkNow)')],
+    ['talk 场不补 peerRows 兜底', client.includes('if (peerRows.length > 0 && !isTalkSession(sessionId))')],
+    ['talk 场不画「这一轮只在后台说了话」note', client.includes('if (outState === \'ready\' && !phaseThinking() && repliedOwner >= 0 && !isTalkSession(sessionId))')],
+    ['PortalBridge 透传 talkSessions 供旧历史过滤', portalBridge.includes('optJSONArray("talkSessions")')
+      && portalBridge.includes('put("talkSessions", JSONArray().apply {')],
+  ]
+  const missingDefense = defenseWiring.filter(([, ok]) => ok !== true).map(([label]) => label)
+  if (missingDefense.length === 0) {
+    notes.push('ok   2.8.3 展示防御接线: talk 场识别 / 行过滤 / 不补 peerRows / 不画沉默 note')
+  } else {
+    failures.push(`2.8.3 展示防御接线缺了: ${missingDefense.join(' / ')}`)
+  }
+}
 
 // ── 读数 ──────────────────────────────────────────────────────────────────────
 
