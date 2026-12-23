@@ -44,7 +44,7 @@
 | 普通反馈 POST 失败 / 带附件 / 无后端 | - | 提交时快照正文 / 方式 / 联系方式 / 附件并生成同一份草稿, 在途锁住表单; 失败时 runCatching 复制这份快照, 剪贴板异常不崩溃并提示保留正文按地址提交 | 公开: 当前仓库 `issues/new`; 私密: 作者邮箱 `mailto:`; 去向也按同一份提交快照选, 窗内显示可用地址 |
 | 本机 issue / 邮件投递失败 | - | 完整草稿与服务器原话 | 公开: `issues/new`; 私密: `mailto:` |
 
-启动失败页与开屏停摆面板都是原生 Compose (`HostBootPanel` + `DoctorDialog`), 不打开网页、不依赖门户或已启动的宿主; `Doctor.collect` 只读本机状态, WebView 版本通过系统 WebView provider 读取. `bootLogExpanded` / `bootReportOpen` 与 `lastPageIncident` 提升在 `HostScreen`: 页面阶段回到 `DOWN` / `UP` 或 `HostBootPanel` 淡入后卸载时, 已打开的报告框继续用最后一次非空 `incident`, 失败四行不会退化成普通自检. 群号复制失败单独提示可手动记下群号, 不复用需要长按报告的指引.
+启动失败页与开屏停摆面板都是原生 Compose (`HostBootPanel` + `DoctorDialog`), 不打开网页、不依赖门户或已启动的宿主; `Doctor.collect` 只读本机状态, WebView 版本通过系统 WebView provider 读取. `bootLogExpanded` / `bootReportOpen`、`lastPageIncident`、`lastHostIncident` 与 `pageIncidentLive` 提升在 `HostScreen`, `DoctorDialog` 只有一个稳定调用点: 页面阶段回到 `DOWN` / `UP`、`HostBootPanel` 卸载, 或宿主 `Failed -> Starting -> Failed` 重试过渡时, 报告框继续挂载并保留结果 / 回退地址状态, 失败四行不会退化成普通自检; 宿主恢复为健康 Running 且没有页面失败时才清 `bootReportOpen` 与旧宿主现场. 自检内容区整框可滚且限高, 上报结果 / 回退地址 / 剪贴板失败提示排在最上面, 报告区限高 220dp. 普通反馈剪贴板异常时底部同样只留关闭, 防止重复提交. 群号复制失败单独提示可手动记下群号, 不复用需要长按报告的指引.
 
 脱敏 (`FailureDiagnostics.sanitizeReason`) 覆盖: URL userinfo、查询串里的 token / key / secret / password / code / state / ls、Bearer 凭据、`sk-*` / `github_pat_*` / `ghp_*` 等令牌、本机绝对路径; 折叠空白并限制 240 字符. 宿主 `Running` URL 的 token 先经 `HostStatus.toString()` 打码.
 

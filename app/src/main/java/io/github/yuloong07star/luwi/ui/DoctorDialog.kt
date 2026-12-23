@@ -64,8 +64,11 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
-/** 报告区的最高高度: 再长就在框里滚, 不把对话框撑到屏幕外 */
-private val ReportMaxHeight = 340.dp
+/** 报告区的最高高度: 整个对话框还能在外层滚动, 这里再限高给结果区与按钮留出可见空间 */
+private val ReportMaxHeight = 220.dp
+
+/** 整个自检内容区的最高高度: 小屏或结果文案较长时整框可滚, 不把结果和地址裁出屏外 */
+private val DoctorContentMaxHeight = 560.dp
 
 /**
  * 自检与上报对话框
@@ -142,7 +145,59 @@ internal fun DoctorDialog(
         defaultWindowInsetsPadding = false,
         onDismissRequest = onDismissRequest,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = DoctorContentMaxHeight)
+                .overScrollVertical()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            // 上报结果 / 回退地址 / 剪贴板失败提示放在最上面: 结果一出现就能看到, 不跟长报告和按钮抢屏高
+            outcome?.let { message ->
+                Text(
+                    text = if (message.isEmpty()) {
+                        stringResource(R.string.doctor_send_ok)
+                    } else {
+                        stringResource(R.string.doctor_send_failed, message)
+                    },
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = if (message.isEmpty()) colorScheme.onSurfaceVariantSummary else colorScheme.error,
+                )
+                if (message.isNotEmpty()) {
+                    fallbackUrl?.let { url ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(
+                                if (fallbackCopied) {
+                                    R.string.doctor_fallback_copied
+                                } else {
+                                    R.string.doctor_fallback_not_copied
+                                },
+                                url,
+                            ),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            if (copyFailed) {
+                Text(
+                    text = stringResource(R.string.doctor_copy_failed),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colorScheme.error,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            openProblem?.let { problem ->
+                Text(
+                    text = problem,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colorScheme.error,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -246,51 +301,6 @@ internal fun DoctorDialog(
                 }
             }
 
-            outcome?.let { message ->
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (message.isEmpty()) {
-                        stringResource(R.string.doctor_send_ok)
-                    } else {
-                        stringResource(R.string.doctor_send_failed, message)
-                    },
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = if (message.isEmpty()) colorScheme.onSurfaceVariantSummary else colorScheme.error,
-                )
-                if (message.isNotEmpty()) {
-                    fallbackUrl?.let { url ->
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(
-                                if (fallbackCopied) {
-                                    R.string.doctor_fallback_copied
-                                } else {
-                                    R.string.doctor_fallback_not_copied
-                                },
-                                url,
-                            ),
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = colorScheme.onSurfaceVariantSummary,
-                        )
-                    }
-                }
-            }
-            if (copyFailed) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.doctor_copy_failed),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = colorScheme.error,
-                )
-            }
-            openProblem?.let { problem ->
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = problem,
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = colorScheme.error,
-                )
-            }
         }
     }
 

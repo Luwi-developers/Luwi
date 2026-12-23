@@ -412,8 +412,8 @@ internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
                     )
                 }
             }
-            // 底下那一排: 还没交是"取消 / 提交", 兜底之后只剩"关闭" —— 再点一次只会多开一条
-            if (copied) {
+            // 底下那一排: 还没交是"取消 / 提交", 兜底之后只剩"关闭" (含剪贴板异常, 避免重复提交/反复开页)
+            if (copied || copyFailed) {
                 TextButton(
                     text = stringResource(R.string.settings_close),
                     onClick = onDismissRequest,

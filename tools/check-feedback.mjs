@@ -178,9 +178,10 @@ check('普通反馈兜底复制完整草稿 / 剪贴板异常不崩溃 / 显示�
   feedbackDialog.includes('refused = openPage(context, target)'),
   feedbackDialog.includes('R.string.settings_feedback_copy_failed'),
   feedbackDialog.includes('R.string.settings_feedback_fallback_url'),
+  feedbackDialog.includes('if (copied || copyFailed) {'),
   feedbackDialog.includes('PublicUrls.GROUP_QQ'),
   feedbackDialog.includes('PublicUrls.GROUP_FEISHU'),
-], [true, true, true, true, true, true, true, true, true])
+], [true, true, true, true, true, true, true, true, true, true])
 check('普通反馈提交时快照草稿 / 方式 / 去处, 慢请求不被切 Tab 或改文本错配', [
   feedbackDialog.includes('val submittedKind = kind'),
   feedbackDialog.includes('val submittedBody = body'),
@@ -276,6 +277,15 @@ check('自检对话框接收 incident 并展示可手动选字的完整报告', 
   doctorDialog.includes('fun copyReport(): Boolean = runCatching {'),
   doctorDialog.includes('R.string.doctor_copy_failed'),
 ], [true, true, true, true, true, true, true, true])
+check('自检结果与回退地址放在最上面, 整框可滚且报告区限高防裁切', [
+  doctorDialog.includes('private val ReportMaxHeight = 220.dp'),
+  doctorDialog.includes('private val DoctorContentMaxHeight = 560.dp'),
+  doctorDialog.includes('.heightIn(max = DoctorContentMaxHeight)\n                .overScrollVertical()\n                .verticalScroll(rememberScrollState())'),
+  doctorDialog.indexOf('outcome?.let { message ->') < doctorDialog.indexOf('.heightIn(max = ReportMaxHeight)'),
+  doctorDialog.indexOf('if (copyFailed)') < doctorDialog.indexOf('.heightIn(max = ReportMaxHeight)'),
+  doctorDialog.indexOf('openProblem?.let { problem ->') < doctorDialog.indexOf('.heightIn(max = ReportMaxHeight)'),
+  doctorDialog.includes('R.string.doctor_fallback_not_copied'),
+], [true, true, true, true, true, true, true])
 check('群号复制失败提示可手动记下群号, 不复用报告长按指引', [
   doctorDialog.includes('R.string.doctor_group_copy_failed, PublicUrls.QQ_GROUP'),
   en.includes('Note the QQ group number manually: %1$s'),
@@ -302,7 +312,7 @@ check('开屏失败面板记录页面故障原因并传阶段标记', [
 ], [true, true, true, true, true, true, true])
 check('原生启动失败页带阶段 / WebView / 宿主状态, 不依赖 WebView', [
   host.includes('private fun rememberFailureIncident('),
-  host.includes('stage = (status as? HostStatus.Failed)?.let { FailureStage.HOST_START }'),
+  host.includes('stage = (hostStatus as? HostStatus.Failed)?.let { FailureStage.HOST_START }'),
   host.includes('FailureIncident.of('),
   host.includes('webViewLabel = info?.label.orEmpty()'),
   host.includes('rawHost = DshHost.status.toString()'),
@@ -320,17 +330,27 @@ const bootPanelBody = host.slice(
   host.indexOf('private fun HostBootPanel('),
   host.indexOf('private fun rememberFailureIncident('),
 )
-check('失败状态 / 最后一次非空现场提升到 HostScreen, 阶段回退与面板卸载不丢报告和四行', [
+check('失败状态与最后非空现场提升到 HostScreen, 单一稳定调用点在状态过渡中保持报告框挂载', [
   host.includes('var bootLogExpanded by remember { mutableStateOf(false) }'),
   host.includes('var bootReportOpen by remember { mutableStateOf(false) }'),
   host.includes('var lastPageIncident by remember { mutableStateOf<FailureIncident?>(null) }'),
+  host.includes('var lastHostIncident by remember { mutableStateOf<FailureIncident?>(null) }'),
+  host.includes('var pageIncidentLive by remember { mutableStateOf<FailureIncident?>(null) }'),
+  host.includes('val hostStatus = DshHost.status'),
+  host.includes('val hostIncidentLive = rememberFailureIncident('),
+  host.includes('if (hostIncidentLive != null) lastHostIncident = hostIncidentLive'),
+  host.includes('val activeIncident = if (hostStatus is HostStatus.Running) {\n        pageIncidentLive ?: lastHostIncident ?: lastPageIncident\n    } else {\n        hostIncidentLive ?: lastHostIncident ?: lastPageIncident\n    }'),
+  host.includes('pageIncidentLive = liveIncident'),
   host.includes('if (liveIncident != null) {\n                                lastPageIncident = liveIncident\n                            } else if (pageUp && !bootReportOpen) {'),
-  host.includes('lastPageIncident = null'),
-  host.includes('val panelIncident = liveIncident ?: lastPageIncident'),
-  host.includes('if (bootReportOpen && panelIncident != null) {\n                            DoctorDialog(\n                                onDismissRequest = { bootReportOpen = false },\n                                incident = panelIncident,\n                            )\n                        }'),
-  host.includes('if (bootReportOpen && hostIncident != null) {\n                            DoctorDialog(\n                                onDismissRequest = { bootReportOpen = false },\n                                incident = hostIncident,\n                            )\n                        }'),
+  host.includes('LaunchedEffect(hostStatus, pageIncidentLive, activeIncident?.stage)'),
+  host.includes('if (hostStatus is HostStatus.Running && pageIncidentLive == null)'),
+  host.includes('if (bootReportOpen && activeIncident?.stage == FailureStage.HOST_START) {\n                bootReportOpen = false\n            }'),
+  host.includes('lastHostIncident = null'),
+  host.includes('if (bootReportOpen && activeIncident != null) {\n                    DoctorDialog(\n                        onDismissRequest = { bootReportOpen = false },\n                        incident = activeIncident,\n                    )\n                }'),
+  (host.match(/incident = activeIncident/g) ?? []).length,
+  host.includes('if (bootReportOpen && panelIncident != null)') || host.includes('if (bootReportOpen && hostIncident != null)'),
   bootPanelBody.includes('remember(failure') || bootPanelBody.includes('DoctorDialog(') || bootPanelBody.includes('FailureIncident.of('),
-], [true, true, true, true, true, true, true, true, false])
+], [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, 1, false, false])
 check('启动失败页的按钮指向正确目标并共享提升后的 incident', [
   host.includes('R.string.boot_retry'),
   host.includes('R.string.boot_copy_diag'),
@@ -339,8 +359,8 @@ check('启动失败页的按钮指向正确目标并共享提升后的 incident'
   host.includes('R.string.boot_group'),
   host.includes('openPage(context, PublicUrls.FEEDBACK_PAGE)'),
   host.includes('openPage(context, PublicUrls.GROUP_QQ)'),
-  host.includes('incident = panelIncident'),
-  host.includes('incident = hostIncident'),
+  host.includes('incident = activeIncident'),
+  host.includes('incident = hostIncidentLive'),
   bootPanelBody.includes('onClick = onReportOpen'),
   bootPanelBody.includes('onCollapse = { onExpandedChange(false) }'),
   bootPanelBody.includes('onExpandedChange(true)'),

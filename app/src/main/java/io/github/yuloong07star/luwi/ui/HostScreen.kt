@@ -267,9 +267,37 @@ fun HostScreen(modifier: Modifier = Modifier) {
     var bootLogExpanded by remember { mutableStateOf(false) }
     var bootReportOpen by remember { mutableStateOf(false) }
     var lastPageIncident by remember { mutableStateOf<FailureIncident?>(null) }
+    // 宿主启动失败 -> Starting/Installing 过渡 -> 再失败期间也要留住最后现场, 不能卸载报告框
+    var lastHostIncident by remember { mutableStateOf<FailureIncident?>(null) }
+    // Running 分支里的当前页面失败现场镜像到这一层, 供稳定的对话框调用点读取
+    var pageIncidentLive by remember { mutableStateOf<FailureIncident?>(null) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val hostStatus = DshHost.status
+    val hostIncidentLive = rememberFailureIncident(
+        context = context,
+        stage = (hostStatus as? HostStatus.Failed)?.let { FailureStage.HOST_START },
+        rawReason = (hostStatus as? HostStatus.Failed)?.reason.orEmpty(),
+        fallbackReason = "",
+    )
+    LaunchedEffect(hostIncidentLive) {
+        if (hostIncidentLive != null) lastHostIncident = hostIncidentLive
+    }
+    val activeIncident = if (hostStatus is HostStatus.Running) {
+        pageIncidentLive ?: lastHostIncident ?: lastPageIncident
+    } else {
+        hostIncidentLive ?: lastHostIncident ?: lastPageIncident
+    }
+    // 宿主重试成功并回到健康 Running 后才收掉旧的启动失败报告框; 页面失败/自动重试过渡期间不因 incident 暂空而关框
+    LaunchedEffect(hostStatus, pageIncidentLive, activeIncident?.stage) {
+        if (hostStatus is HostStatus.Running && pageIncidentLive == null) {
+            if (bootReportOpen && activeIncident?.stage == FailureStage.HOST_START) {
+                bootReportOpen = false
+            }
+            lastHostIncident = null
+        }
+    }
     // 前台「开发」面板里那两件要人动手的: 起名字 / 选一份 zip (2026-11-17)
     val devImport = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -422,7 +450,7 @@ fun HostScreen(modifier: Modifier = Modifier) {
         ) {
             Column(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
                 // 画面空着就是空着, 页面上不留一行字 - 有没有屏、选中哪一块, ⋮ 菜单里都写着
-                when (val status = DshHost.status) {
+                when (val status = hostStatus) {
                     is HostStatus.Running -> {
                         // host 一就绪 WebView 就挂上, 而它把八百多 KB 的前端跑起来还要一两秒 —— 那一段
                         // 原来是纯白屏。开屏那块**不能盖在 WebView 上面** (它是同一个窗口里的子 View,
@@ -452,6 +480,7 @@ fun HostScreen(modifier: Modifier = Modifier) {
                             fallbackReason = pageFallbackReason,
                         )
                         LaunchedEffect(liveIncident, pageUp, bootReportOpen) {
+                            pageIncidentLive = liveIncident
                             if (liveIncident != null) {
                                 lastPageIncident = liveIncident
                             } else if (pageUp && !bootReportOpen) {
@@ -520,13 +549,6 @@ fun HostScreen(modifier: Modifier = Modifier) {
                                 )
                             }
                         }
-                        // 报告框挂在 Running 分支这一层, 不跟 HostBootPanel 的显隐/卸载走
-                        if (bootReportOpen && panelIncident != null) {
-                            DoctorDialog(
-                                onDismissRequest = { bootReportOpen = false },
-                                incident = panelIncident,
-                            )
-                        }
                     }
                     else -> {
                         // host 起不来时加载界面就到头了: 首启引导该出来了, 它里面那张体检表正是修这一步的地方
@@ -534,27 +556,23 @@ fun HostScreen(modifier: Modifier = Modifier) {
                         LaunchedEffect(status) {
                             if (status is HostStatus.Failed) GettingStarted.settle()
                         }
-                        val hostIncident = rememberFailureIncident(
-                            context = context,
-                            stage = (status as? HostStatus.Failed)?.let { FailureStage.HOST_START },
-                            rawReason = (status as? HostStatus.Failed)?.reason.orEmpty(),
-                            fallbackReason = "",
-                        )
                         HostBootPanel(
                             status = status,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            incident = hostIncident,
+                            incident = hostIncidentLive,
                             expanded = bootLogExpanded,
                             onExpandedChange = { bootLogExpanded = it },
                             onReportOpen = { bootReportOpen = true },
                         )
-                        if (bootReportOpen && hostIncident != null) {
-                            DoctorDialog(
-                                onDismissRequest = { bootReportOpen = false },
-                                incident = hostIncident,
-                            )
-                        }
                     }
+                }
+                // 唯一稳定的报告框调用点: 不随 HostBootPanel 显隐/卸载, 也不随 Failed -> Starting -> Failed 的状态分支换位置;
+                // 只有 activeIncident 非空且用户没关闭时才挂, 过渡期间用 lastHostIncident/lastPageIncident 保持挂载与内部结果状态
+                if (bootReportOpen && activeIncident != null) {
+                    DoctorDialog(
+                        onDismissRequest = { bootReportOpen = false },
+                        incident = activeIncident,
+                    )
                 }
             }
             // 小窗直接挂在 Scaffold 的内容里, **中间不留任何一层容器**: 拖动范围就是这一层按 inset
