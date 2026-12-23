@@ -93,10 +93,11 @@ internal fun DoctorDialog(
     var outcome by remember { mutableStateOf<String?>(null) }
     // 上报失败后的兜底现场: 完整报告是否已进剪贴板 / 给人打开的正确反馈页地址 / 打开失败原因
     var fallbackCopied by remember { mutableStateOf(false) }
-    var fallbackUrl by remember { mutableStateOf<String?>(null) }
     var openProblem by remember { mutableStateOf<String?>(null) }
     // 手动复制是否失败; 报告区始终可长按选字, 失败时给可执行提示而不是假报已复制
     var copyFailed by remember { mutableStateOf(false) }
+    // 上报失败或点「意见反馈」: 弹应用内反馈弹窗并预填自检报告，不再跳浏览器
+    var feedbackSeed by remember { mutableStateOf<String?>(null) }
 
     val text = remember(report) {
         report.toText(
@@ -164,21 +165,18 @@ internal fun DoctorDialog(
                     color = if (message.isEmpty()) colorScheme.onSurfaceVariantSummary else colorScheme.error,
                 )
                 if (message.isNotEmpty()) {
-                    fallbackUrl?.let { url ->
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(
-                                if (fallbackCopied) {
-                                    R.string.doctor_fallback_copied
-                                } else {
-                                    R.string.doctor_fallback_not_copied
-                                },
-                                url,
-                            ),
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = colorScheme.onSurfaceVariantSummary,
-                        )
-                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(
+                            if (fallbackCopied) {
+                                R.string.doctor_fallback_copied
+                            } else {
+                                R.string.doctor_fallback_not_copied
+                            },
+                        ),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = colorScheme.onSurfaceVariantSummary,
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -266,7 +264,6 @@ internal fun DoctorDialog(
                     haptic.contextClick()
                     outcome = null
                     fallbackCopied = false
-                    fallbackUrl = null
                     openProblem = null
                     copyFailed = false
                     report = Doctor.collect(context, incident)
@@ -293,7 +290,7 @@ internal fun DoctorDialog(
             ) {
                 MiniAction(stringResource(R.string.doctor_feedback_page)) {
                     haptic.contextClick()
-                    openProblem = openPage(context, PublicUrls.FEEDBACK_PAGE)
+                    feedbackSeed = text
                 }
                 MiniAction(stringResource(R.string.doctor_open_qq_group)) {
                     haptic.contextClick()
@@ -345,17 +342,15 @@ internal fun DoctorDialog(
                                 if (error == null) {
                                     outcome = ""
                                     fallbackCopied = false
-                                    fallbackUrl = null
                                     openProblem = null
                                     copyFailed = false
                                 } else {
-                                    // 断网 / 接口报错: 先把完整报告放进剪贴板, 再打开官网的人类反馈页
+                                    // 断网 / 接口报错: 完整报告进剪贴板，并弹应用内反馈弹窗（预填报告）
                                     val copied = copyReport()
                                     outcome = error
                                     fallbackCopied = copied
                                     copyFailed = !copied
-                                    fallbackUrl = PublicUrls.FEEDBACK_PAGE
-                                    openProblem = openPage(context, PublicUrls.FEEDBACK_PAGE)
+                                    feedbackSeed = text
                                 }
                                 sending = false
                             }
@@ -366,6 +361,13 @@ internal fun DoctorDialog(
                 }
             }
         }
+    }
+
+    feedbackSeed?.let { seed ->
+        FeedbackDialog(
+            onDismissRequest = { feedbackSeed = null },
+            initialBody = seed,
+        )
     }
 }
 

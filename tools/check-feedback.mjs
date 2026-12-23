@@ -6,7 +6,7 @@
  * 钉住五件事:
  * 1. PublicUrls.kt 是应用里唯一的公开地址真值表, 页面与程序接口分开
  * 2. 代码 / 界面文案里没有旧仓库、旧域名、错误路径残留, 官方地址字面量只在真值表
- * 3. 启动失败 / 开屏停摆都走原生自检与完整诊断, 失败上报会复制完整报告并打开 report.html
+ * 3. 启动失败 / 开屏停摆都走原生自检与完整诊断, 失败上报会复制完整报告并弹应用内反馈弹窗
  * 4. 普通反馈的公开 / 私密兜底、二维码目标、进群入口都与真值表同源
  * 5. 升级迁移只清旧默认值, 保留用户自定义地址
  */
@@ -271,7 +271,7 @@ check('自检对话框接收 incident 并展示可手动选字的完整报告', 
   doctorDialog.includes('incident: FailureIncident? = null'),
   doctorDialog.includes('remember(incident) { mutableStateOf(Doctor.collect(context, incident)) }'),
   doctorDialog.includes('PublicUrls.QQ_GROUP'),
-  doctorDialog.includes('PublicUrls.FEEDBACK_PAGE'),
+  doctorDialog.includes('FeedbackDialog('),
   doctorDialog.includes('PublicUrls.GROUP_QQ'),
   doctorDialog.includes('SelectionContainer {'),
   doctorDialog.includes('fun copyReport(): Boolean = runCatching {'),
@@ -291,16 +291,20 @@ check('群号复制失败提示可手动记下群号, 不复用报告长按指�
   en.includes('Note the QQ group number manually: %1$s'),
   zh.includes('请手动记下 QQ 群号：%1$s'),
 ], [true, true, true])
-check('自检上报失败: 复制完整报告 + 打开正确反馈页 + 地址可见 + 不假装成功', [
+check('自检上报失败: 复制完整报告 + 弹应用内反馈弹窗并预填报告 + 不跳浏览器', [
   doctorDialog.includes('clipboard?.setPrimaryClip(ClipData.newPlainText("Luwi doctor", text))'),
-  doctorDialog.includes('fallbackUrl = PublicUrls.FEEDBACK_PAGE'),
-  doctorDialog.includes('openProblem = openPage(context, PublicUrls.FEEDBACK_PAGE)'),
+  doctorDialog.includes('feedbackSeed = text'),
+  doctorDialog.includes('FeedbackDialog('),
+  doctorDialog.includes('initialBody = seed'),
+  doctorDialog.includes('onDismissRequest = { feedbackSeed = null }'),
   doctorDialog.includes('R.string.doctor_fallback_copied'),
   doctorDialog.includes('R.string.doctor_fallback_not_copied'),
   doctorDialog.includes('outcome = error'),
   doctorDialog.includes('outcome = ""'),
   doctorDialog.includes('copyFailed = !copied'),
-], [true, true, true, true, true, true, true, true])
+  doctorDialog.includes('openPage(context, PublicUrls.FEEDBACK_PAGE)') === false,
+  doctorDialog.includes('fallbackUrl = PublicUrls.FEEDBACK_PAGE') === false,
+], [true, true, true, true, true, true, true, true, true, true, true, true])
 check('开屏失败面板记录页面故障原因并传阶段标记', [
   host.includes('onProblem = { pageReason = it }'),
   host.includes('onProblem: (String) -> Unit = {}'),
@@ -357,7 +361,7 @@ check('启动失败页的按钮指向正确目标并共享提升后的 incident'
   host.includes('R.string.boot_failed_report'),
   host.includes('R.string.boot_feedback'),
   host.includes('R.string.boot_group'),
-  host.includes('openPage(context, PublicUrls.FEEDBACK_PAGE)'),
+  host.includes('onFeedback?.invoke()'),
   host.includes('openPage(context, PublicUrls.GROUP_QQ)'),
   host.includes('incident = activeIncident'),
   host.includes('incident = hostIncidentLive'),

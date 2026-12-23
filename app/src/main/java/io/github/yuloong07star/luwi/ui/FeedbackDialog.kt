@@ -75,14 +75,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
  * 画哪一个, 同一刻只开一个)
  */
 @Composable
-internal fun FeedbackDialog(onDismissRequest: () -> Unit) {
+internal fun FeedbackDialog(onDismissRequest: () -> Unit, initialBody: String = "") {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     // 表单那几项: 正文 / 方式 / 联系方式转屏要兜住; 附件只记名字与大小 (这一版不读字节, 于是也
     // 不接持久 URI 权限 —— 那份授权一直留着却没人用, 是一件看不见的债)
-    var body by rememberSaveable { mutableStateOf("") }
+    var body by rememberSaveable { mutableStateOf(Feedback.clamp(initialBody)) }
     var kind by rememberSaveable { mutableIntStateOf(0) }
     var contact by rememberSaveable { mutableStateOf("") }
     var attachment by remember { mutableStateOf<Feedback.Attachment?>(null) }

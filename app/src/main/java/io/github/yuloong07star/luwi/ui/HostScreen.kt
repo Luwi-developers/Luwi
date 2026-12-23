@@ -539,6 +539,7 @@ fun HostScreen(modifier: Modifier = Modifier) {
                                     expanded = bootLogExpanded,
                                     onExpandedChange = { bootLogExpanded = it },
                                     onReportOpen = { bootReportOpen = true },
+                                    onFeedback = { feedbackOpen = true },
                                     // 自动退避途中 (`DOWN`) 不需要人管, 不给按钮
                                     onRetry = if (layer == PageStage.DOWN_GAVE_UP || layer == PageStage.STUCK) {
                                         { retryTick += 1 }
@@ -563,6 +564,7 @@ fun HostScreen(modifier: Modifier = Modifier) {
                             expanded = bootLogExpanded,
                             onExpandedChange = { bootLogExpanded = it },
                             onReportOpen = { bootReportOpen = true },
+                            onFeedback = { feedbackOpen = true },
                         )
                     }
                 }
@@ -2812,6 +2814,7 @@ private fun HostBootPanel(
     expanded: Boolean = false,
     onExpandedChange: (Boolean) -> Unit = {},
     onReportOpen: () -> Unit = {},
+    onFeedback: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -2945,11 +2948,7 @@ private fun HostBootPanel(
                 ) {
                     TextButton(
                         text = stringResource(R.string.boot_feedback),
-                        onClick = {
-                            openPage(context, PublicUrls.FEEDBACK_PAGE)?.let { problem ->
-                                Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
-                            }
-                        },
+                        onClick = { onFeedback?.invoke() },
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(
